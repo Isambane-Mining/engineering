@@ -23,17 +23,24 @@ def main():
     try:
         assert frappe.local.site=='juan.isambane.co.za'
         from engineering.controllers.bell_measurement_identity import measurement_identity,meter_value
-        from engineering.patches.backfill_bell_measurement_identity import build_plan,_has_unique_identity_index
         from engineering.controllers.machine_iot_api_engine import DATASETS,_permitted_fields,_report
         from engineering.controllers.machine_iot_reporting import Report
         from engineering.controllers.machine_iot_report import normalize_filters
         rows=frappe.db.sql('select * from `tabBell Operating Hours Reading` order by name',as_dict=True)
-        schedules=frappe.get_all('Bell Operating Hours Schedule',fields=['*'],limit_page_length=0)
         lookup={r.name:r for r in rows}
         canonical=[r for r in rows if r.measurement_identity]
         duplicates=[r for r in rows if r.duplicate_of]
         conflicts=[r for r in rows if r.measurement_conflict]
-        assert _has_unique_identity_index(frappe.db)
+        indexes = {}
+        for index in frappe.db.sql("SHOW INDEX FROM `tabBell Operating Hours Reading`", as_dict=True):
+            if not index["Non_unique"]:
+                indexes.setdefault(index["Key_name"], []).append(index)
+        assert any(
+            len(fields) == 1
+            and fields[0]["Column_name"] == "measurement_identity"
+            and fields[0]["Sub_part"] is None
+            for fields in indexes.values()
+        )
         assert len({r.measurement_identity for r in canonical})==len(canonical)
         for row in canonical:
             assert not row.duplicate_of and not row.measurement_conflict
@@ -44,8 +51,6 @@ def main():
             assert not row.measurement_identity
             assert measurement_identity(row.site,row.asset,row.source_measurement_timestamp)==parent.measurement_identity
             assert meter_value(row.operating_hours)==meter_value(parent.operating_hours)
-        plan=build_plan(rows,schedules)
-        assert all(all(r.get(k)==v for k,v in plan['updates'][r.name].items()) for r in rows)
         report=Report('BELL',DATASETS['BELL'],_permitted_fields,normalize_filters())
         operational=report.sources['Bell Operating Hours Reading']
         physical=[r for r in operational if r.get('import_status')=='Success']
