@@ -40,7 +40,10 @@ add_to_apps_screen = [
 # need company-specific accounts. They are created against the site's default
 # company by engineering.setup.asset_categories instead.
 after_install = "engineering.setup.asset_categories.ensure_asset_categories"
-after_migrate = "engineering.setup.asset_categories.ensure_asset_categories"
+after_migrate = [
+    "engineering.setup.asset_categories.ensure_asset_categories",
+    "engineering.controllers.bell_shift_schedule.sync_shift_jobs",
+]
 
 fixtures = [
     {"dt": "Role", "filters": [["name", "in", ["Engineering Manager", "Engineering User", "Information Officer", "Mechanic", "Engineering Foreman", "Engineering Plant Manager", "Parts Driver", "Engineering Area Manager"]]]},
@@ -120,6 +123,11 @@ scheduler_events = {
         "engineering.engineering.doctype.engineering_legals.engineering_legals.queue_unsynced_engineering_legals",
     ],
     "cron": {
+        # Shift jobs are registered from API Bell Settings child-table times.
+        # Fault Codes runs independently at :45, retaining its interval guard.
+        "45 * * * *": [
+            "engineering.controllers.bell_additional.run_scheduled_fault_codes",
+        ],
         # Quarter past, so the last hour's breakdowns have time to be captured
         # and the run doesn't start with the on-the-hour bench backups. Runs in
         # a few seconds now that (site, report_date, hour_slot) is indexed.

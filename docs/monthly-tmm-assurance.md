@@ -12,13 +12,15 @@ plans give N/A; missing/conflicting selected plans block the report/export.
 Identical duplicate intervals are warned about and deduplicated; conflicting or
 overlapping periods are rejected. Calendar dates are never substituted.
 
-Availability remains **85 × SUM(shift_available_hours) /
-SUM(shift_required_hours)** from stored Availability and Utilisation rows by
-location and inclusive shift_date. Apply scaling once, using unrounded sums.
-Exclude cancelled rows and invalid_pre_use_hours = 1. Deduplicate by row name.
-Zero denominator is N/A; genuine zero availability stays zero; there is no cap.
-This stored-data calculation intentionally does not apply the dashboard's
-ownership/fleet filters. Existing A&U engines are unchanged.
+Availability reuses the Daily A&U Engine Dashboard's `fetch_grouped_data` and
+`build_summary_averages_from_source_rows` helpers for the same site and exact
+inclusive MPP dates. Fixed scope: **100% A & U**, **Production + Swing/Spare
+Machines**, **Isambane & Excavo Assets**. Read the combined category summary;
+never average the Production and Swing/Spare fleet cards. Engine integrity rules,
+planning and denominator handling apply; a missing/invalid denominator is N/A and
+a genuine zero remains zero. ERP and PowerPoint consume the same report values.
+Stored A&U rows are still checked for complete source access and category warnings,
+but do not supply Monthly availability percentages. Daily/Engine code is unchanged.
 
 Explicit mappings:
 
@@ -117,19 +119,23 @@ and known hours remain accessible in review details.
 
 Primary download is an editable `.pptx`, using the bundled design-only template:
 
-1. Prime movers availability: ADTs, Excavators, Dozers, Drills.
-2. Support availability: Diesel bowsers, Water bowsers, TLBs, Service trucks.
-3. ADT Pareto, with priority component continuations.
-4. Excavator Pareto, with priority component continuations.
-5. Dozer Pareto, with priority component continuations.
+1. Three-month availability, paginated in report order with up to five configured
+   equipment groups per slide, including Graders and FELs.
+2. A Pareto for every configured report group, with a clear empty state.
+3. Priority classification summaries of the top three matched subcategories by
+   distinct event frequency, followed by original breakdown descriptions.
 
-Charts, embedded workbooks, text and component tables are editable. Top-ten charts
-retain the full-population denominator. Each continuation holds at most two
-priority classifications; missing component matches are explicit. Site/month/MPP
-dates appear on every slide. No FEL/combined Ancillary availability slide, raw
-breakdown lists, action tables or unrelated sections are exported. Empty groups
-retain an explicit empty Pareto slide. Legacy PDF remains available and includes
-all relevant page groups and saved actions.
+Charts, embedded workbooks, text and component tables remain editable. Top-ten
+charts retain the full classified-hours denominator and the separate 80% reference.
+For each priority classification, up to three distinct valid-timestamp records
+with known hours are ranked by planning-adjusted downtime, then reference. Matching
+is not required for inclusion. Original wording, machine, breakdown reference and
+hours appear on bounded continuation slides and in ERP. No diagnosis is inferred.
+Unresolved classifications and invalid timestamps remain separate review items;
+unknown hours never enter the classified-hours denominator. Historical combined
+Ancillary actions do not create a new equipment group in the presentation.
+Site/month/MPP dates and the existing due date appear on every slide. Legacy PDF
+remains available and includes all relevant page groups and saved actions.
 
 Read/site permissions are checked server-side. Stored A&U, MPP and PBM sources fail closed on partial record access before
 raw canonical helper queries. Startup/Fatigue specifications are internal

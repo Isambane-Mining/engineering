@@ -4,7 +4,6 @@ frappe.listview_settings["Bell Results"] = {
         "pin",
         "model",
         "asset",
-        "operating_hours",
         "fleet_snapshot_timestamp",
         "mapping_status"
     ],

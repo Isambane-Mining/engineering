@@ -1,0 +1,307 @@
+{
+ "doctype": "DocType",
+ "name": "Bell Operating Hours Reading",
+ "module": "Engineering",
+ "engine": "InnoDB",
+ "autoname": "field:record_title",
+ "track_changes": 1,
+ "field_order": [
+  "reading_key",
+  "record_title",
+  "asset",
+  "pin",
+  "equipment_id",
+  "site",
+  "shift_date",
+  "day_of_week",
+  "shift",
+  "shift_start",
+  "shift_end",
+  "operating_hours",
+  "retrieval_timing_section",
+  "scheduled_pull_time",
+  "retrieval_timing_col_2",
+  "source_measurement_timestamp",
+  "retrieval_timing_col_3",
+  "retrieved_at",
+  "retrieval_status",
+  "fleet_snapshot_timestamp",
+  "source_checksum",
+  "import_tracking_section",
+  "import_failed",
+  "last_import_attempt",
+  "import_status",
+  "import_error",
+  "import_error_details",
+  "measurement_identity",
+  "duplicate_of",
+  "measurement_conflict"
+ ],
+ "fields": [
+  {
+   "fieldname": "reading_key",
+   "fieldtype": "Data",
+   "label": "Reading Key",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "hidden": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "asset",
+   "fieldtype": "Link",
+   "label": "Fleet Number",
+   "options": "Asset",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "label": "Site",
+   "options": "Location",
+   "reqd": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "shift_date",
+   "fieldtype": "Date",
+   "label": "Shift Date",
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "day_of_week",
+   "fieldtype": "Select",
+   "label": "Day",
+   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday",
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Select",
+   "label": "Shift",
+   "options": "Day\nNight\nManual",
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "shift_start",
+   "fieldtype": "Datetime",
+   "label": "Shift Start",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "shift_end",
+   "fieldtype": "Datetime",
+   "label": "Shift End",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "scheduled_pull_time",
+   "fieldtype": "Time",
+   "label": "Scheduled Pull Time",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "operating_hours",
+   "fieldtype": "Float",
+   "label": "Cumulative Operating Hours",
+   "reqd": 0,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "source_measurement_timestamp",
+   "fieldtype": "Datetime",
+   "label": "Bell Measurement Time",
+   "in_list_view": 0,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "retrieved_at",
+   "fieldtype": "Datetime",
+   "label": "Isambane Pull Time",
+   "reqd": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fleet_snapshot_timestamp",
+   "fieldtype": "Datetime",
+   "label": "Bell Fleet Snapshot Timestamp",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "source_checksum",
+   "fieldtype": "Data",
+   "label": "Source Checksum",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "record_title",
+   "fieldtype": "Data",
+   "label": "Record Name",
+   "hidden": 0,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "retrieval_status",
+   "fieldtype": "Select",
+   "label": "Machine Reporting Status",
+   "options": "Reporting\nNot Reporting",
+   "default": "Reporting",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "import_tracking_section",
+   "fieldtype": "Section Break",
+   "label": "Import Tracking",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "import_failed",
+   "fieldtype": "Check",
+   "label": "Import Failed",
+   "default": "0",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "last_import_attempt",
+   "fieldtype": "Datetime",
+   "label": "Last Import Attempt",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "import_status",
+   "fieldtype": "Select",
+   "label": "Import Status",
+   "options": "Success\nFailed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "import_error",
+   "fieldtype": "Small Text",
+   "label": "Import Error",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "import_error_details",
+   "fieldtype": "Long Text",
+   "label": "Import Error Details",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "equipment_id",
+   "fieldtype": "Data",
+   "label": "Bell Equipment ID",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "pin",
+   "fieldtype": "Data",
+   "label": "OEM PIN",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "retrieval_timing_section",
+   "fieldtype": "Section Break",
+   "label": "Retrieval Timing",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "retrieval_timing_col_2",
+   "fieldtype": "Column Break",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "retrieval_timing_col_3",
+   "fieldtype": "Column Break",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "measurement_identity",
+   "fieldtype": "Data",
+   "label": "Measurement Identity",
+   "length": 64,
+   "unique": 1,
+   "read_only": 1,
+   "hidden": 1,
+   "description": "Physical Bell measurement identity; populated only on the canonical successful reading."
+  },
+  {
+   "fieldname": "duplicate_of",
+   "fieldtype": "Link",
+   "label": "Duplicate Of",
+   "options": "Bell Operating Hours Reading",
+   "read_only": 1,
+   "description": "Canonical reading for an identical historical Bell measurement."
+  },
+  {
+   "fieldname": "measurement_conflict",
+   "fieldtype": "Check",
+   "label": "Measurement Conflict",
+   "default": "0",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "Different cumulative meters exist for this site, asset and Bell measurement time; excluded from reports."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Engineering Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Engineering Area Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Engineering User",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Fleet Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "sort_field": "retrieved_at",
+ "sort_order": "DESC",
+ "search_fields": "asset,site,shift",
+ "title_field": "record_title",
+ "show_title_field_in_link": 1
+}
