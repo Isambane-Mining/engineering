@@ -112,7 +112,7 @@ def _ambiguous_schedule_keys(settings):
     return ambiguous
 
 
-def _due_schedules(settings, now):
+def _due_schedules(settings, now, marker_field="last_run_key"):
     due = []
     ambiguous = _ambiguous_schedule_keys(settings)
     if ambiguous:
@@ -128,7 +128,7 @@ def _due_schedules(settings, now):
             scheduled_at = _scheduled_run(row, shift_date)
             primary = _primary_run_key(row, scheduled_at)
             backup = _backup_run_key(primary, scheduled_at)
-            marker = row.last_run_key
+            marker = getattr(row, marker_field, None)
             age = (now - scheduled_at).total_seconds()
             if 0 <= age < 1800 and marker not in (primary, backup):
                 due.append((row, shift_date, primary, scheduled_at))

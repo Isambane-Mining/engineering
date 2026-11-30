@@ -175,3 +175,8 @@ class APIBellSettings(Document):
                     },
                     update_modified=False,
                 )
+
+        # Refresh exact shift cron slots after settings changes. No API requests.
+        from engineering.controllers.bell_shift_schedule import sync_shift_jobs
+
+        sync_shift_jobs()

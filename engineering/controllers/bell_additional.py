@@ -681,47 +681,14 @@ def _schedule_time(value):
 
 
 def _due_fuel_schedules(settings, now):
-    due = []
+    # Use the same primary/backup windows with an independent Fuel reservation.
+    from engineering.controllers.bell_operating_hours import _due_schedules
 
-    for row in settings.operating_hours_schedule or []:
-        if not row.enabled or not row.site:
-            continue
-
-        for shift_date in (now.date(), now.date() - timedelta(days=1)):
-            weekday = shift_date.weekday()
-            category = (
-                "Weekday" if weekday < 5
-                else "Saturday" if weekday == 5
-                else "Sunday"
-            )
-
-            if category != row.day_of_week:
-                continue
-
-            pull_time = _schedule_time(row.pull_time)
-            start_time = _schedule_time(row.shift_start)
-
-            pull_date = (
-                shift_date + timedelta(days=1)
-                if pull_time < start_time else shift_date
-            )
-
-            scheduled_at = datetime.combine(
-                pull_date, pull_time
-            ).replace(tzinfo=ZoneInfo("Africa/Johannesburg"))
-
-            age = (now - scheduled_at).total_seconds()
-
-            run_key = f"{row.name}|{scheduled_at.isoformat()}"
-
-            if 0 <= age < 1800 and row.last_fuel_run_key != run_key:
-                due.append((row, shift_date, run_key, scheduled_at))
-
-    return due
+    return _due_schedules(settings, now, marker_field="last_fuel_run_key")
 
 
 def run_scheduled_syncs():
-    """Run Bell fault polling and the daily 18:00 SAST fuel pull."""
+    """Check configured Fuel and shared Operating Hours / Results shift pulls."""
     settings = frappe.get_single(SETTINGS)
 
     if not settings.enabled:
@@ -736,36 +703,6 @@ def run_scheduled_syncs():
         return
 
     try:
-        now_utc = datetime.now(timezone.utc)
-        now_db = now_utc.replace(tzinfo=None)
-
-        # Fault polling: never run the same cycle less than 320 seconds apart.
-        if settings.fault_codes_enabled:
-            last_run = _as_utc(
-                frappe.db.get_single_value(
-                    SETTINGS, "last_fault_codes_scheduled_at"
-                )
-            )
-            interval = max(
-                320,
-                int(settings.fault_codes_interval_seconds or 320),
-            )
-
-            if not last_run or (now_utc - last_run).total_seconds() >= interval:
-                frappe.db.set_single_value(
-                    SETTINGS,
-                    "last_fault_codes_scheduled_at",
-                    now_db,
-                    update_modified=False,
-                )
-                frappe.db.commit()
-
-                result = _run("fault_codes", scheduled=True)
-                frappe.db.commit()
-                frappe.logger("bell_additional").info(
-                    "Scheduled Bell fault retrieval: %s", result
-                )
-
         # Fuel uses the same site/shift schedule as Operating Hours.
         if (
             settings.fuel_consumption_enabled
@@ -792,6 +729,8 @@ def run_scheduled_syncs():
                         },
                         update_modified=False,
                     )
+                    row.last_fuel_run_key = run_key
+                    row.last_fuel_run_at = checked_at
 
                 frappe.db.commit()
 
@@ -814,5 +753,46 @@ def run_scheduled_syncs():
         )
         run_scheduled_retrieval()
 
+    finally:
+        frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock_name,))
+
+
+def run_scheduled_fault_codes():
+    """Poll faults independently, respecting the configured minimum interval."""
+    settings = frappe.get_single(SETTINGS)
+    if not settings.enabled or not settings.fault_codes_enabled:
+        return
+
+    lock_name = "bell_fault_codes_scheduler"
+    locked = frappe.db.sql("SELECT GET_LOCK(%s, 0)", (lock_name,))
+    if not locked or locked[0][0] != 1:
+        return
+
+    try:
+        now_utc = datetime.now(timezone.utc)
+        last_run = _as_utc(
+            frappe.db.get_single_value(
+                SETTINGS, "last_fault_codes_scheduled_at", cache=False, for_update=True
+            )
+        )
+        interval = max(320, int(settings.fault_codes_interval_seconds or 320))
+        if last_run and (now_utc - last_run).total_seconds() < interval:
+            return
+
+        # Reserve before polling. The connection lock survives commits and is
+        # held throughout the request, so a slow poll cannot overlap another.
+        frappe.db.set_single_value(
+            SETTINGS,
+            "last_fault_codes_scheduled_at",
+            now_utc.replace(tzinfo=None),
+            update_modified=False,
+        )
+        frappe.db.commit()
+        result = _run("fault_codes", scheduled=True)
+        frappe.db.commit()
+        frappe.logger("bell_additional").info(
+            "Scheduled Bell fault retrieval: %s", result
+        )
+        return result
     finally:
         frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock_name,))
