@@ -3110,3 +3110,11 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
         grid-column: 1 / -1;
     }
 }
+
+/* Monthly TMM: every configured group and original source descriptions. */
+.monthly-tmm-assurance .tmm-tabs {flex-wrap:wrap}
+.monthly-tmm-assurance .tmm-original-descriptions {margin:8px 0;font-size:12px}
+.monthly-tmm-assurance .tmm-original-descriptions summary {font-weight:500}
+.monthly-tmm-assurance .tmm-original-descriptions .table-responsive {margin-top:8px}
+
+.monthly-tmm-assurance .tmm-availability-basis {font-size:12px;margin:8px 0 0}

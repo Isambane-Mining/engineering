@@ -9,6 +9,8 @@
  "field_order": [
   "identity_section",
   "external_key",
+  "record_title",
+  "record_type",
   "asset",
   "equipment_id",
   "pin",
@@ -18,19 +20,28 @@
   "fault_section",
   "fault_code",
   "description",
+  "fault_timing_section",
   "occurred_at",
+  "fault_timing_col_2",
   "retrieved_at",
   "source_section",
   "query_start",
   "query_end",
   "source_event_xml",
-  "source_checksum"
+  "source_checksum",
+  "import_tracking_section",
+  "import_failed",
+  "last_import_attempt",
+  "import_status",
+  "import_error",
+  "import_error_details"
  ],
  "fields": [
   {
    "fieldname": "identity_section",
    "fieldtype": "Section Break",
-   "label": "Machine Identity"
+   "label": "Machine Identity",
+   "in_list_view": 0
   },
   {
    "fieldname": "external_key",
@@ -38,100 +49,190 @@
    "label": "External Key",
    "unique": 1,
    "hidden": 1,
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "record_type",
+   "fieldtype": "Select",
+   "label": "Record Type",
+   "options": "Fault Event\nRetrieval Attempt",
+   "default": "Fault Event",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "asset",
    "fieldtype": "Link",
-   "label": "ERPNext Asset",
+   "label": "Fleet Number",
    "options": "Asset",
    "in_list_view": 1,
-   "columns": 2
+   "columns": 2,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "equipment_id",
    "fieldtype": "Data",
    "label": "Bell Equipment ID",
    "read_only": 1,
-   "in_list_view": 1
+   "in_list_view": 0
   },
   {
    "fieldname": "pin",
    "fieldtype": "Data",
    "label": "OEM ISO Identifier / PIN",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "serial_number",
    "fieldtype": "Data",
    "label": "Serial Number",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "oem",
    "fieldtype": "Data",
    "label": "OEM",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "fault_section",
    "fieldtype": "Section Break",
-   "label": "Fault Information"
+   "label": "Fault Information",
+   "in_list_view": 0
   },
   {
    "fieldname": "fault_code",
    "fieldtype": "Data",
    "label": "Fault Code",
-   "in_list_view": 1
+   "in_list_view": 0
   },
   {
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "Fault Description",
-   "in_list_view": 1
+   "in_list_view": 0
   },
   {
    "fieldname": "occurred_at",
    "fieldtype": "Datetime",
-   "label": "Fault Occurrence Timestamp",
-   "in_list_view": 1
+   "label": "Bell Fault Time",
+   "in_list_view": 0,
+   "read_only": 1
   },
   {
    "fieldname": "retrieved_at",
    "fieldtype": "Datetime",
-   "label": "Retrieved At"
+   "label": "Isambane Pull Time",
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "source_section",
    "fieldtype": "Section Break",
-   "label": "Source Information"
+   "label": "Source Information",
+   "in_list_view": 0
   },
   {
    "fieldname": "query_start",
    "fieldtype": "Datetime",
-   "label": "Query Start"
+   "label": "Query Start",
+   "in_list_view": 0
   },
   {
    "fieldname": "query_end",
    "fieldtype": "Datetime",
-   "label": "Query End"
+   "label": "Query End",
+   "in_list_view": 0
   },
   {
    "fieldname": "source_event_xml",
    "fieldtype": "Long Text",
-   "label": "Original Fault XML"
+   "label": "Original Fault XML",
+   "in_list_view": 0
   },
   {
    "fieldname": "source_checksum",
    "fieldtype": "Data",
    "label": "Source Checksum",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "import_tracking_section",
+   "fieldtype": "Section Break",
+   "label": "Import Tracking",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "import_failed",
+   "fieldtype": "Check",
+   "label": "Import Failed",
+   "default": "0",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "last_import_attempt",
+   "fieldtype": "Datetime",
+   "label": "Last Import Attempt",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "import_status",
+   "fieldtype": "Select",
+   "label": "Import Status",
+   "options": "Success\nFailed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "import_error",
+   "fieldtype": "Small Text",
+   "label": "Import Error",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "import_error_details",
+   "fieldtype": "Long Text",
+   "label": "Import Error Details",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "record_title",
+   "fieldtype": "Data",
+   "label": "Record Name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "fault_timing_section",
+   "fieldtype": "Section Break",
+   "label": "Retrieval Timing",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "fault_timing_col_2",
+   "fieldtype": "Column Break",
+   "in_list_view": 0
   }
  ],
  "permissions": [
@@ -155,5 +256,7 @@
  "sort_field": "occurred_at",
  "sort_order": "DESC",
  "search_fields": "asset,pin,fault_code,description",
- "grid_page_length": 50
+ "grid_page_length": 50,
+ "title_field": "record_title",
+ "show_title_field_in_link": 1
 }

@@ -150,13 +150,15 @@
    "fieldtype": "Float",
    "label": "Cumulative Operating Hours",
    "read_only": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "hidden": 1
   },
   {
    "fieldname": "operating_hours_timestamp",
    "fieldtype": "Datetime",
    "label": "Operating Hours Timestamp",
-   "read_only": 1
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "idle_hours",
@@ -204,19 +206,22 @@
    "fieldname": "fuel_consumed",
    "fieldtype": "Float",
    "label": "Cumulative Fuel Consumed",
-   "read_only": 1
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "fuel_units",
    "fieldtype": "Data",
    "label": "Fuel Units",
-   "read_only": 1
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "fuel_consumed_timestamp",
    "fieldtype": "Datetime",
    "label": "Fuel Timestamp",
-   "read_only": 1
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "fuel_remaining",

@@ -104,7 +104,6 @@ class MonthlyTMMAssurance {
             const response = await frappe.call({method: this.method + 'get_report', args});
             if (sequence !== this.sequence) return;
             this.data = response.message;
-            this.data.groups = this.data.groups.filter(group => group.group !== 'FELs');
             this.context = args;
             this.selected = (this.data.groups.find(g => g.pareto.length || g.actions.length || g.availability.some(v => v !== null)) || this.data.groups[0]).group;
             this.render();
@@ -119,7 +118,7 @@ class MonthlyTMMAssurance {
         const d = this.data;
         this.body.html(`${(d.warnings || []).map(w => `<p class="text-warning">${this.esc(w)}</p>`).join('')}
             <section class="tmm-section"><h3>1. Availability by equipment group</h3>
-            <div class="tmm-chart tmm-availability">${d.availability_chart}</div>
+            <div class="tmm-chart tmm-availability">${d.availability_chart}</div><p class="tmm-availability-basis text-muted">${this.esc(d.basis)}</p>
             </section>
             <div class="tmm-details"></div>${d.groups.some(g => g.group === 'Ancillary') ? '<button class="btn btn-default tmm-legacy-actions">Historical Ancillary actions</button>' : ''}`);
         this.body.find('[data-group]').on('click keydown', event => {
@@ -229,6 +228,7 @@ class MonthlyTMMAssurance {
                     <div class="tmm-problem-main">
                         <span class="tmm-problem-label">Most frequent problem</span>
                         <strong class="tmm-problem-name">${leading ? this.esc(leading.subcategory) : '<span class="text-muted">No approved subcategory match — review descriptions.</span>'}</strong>
+                        <details class="tmm-original-descriptions"><summary>Original descriptions · highest downtime</summary><div class="table-responsive">${this.records_table(row.top_description_records || [], false)}</div></details>
                         ${review.length ? `<details class="tmm-description-review"><summary>Description / timestamp review: ${review.length} events · ${this.hours(row.subcategory_review_hours)} known</summary><div class="table-responsive">${this.records_table(review, false)}</div></details>` : ''}
                     </div>
 
@@ -266,7 +266,7 @@ class MonthlyTMMAssurance {
             $(row).find('.tmm-group-highlight').attr('opacity', selected ? '1' : '0');
         });
         this.body.find('.tmm-details').html(`<header class="tmm-assurance-heading"><h2>Breakdown assurance</h2><p>${this.esc(this.data.site)} · ${this.esc(this.data.month_label)}</p></header>
-            <div class="tmm-selection-row"><div class="tmm-tabs" role="tablist" aria-label="Breakdown equipment group">${['ADTs', 'Excavators', 'Dozers'].filter(name => this.data.groups.some(group => group.group === name)).map(name => `<button type="button" role="tab" id="tmm-tab-${name}" class="tmm-tab ${g.group === name ? 'is-selected' : ''}" data-group="${name}" aria-selected="${g.group === name}" aria-controls="tmm-group-panel" tabindex="${g.group === name ? 0 : -1}">${name}</button>`).join('')}</div>
+            <div class="tmm-selection-row"><div class="tmm-tabs" role="tablist" aria-label="Breakdown equipment group">${this.data.groups.filter(group => group.group !== 'Ancillary').map(group => group.group).map((name, index) => `<button type="button" role="tab" id="tmm-tab-${index}" class="tmm-tab ${g.group === name ? 'is-selected' : ''}" data-group="${name}" aria-selected="${g.group === name}" aria-controls="tmm-group-panel" tabindex="${g.group === name ? 0 : -1}">${name}</button>`).join('')}</div>
             <p class="tmm-period">MPP reporting period: ${this.esc(this.report_date(period.start))} – ${this.esc(this.report_date(period.end))}</p></div>
             <div id="tmm-group-panel" role="tabpanel" aria-label="${this.esc(g.group)} breakdown assurance">
             ${!['ADTs', 'Excavators', 'Dozers'].includes(g.group) ? `<h3>${this.esc(g.group)}</h3>` : ''}

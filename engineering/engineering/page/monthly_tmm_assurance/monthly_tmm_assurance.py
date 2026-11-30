@@ -5,7 +5,6 @@ Source reports and the Daily A&U Engine Dashboard remain unchanged.
 import base64
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from io import BytesIO
 from html import escape
 import math
@@ -25,7 +24,7 @@ CATEGORY_GROUPS = {'ADT': 'ADTs', 'Excavator': 'Excavators', 'Drills': 'Drills',
                    'Grader': 'Graders', 'Loader': 'FELs', 'Dozer': 'Dozers',
                    'Service Truck': 'Service trucks', 'TLB': 'TLBs',
                    'Water Bowser': 'Water bowsers', 'Diesel Bowsers': 'Diesel bowsers'}
-BASIS = '85 × SUM(stored available hours) / SUM(stored required hours)'
+BASIS = 'A&U Engine · 100% A & U · Production + Swing/Spare Machines · Isambane & Excavo Assets'
 ACTIONS = 'Monthly TMM Assurance Actions'
 PBM = 'Plant Breakdown or Maintenance'
 
@@ -185,7 +184,7 @@ def percent(value):
 def availability_svg(data):
     """Three independently calculated monthly values per group; no averaging."""
     width, height, left, right, top, bottom = 1400, 290, 65, 1380, 30, 220
-    groups = [g for g in data['groups'] if g['group'] in GROUPS and g['group'] != 'FELs']
+    groups = [g for g in data['groups'] if g['group'] in GROUPS]
     values = [v for g in groups for v in g['availability'] if v is not None]
     maximum = max(100, math.ceil(max(values, default=100)/20)*20)
     colors = ('#234f87', '#3293ff', '#9ad0ff')
@@ -337,7 +336,7 @@ def report_html(data):
     <p><b>Reporting month:</b> {esc(data['month_label'])} · <b>Period:</b> {esc(data['period_label'])} · <b>Submission due:</b> {esc(data['due_date'])}</p>
     <p>{esc(data['population'])}. Counting unit: {esc(data['counting_unit'])}. {esc(data['status_basis'])}.</p>
     <h2>Availability by equipment group</h2>{availability_image(data)}
-    <p class="text-muted">Stored A&amp;U hours: 85 × SUM(available hours) / SUM(required hours), once only. No dashboard fleet or ownership filters. N/A means no valid required-hour data.</p>
+    <p class="text-muted">A&amp;U Engine category totals: 100% A &amp; U; Production + Swing/Spare Machines; Isambane &amp; Excavo Assets. N/A means no valid Engine denominator.</p>
     {''.join(sections)}</body></html>'''
 
 
@@ -427,27 +426,19 @@ def _mpp_periods(site, period):
     return resolve_mpp_periods(plans, period['months'])
 
 
-def availability_by_group(rows):
-    """Approved stored-hour ratio, scaled exactly once; no fleet/ownership cap."""
-    totals = {g:[Decimal(0),Decimal(0),False] for g in GROUPS}
-    seen = set()
-    for row in rows:
-        if row.get('docstatus') == 2 or row.get('invalid_pre_use_hours') == 1:
-            continue
-        if row.get('name'):
-            if row['name'] in seen:
-                continue
-            seen.add(row['name'])
-        group = equipment_group(row.get('asset_category'))
-        if not group:
-            continue
-        required,available,present = totals[group]
-        required += Decimal(str(row.get('shift_required_hours') or 0))
-        if row.get('shift_available_hours') is not None:
-            available += Decimal(str(row['shift_available_hours']))
-            present = True
-        totals[group] = [required,available,present]
-    return {g:float(Decimal(85)*a/r) if r and present else None for g,(r,a,present) in totals.items()}
+def availability_by_group(site, period):
+    """Use the Daily dashboard's combined Engine category totals for this MPP."""
+    from engineering.engineering.page.daily_availability_and_utilization_dashboard import (
+        daily_availability_and_utilization_dashboard as daily,
+    )
+    rows = daily.fetch_grouped_data(
+        site, period['start'], period['end'],
+        machine_scope='Production + Swing/Spare Machines',
+        au_target_filter='100% A & U',
+        asset_ownership='Isambane & Excavo Assets',
+    )
+    summaries = daily.build_summary_averages_from_source_rows(rows)
+    return {group: summaries[category]['avail'] for category, group in CATEGORY_GROUPS.items()}
 
 
 def _shift_rows(site, month):
@@ -532,6 +523,8 @@ def category_downtime(records, classifications, configured):
         ranked = sorted((dict(subcategory=label, count=len(items), hours=sum(r.get('downtime_hours') or 0 for r in items)) for label, items in subs.items()), key=lambda r: (-r['count'], r['subcategory'].casefold()))
         categories.append(dict(category=category, count=len(rows), records=rows, hours=hours,
             subcategories=ranked[:3], subcategory_review_records=review,
+            top_description_records=sorted((r for r in rows if r.get('downtime_hours') is not None and not r.get('timestamp_review')),
+                key=lambda r: (-r['downtime_hours'], str(r['name'])))[:3],
             subcategory_review_hours=sum(r.get('downtime_hours') or 0 for r in review)))
     positive = sorted((r for r in categories if r['hours'] > 0), key=lambda r: (-r['hours'], classifications.index(r['category'])))
     total = sum(r['hours'] for r in positive)
@@ -615,7 +608,7 @@ def get_report(site, reporting_month=None):
             monthly.append({g:None for g in GROUPS})
             continue
         rows = _shift_rows(site, month)
-        monthly.append(availability_by_group(rows))
+        monthly.append(availability_by_group(site, month))
         unknown = sorted({str(r.get('asset_category') or '(blank)') for r in rows
                           if r.get('docstatus')!=2 and r.get('invalid_pre_use_hours')!=1
                           and not equipment_group(r.get('asset_category'))})
@@ -695,10 +688,10 @@ def download_pdf(site, reporting_month):
     frappe.local.response.type = 'pdf'
 
 def presentation_bytes(data):
-    """Editable prime/support availability and three downtime Paretos.
+    """Editable availability and downtime charts for every current report group.
 
-    Priority subcategory detail uses continuation slides, never raw PBM records.
-    All source values are the same authorised period totals used on the Page.
+    Priority summaries and original descriptions use measured report records;
+    bounded continuation slides preserve source wording without clipping.
     """
     from copy import deepcopy
     from pathlib import Path
@@ -759,18 +752,18 @@ def presentation_bytes(data):
         chart.chart_style = 10
         chart.plots[0].gap_width = 55
 
-    by_group = {g['group']:g for g in data['groups']}
-    for title, names in [
-        ('Prime movers availability', ('ADTs','Excavators','Dozers','Drills')),
-        ('Support equipment availability', ('Diesel bowsers','Water bowsers','TLBs','Service trucks')),
-    ]:
+    by_group = {g['group']:g for g in data['groups'] if g['group'] in GROUPS}
+    names_all = list(by_group)
+    for offset in range(0, len(names_all), 5):
+        names = names_all[offset:offset + 5]
+        title = 'Equipment availability' + (' · continued' if offset else '')
         page = slide(title)
         cd = CategoryChartData();cd.categories = names
         for index, month in enumerate(data['months']):
             cd.add_series(month['label'],[by_group[name]['availability'][index] for name in names])
         chart = page.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,Inches(.5),Inches(1.65),Inches(12.3),Inches(3.85),cd).chart
         style(chart)
-        chart.value_axis.axis_title.text_frame.text = 'Availability (%) — 85% basis'
+        chart.value_axis.axis_title.text_frame.text = 'Availability (%) — A&U Engine'
         maximum = max((v for name in names for v in by_group[name]['availability'] if v is not None),default=100)
         chart.value_axis.maximum_scale = max(100,math.ceil(maximum/20)*20)
         chart.plots[0].has_data_labels = True
@@ -783,16 +776,16 @@ def presentation_bytes(data):
         text(page,'\n'.join(f"{m['label']}: {m['dates_label']}" for m in data['months']),.55,5.65,12.2,.9,15)
         missing = [f"{m['label']}: "+', '.join(n for n in names if by_group[n]['availability'][i] is None)
                    for i,m in enumerate(data['months']) if any(by_group[n]['availability'][i] is None for n in names)]
-        text(page,'85 × Σ stored available hours / Σ stored required hours. N/A = no valid denominator; blank bars are N/A.',.55,6.56,12.2,.4,12)
-        # Four groups × three months fit as native editable text in a dedicated
-        # continuation if missing-data notes exceed the available caption area.
+        text(page,'A&U Engine · 100% A & U · combined category totals (Production + Swing/Spare).\nIsambane & Excavo Assets · 100 × Engine availability hours / Engine required hours. N/A = no valid denominator.',.55,6.5,12.2,.5,11)
+        # Native workbook gaps preserve N/A separately from measured zero values.
 
     def element(tag, **attrs):
         node = OxmlElement('c:'+tag)
         for key,value in attrs.items():node.set(key,str(value))
         return node
 
-    for group,title in [('ADTs','ADT Pareto'),('Excavators','Excavator Pareto'),('Dozers','Dozer Pareto')]:
+    for group in names_all:
+        title = {'ADTs':'ADT Pareto', 'Excavators':'Excavator Pareto', 'Dozers':'Dozer Pareto'}.get(group, group + ' Pareto')
         page = slide(title)
         counts = by_group[group]['counts']
         rows = counts['categories'][:10]
@@ -869,27 +862,62 @@ def presentation_bytes(data):
         else:
             text(page,'No classified planning-adjusted breakdown downtime for this group in the selected MPP period.',.7,2.3,11.9,1.3,24)
         text(page,count_summary(counts),.55,5.95,12.2,.45,16,bold=True)
+        text(page,f"Top 10 shown; all {counts['classified_hours']:.2f} classified hours remain in the denominator. Dashed line: 80%.",.55,6.43,12.2,.35,12)
+        text(page,f"Review: {counts['unresolved_count']} unresolved classifications / {counts['unresolved_hours']:.2f} known h; {len(counts['invalid_records'])} invalid timestamp records / hours unknown.",.55,6.78,12.2,.25,11)
         priority = [row for row in counts['categories'] if row['priority']]
-        for offset in range(0,len(priority),2):
-            detail = slide(title+' · priority detail continued')
-            text(detail,'Top matched subcategories ranked by distinct event frequency; hours use the same MPP overlap.',.55,1.55,12.1,.5,16)
-            for index,row in enumerate(priority[offset:offset+2]):
-                y = 2.0 + index*2.5
-                text(detail,f"{row['category']} — {row['hours']:.2f} h · cumulative {row['cumulative_percent']:.1f}%",.6,y,12.0,.55,19,bold=True)
-                table_rows = row['subcategories']
-                if table_rows:
-                    table = detail.shapes.add_table(len(table_rows)+1,3,Inches(.65),Inches(y+.6),Inches(11.9),Inches(.38*(len(table_rows)+1))).table
-                    table.columns[0].width = Inches(7.5)
-                    table.columns[1].width = Inches(1.8)
-                    table.columns[2].width = Inches(2.6)
-                    values = [('Subcategory','Events','Downtime (h)')]+[(r['subcategory'],str(r['count']),f"{r['hours']:.2f}") for r in table_rows]
-                    for ri,values_row in enumerate(values):
-                        for ci,value in enumerate(values_row):
-                            cell = table.cell(ri,ci);cell.text = value
-                            for paragraph in cell.text_frame.paragraphs:paragraph.font.size = Pt(15)
+        for row in priority:
+            table_rows = [('\n'.join(textwrap.wrap(r['subcategory'],width=33)),str(r['count']),f"{r['hours']:.2f}") for r in row['subcategories']]
+            # Keep tables above the review caption, including three maximum-length
+            # configured labels. Continuations repeat the classification and header.
+            chunks, chunk, height = [], [], .4
+            for cells in table_rows:
+                row_height=max(.4, .30 * max(len(v.splitlines()) for v in cells))
+                if chunk and height + row_height > 3.4:
+                    chunks.append(chunk);chunk=[];height=.4
+                chunk.append((cells,row_height));height+=row_height
+            chunks.append(chunk)
+            for continuation,chunk in enumerate(chunks):
+                detail = slide(title+' · priority detail'+(' continued' if continuation else ''))
+                text(detail,f"{row['category']} — {row['hours']:.2f} h · cumulative {row['cumulative_percent']:.1f}%",.6,1.55,12.0,.7,19,bold=True)
+                text(detail,'Top matched subcategories by distinct event frequency.',.65,2.25,11.9,.4,15)
+                if chunk:
+                    values=[(('Subcategory','Events','Downtime (h)'),.4)]+chunk
+                    table = detail.shapes.add_table(len(values),3,Inches(.65),Inches(2.8),Inches(11.9),Inches(sum(h for _,h in values))).table
+                    for col,width in zip(table.columns,(7.5,1.8,2.6)):col.width=Inches(width)
+                    for ri,(cells,row_height) in enumerate(values):
+                        table.rows[ri].height=Inches(row_height)
+                        for ci,value in enumerate(cells):
+                            cell=table.cell(ri,ci);cell.text=value
+                            for paragraph in cell.text_frame.paragraphs:paragraph.font.size=Pt(15)
                 else:
-                    text(detail,'No approved component matches.',.65,y+.6,11.9,.45,16)
-                text(detail,f"Description/timestamp review: {len(row['subcategory_review_records'])} events · {row['subcategory_review_hours']:.2f} known hours. Details remain in ERP.",.65,y+2.2,11.9,.25,11)
+                    text(detail,'No approved component matches. Original descriptions follow when recorded hours are known.',.65,2.8,11.9,.9,16)
+                text(detail,f"Description/timestamp review: {len(row['subcategory_review_records'])} events · {row['subcategory_review_hours']:.2f} known hours. Unmatched wording is retained; no diagnosis is inferred.",.65,6.48,11.9,.45,11)
+            for rank,record in enumerate(row['top_description_records'],1):
+                original = record.get('breakdown_reason') or ''
+                # Conservative fixed-width wrapping bounds even wide glyphs at 14 pt.
+                # splitlines and disabled whitespace replacement preserve source wording.
+                lines = [part for line in original.splitlines() for part in (textwrap.wrap(line,width=58,replace_whitespace=False,drop_whitespace=False) or [''])]
+                if not lines:lines=['No breakdown description recorded.']
+                pages = [lines[i:i+12] for i in range(0,len(lines),12)]
+                for index,chunk in enumerate(pages):
+                    desc = slide(title+' · original descriptions')
+                    text(desc,f"{row['category']} · record {rank} of {len(row['top_description_records'])} · {record['downtime_hours']:.2f} h",.6,1.55,12,.7,18,bold=True)
+                    text(desc,f"Machine: {record.get('asset_name') or 'Not recorded'} · Breakdown: {record['name']}\nSource wording · part {index+1} of {len(pages)}",.65,2.25,11.9,.75,13)
+                    body=text(desc,'\n'.join(chunk),.65,3.1,11.9,3.6,14)
+                    body.name='tmm-original-description'
+                    body.text_frame.margin_top=body.text_frame.margin_bottom=0
+                    for paragraph in body.text_frame.paragraphs:
+                        paragraph.line_spacing=Pt(19)
+                        paragraph.space_before=paragraph.space_after=0
+        # Review remains visible even when no classification has measured hours.
+        reviews = [('Unresolved classification', r) for r in counts['unresolved_records']]
+        reviews += [('Invalid timestamp', r) for r in counts['invalid_records']]
+        for offset in range(0,len(reviews),6):
+            review_slide=slide(title+' · data review')
+            text(review_slide,'Unresolved hours are outside the Pareto denominator; invalid timestamp hours are unknown. A record may require both reviews.',.6,1.55,12,.7,15)
+            for index,(reason,record) in enumerate(reviews[offset:offset+6]):
+                hours='unknown' if record.get('downtime_hours') is None else f"{record['downtime_hours']:.2f} h"
+                text(review_slide,f"{reason} · {record['name']} · {record.get('asset_name') or 'Machine not recorded'} · {hours}",.65,2.4+index*.65,11.9,.6,13)
     output = BytesIO();prs.save(output)
     return output.getvalue()
 

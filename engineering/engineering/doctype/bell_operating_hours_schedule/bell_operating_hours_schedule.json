@@ -14,7 +14,9 @@
   "pull_time",
   "enabled",
   "last_run_key",
-  "last_run_at"
+  "last_run_at",
+  "last_fuel_run_key",
+  "last_fuel_run_at"
  ],
  "fields": [
   {
@@ -80,6 +82,20 @@
    "fieldname": "last_run_at",
    "fieldtype": "Datetime",
    "label": "Last Scheduled Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_fuel_run_key",
+   "fieldtype": "Data",
+   "label": "Last Fuel Scheduled Run Key",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_fuel_run_at",
+   "fieldtype": "Datetime",
+   "label": "Last Fuel Scheduled Run",
+   "hidden": 1,
    "read_only": 1
   }
  ],

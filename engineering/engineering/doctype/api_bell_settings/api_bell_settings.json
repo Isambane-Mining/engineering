@@ -49,6 +49,7 @@
   "view_fuel_consumption_records",
   "last_fuel_consumption_sync",
   "last_fuel_consumption_status",
+  "fuel_consumption_status_indicator",
   "last_fuel_consumption_message",
   "active_regeneration_tab",
   "active_regeneration_notice",
@@ -62,8 +63,12 @@
   "operating_hours_schedule_tab",
   "operating_hours_schedule_section",
   "operating_hours_schedule_enabled",
+  "pull_operating_hours_now",
   "operating_hours_schedule",
-  "pull_operating_hours_now"
+  "last_operating_hours_sync",
+  "last_operating_hours_status",
+  "last_operating_hours_message",
+  "operating_hours_status_indicator"
  ],
  "fields": [
   {
@@ -257,7 +262,8 @@
   {
    "fieldname": "pull_fuel_consumption",
    "fieldtype": "Button",
-   "label": "Pull Fuel Consumption"
+   "label": "Pull Fuel Consumption",
+   "hidden": 1
   },
   {
    "fieldname": "last_fuel_consumption_sync",
@@ -269,7 +275,7 @@
    "fieldname": "last_fuel_consumption_status",
    "fieldtype": "Select",
    "label": "Fuel Retrieval Status",
-   "options": "\nNever Run\nSuccess\nPartial\nFailed",
+   "options": "\nNever Run\nQueued\nSuccess\nPartial\nFailed",
    "default": "Never Run",
    "read_only": 1
   },
@@ -366,13 +372,16 @@
    "fieldname": "fuel_consumption_pull_time",
    "fieldtype": "Time",
    "label": "Daily Fuel Retrieval Time",
-   "default": "18:00:00"
+   "default": "18:00:00",
+   "hidden": 1,
+   "read_only": 1
   },
   {
    "fieldname": "last_fuel_consumption_scheduled_date",
    "fieldtype": "Date",
    "label": "Last Scheduled Fuel Retrieval",
-   "read_only": 1
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "active_regeneration_notice",
@@ -383,29 +392,60 @@
   {
    "fieldname": "operating_hours_schedule_tab",
    "fieldtype": "Tab Break",
-   "label": "Operating Hours Schedule"
+   "label": "Fuel & Operating Hours Schedule"
   },
   {
    "fieldname": "operating_hours_schedule_section",
    "fieldtype": "Section Break",
-   "label": "Operating Hours Retrieval Schedule"
+   "label": "Shared Fuel & Operating Hours Retrieval Schedule"
   },
   {
    "fieldname": "operating_hours_schedule_enabled",
    "fieldtype": "Check",
-   "label": "Enable Automatic Operating Hours Retrieval",
+   "label": "Enable Automatic Fuel & Operating Hours Retrieval",
    "default": "0"
   },
   {
    "fieldname": "operating_hours_schedule",
    "fieldtype": "Table",
-   "label": "Site and Shift Schedules",
-   "options": "Bell Operating Hours Schedule"
+   "label": "Shared Site and Shift Schedules",
+   "options": "Bell Operating Hours Schedule",
+   "description": "Both Fuel Consumption and Operating Hours use these site and shift pull times."
   },
   {
    "fieldname": "pull_operating_hours_now",
    "fieldtype": "Button",
-   "label": "Pull Operating Hours Now"
+   "label": "Pull Fuel & Operating Hours Now"
+  },
+  {
+   "fieldname": "fuel_consumption_status_indicator",
+   "fieldtype": "HTML",
+   "label": "Fuel Retrieval Indicator"
+  },
+  {
+   "fieldname": "last_operating_hours_sync",
+   "fieldtype": "Datetime",
+   "label": "Last Operating Hours Retrieval",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_operating_hours_status",
+   "fieldtype": "Select",
+   "label": "Operating Hours Retrieval Status",
+   "options": "\nNever Run\nQueued\nSuccess\nPartial\nFailed",
+   "default": "Never Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_operating_hours_message",
+   "fieldtype": "Small Text",
+   "label": "Operating Hours Retrieval Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "operating_hours_status_indicator",
+   "fieldtype": "HTML",
+   "label": "Operating Hours Retrieval Indicator"
   }
  ],
  "permissions": [

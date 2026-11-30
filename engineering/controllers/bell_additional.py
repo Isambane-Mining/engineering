@@ -208,6 +208,81 @@ def _identity(mapping):
     }
 
 
+
+
+
+
+def _import_fields(status, error, attempted_at):
+    message = str(error or "")
+    return {
+        "import_failed": 1 if status == "Failed" else 0,
+        "last_import_attempt": attempted_at.replace(tzinfo=None),
+        "import_status": status,
+        "import_error": message[:140],
+        "import_error_details": message[:4000],
+    }
+
+
+def _failed_attempt_values(
+    kind, mapping, error, now, shift_date, shift_name,
+    pull_time, mapping_site, machine_start,
+):
+    message = str(error)
+    identity = _identity(mapping)
+    attempted = now.replace(tzinfo=None)
+
+    if kind == "fuel_consumption":
+        key = _key(
+            "FUEL24-IMPORT", mapping.pin,
+            (now.isoformat(), shift_date, shift_name, pull_time),
+        )
+        attempt_local = now.astimezone(
+            ZoneInfo("Africa/Johannesburg")
+        )
+        title = (
+            f"{mapping.asset} - {shift_date:%d-%m-%Y} - "
+            f"{shift_name} ({attempt_local:%H:%M})"
+        )
+        return FUEL_DOCTYPE, {
+            **identity,
+            "external_key": key,
+            "record_title": title,
+            "site": mapping_site,
+            "shift_date": shift_date,
+            "shift": shift_name,
+            "scheduled_pull_time": pull_time,
+            "retrieval_status": "Not Reporting",
+            "fuel_consumed": None,
+            "fuel_units": "",
+            "measurement_timestamp": None,
+            "retrieved_at": attempted,
+            "query_start": machine_start.replace(tzinfo=None),
+            "query_end": attempted,
+            "source_event_xml": "",
+            "source_checksum": hashlib.sha256(message.encode()).hexdigest(),
+            **_import_fields("Failed", message, now),
+        }
+
+    key = _key(
+        "FAULT-IMPORT", mapping.pin,
+        (now.isoformat(),),
+    )
+    return FAULT_DOCTYPE, {
+        **identity,
+        "external_key": key,
+        "record_type": "Retrieval Attempt",
+        "fault_code": "",
+        "description": "Fault-code retrieval failed",
+        "occurred_at": None,
+        "retrieved_at": attempted,
+        "query_start": machine_start.replace(tzinfo=None),
+        "query_end": attempted,
+        "source_event_xml": "",
+        "source_checksum": hashlib.sha256(message.encode()).hexdigest(),
+        **_import_fields("Failed", message, now),
+    }
+
+
 def _set_status(kind, success, message, partial=False):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -411,9 +486,25 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                             (code, timestamp.isoformat()),
                         )
 
+                        fault_utc = (
+                            timestamp.replace(tzinfo=timezone.utc)
+                            if timestamp.tzinfo is None
+                            else timestamp.astimezone(timezone.utc)
+                        )
+                        fault_local = fault_utc.astimezone(
+                            ZoneInfo("Africa/Johannesburg")
+                        )
+                        record_title = (
+                            f"{mapping.asset} - {fault_local:%d-%m-%Y} - "
+                            f"Fault {code} ({fault_local:%H:%M})"
+                        )
+
                         values = {
                             **identity,
                             "external_key": key,
+                            "record_title": record_title,
+                            "record_type": "Fault Event",
+                            **_import_fields("Success", "", now),
                             "fault_code": code,
                             "description": data.get("Description") or "",
                             "occurred_at": timestamp,
@@ -444,14 +535,21 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                             (timestamp.isoformat(),),
                         )
 
-                        measurement_local = timestamp.replace(
-                            tzinfo=timezone.utc
-                        ).astimezone(ZoneInfo("Africa/Johannesburg"))
+                        measurement_utc = (
+                            timestamp.replace(tzinfo=timezone.utc)
+                            if timestamp.tzinfo is None
+                            else timestamp.astimezone(timezone.utc)
+                        )
+                        measurement_local = measurement_utc.astimezone(
+                            ZoneInfo("Africa/Johannesburg")
+                        )
+                        measurement_display = measurement_local.replace(
+                            tzinfo=None
+                        )
 
                         record_title = (
                             f"{mapping.asset} - {shift_date:%d-%m-%Y} - "
-                            f"{shift_name} ({pull_time}) - "
-                            f"{measurement_local:%H%M} - {key[-6:]}"
+                            f"{shift_name} ({measurement_local:%H:%M})"
                         )
 
                         values = {
@@ -464,10 +562,11 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                             "scheduled_pull_time": (
                                 pull_time if schedule_entry else None
                             ),
+                            **_import_fields("Success", "", now),
                             "retrieval_status": "Reporting",
                             "fuel_consumed": consumed,
                             "fuel_units": units,
-                            "measurement_timestamp": timestamp,
+                            "measurement_timestamp": measurement_display,
                             "retrieved_at": now.replace(tzinfo=None),
                             "query_start": machine_start.replace(tzinfo=None),
                             "query_end": now.replace(tzinfo=None),
@@ -487,8 +586,13 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                 failures.append(
                     f"{mapping.equipment_id or mapping.pin}: {str(error)[:180]}"
                 )
+                failed_doctype, failed_values = _failed_attempt_values(
+                    kind, mapping, error, now, shift_date, shift_name,
+                    pull_time, mapping_site, machine_start,
+                )
+                pending.append((failed_doctype, failed_values))
 
-        if successful_machines == 0 and skipped_machines:
+        if successful_machines == 0 and skipped_machines and not failures:
             return {
                 "ok": True,
                 "count": 0,
@@ -496,7 +600,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                 "message": "No machines due for retry. Existing reporting errors remain flagged.",
             }
 
-        if successful_machines == 0:
+        if successful_machines == 0 and not pending:
             raise BellAdditionalError(
                 "All eligible machines failed. No records imported. "
                 + "; ".join(failures[:5])
@@ -518,8 +622,12 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
             raise
 
         label = "fault events" if kind == "fault_codes" else "fuel readings"
+        retrieved_count = sum(
+            1 for _, values in pending
+            if values.get("import_status") == "Success"
+        )
         message = (
-            f"Retrieved {len(pending)} {label}. "
+            f"Retrieved {retrieved_count} {label}. "
             f"{successful_machines}/{len(mappings)} machines successful. "
             f"{created} created; {updated} updated."
         )
@@ -606,7 +714,7 @@ def _due_fuel_schedules(settings, now):
 
             run_key = f"{row.name}|{scheduled_at.isoformat()}"
 
-            if 0 <= age < 360 and row.last_fuel_run_key != run_key:
+            if 0 <= age < 1800 and row.last_fuel_run_key != run_key:
                 due.append((row, shift_date, run_key, scheduled_at))
 
     return due

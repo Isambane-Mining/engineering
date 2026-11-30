@@ -36,6 +36,9 @@ frappe.ui.form.on("API Bell Settings", {
         frm.fields_dict.sync_now.$input?.prop(
             "disabled", !can_write || !frm.doc.enabled
         );
+        frm.fields_dict.pull_operating_hours_now.$input?.prop(
+            "disabled", !can_write || !frm.doc.enabled
+        );
 
         frm.fields_dict.machine_mappings.grid.cannot_add_rows = true;
         frm.fields_dict.machine_mappings.grid.cannot_delete_rows = true;
@@ -140,8 +143,40 @@ frappe.ui.form.on("API Bell Settings", {
     pull_operating_hours_now(frm) {
         bell_settings_action(
             frm,
-            "pull_operating_hours_now",
-            "Pull Operating Hours"
+            "pull_fuel_and_operating_hours_now",
+            "Pull Fuel & Operating Hours"
         );
     }
+});
+
+
+frappe.ui.form.on("API Bell Settings", {
+    refresh(frm) {
+        const indicators = [
+            ["last_fuel_consumption_status", "fuel_consumption_status_indicator"],
+            ["last_operating_hours_status", "operating_hours_status_indicator"],
+        ];
+
+        const colors = {
+            Success: "green",
+            Failed: "red",
+            Partial: "orange",
+            Queued: "blue",
+            "Never Run": "gray",
+        };
+
+        indicators.forEach(([status_field, html_field]) => {
+            const status = frm.doc[status_field] || "Never Run";
+            const color = colors[status] || "gray";
+            const wrapper = frm.fields_dict[html_field]?.$wrapper;
+
+            if (wrapper) {
+                wrapper.html(
+                    `<span class="indicator-pill ${color}">${
+                        frappe.utils.escape_html(status)
+                    }</span>`
+                );
+            }
+        });
+    },
 });

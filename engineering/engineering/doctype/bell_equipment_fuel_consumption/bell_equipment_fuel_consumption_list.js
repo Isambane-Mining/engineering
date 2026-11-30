@@ -1,6 +1,13 @@
 frappe.listview_settings["Bell Equipment Fuel Consumption"] = {
-    add_fields: ["asset", "fuel_consumed", "fuel_units", "measurement_timestamp"],
+    add_fields: ["record_title", "asset", "import_status"],
     get_indicator(doc) {
-        return [__("Fuel Reading"), "blue", "fuel_consumed,>=,0"];
+        const status = doc.import_status;
+        if (status === "Success") {
+            return [__("Success"), "green", "import_status,=,Success"];
+        }
+        if (status === "Failed") {
+            return [__("Failed"), "red", "import_status,=,Failed"];
+        }
+        return [__("Unknown"), "orange", "import_status,=,"];
     }
 };

@@ -147,7 +147,11 @@ class TestBellResultStorage(unittest.TestCase):
 
         values = doc.update.call_args.args[0]
         self.assertEqual(values["asset"], "TEST-ASSET")
-        self.assertEqual(values["operating_hours"], 29144.8)
+        self.assertNotIn("operating_hours", values)
+        self.assertNotIn("operating_hours_timestamp", values)
+        self.assertNotIn("fuel_consumed", values)
+        self.assertNotIn("fuel_units", values)
+        self.assertNotIn("fuel_consumed_timestamp", values)
         self.assertEqual(values["engine_running"], "Running")
         self.assertTrue(values["source_checksum"])
 

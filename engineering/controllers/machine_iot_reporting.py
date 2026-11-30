@@ -1,0 +1,448 @@
+"""Permission-aware report population shared by UI and XLSX; no writes."""
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import frappe
+from engineering.controllers.machine_iot_bell import (
+    SAST, calculate_hours, calculate_measurement_hours, classify_bell_measurement, local_datetime, sast_display, select_fuel, _number, _time,
+)
+from engineering.controllers.machine_iot_report import classify_shift, filter_rows, summarize
+
+TIMESTAMPS = {
+    'BELL':dict(fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
+                location='location_timestamp',faults='occurred_at',source='fleet_snapshot_timestamp',fuel_events='measurement_timestamp'),
+    'KOBELCO':dict(fleet='snapshot_timestamp',hours='operating_hours_timestamp',fuel='fuel_used_last24_timestamp',location='location_timestamp',source='snapshot_timestamp'),
+    'MPI':dict(fleet='position_timestamp',location='position_timestamp',activity='position_timestamp'),
+}
+CONTEXT_FIELDS = {'asset','site','shift','shift_date','shift_start','shift_end','scheduled_pull_time',
+                  'import_status','import_failed','retrieval_status','retrieved_at','fetched_at','fleet_snapshot_timestamp','telemetry_version'}
+PUBLIC_CONTEXT = ['site','shift','operational_date','import_status','data_quality']
+CONTEXT_LABELS = dict(site='Site',shift='Shift',operational_date='Operational Date',import_status='Import Status',data_quality='Data Quality')
+
+
+def source_timezone(oem, dt, field, system_tz):
+    if dt=='Bell Operating Hours Reading':
+        if field=='fleet_snapshot_timestamp':return ZoneInfo('UTC')
+        return system_tz if field in ('retrieved_at','last_import_attempt') else SAST
+    if dt=='Bell Equipment Fuel Consumption':
+        return SAST if field=='measurement_timestamp' else ZoneInfo('UTC')
+    if oem=='MPI' or (dt=='Bell Results' and field=='fetched_at'):return system_tz
+    return ZoneInfo('UTC')
+
+
+class Report:
+    def __init__(self, oem, datasets, permitted_fields, filters, now=None):
+        self.oem,self.datasets,self.permitted_fields,self.filters=oem,datasets,permitted_fields,filters
+        self.now=local_datetime(now or datetime.now(SAST))
+        self.system_tz=ZoneInfo(frappe.utils.get_system_timezone())
+        self.schedules=frappe.get_all('Bell Operating Hours Schedule',
+            filters=dict(parent='API Bell Settings',parenttype='API Bell Settings',parentfield='operating_hours_schedule'),
+            fields=['site','enabled','day_of_week','shift','shift_start','shift_end','pull_time'],limit_page_length=0)
+        self.sources={};self.allowed={};self.meta={};self.populations={}
+        for config in datasets.values():
+            dt=config['doctype']
+            if dt in self.sources or not frappe.has_permission(dt,'read'):continue
+            allowed=permitted_fields(dt);self.allowed[dt]=allowed;self.meta[dt]=frappe.get_meta(dt)
+            fields=set(CONTEXT_FIELDS)
+            if dt=='Bell Operating Hours Reading':fields.update(('operating_hours','measurement_identity','duplicate_of','measurement_conflict'))
+            if dt=='Bell Equipment Fuel Consumption':fields.add('record_type')
+            for key,other in datasets.items():
+                if other['doctype']==dt:
+                    fields.update('asset' if f=='fleet_number' else f for f in other['fields'])
+                    fields.add(TIMESTAMPS.get(oem,{}).get(key,''))
+            if oem=='KOBELCO':fields.update(field+'_available' for field in list(fields))
+            fields=(fields & allowed)-set().union(*(set(c['raw']) for c in datasets.values() if c['doctype']==dt))
+            filters={'duplicate_of':['is','not set'],'measurement_conflict':0} if dt=='Bell Operating Hours Reading' else {}
+            self.sources[dt]=frappe.get_list(dt,fields=['name',*sorted(fields)],filters=filters,order_by='modified desc, name desc',limit_page_length=0)
+        self.asset_sites={}
+        if frappe.has_permission('Asset','read') and 'location' in permitted_fields('Asset'):
+            self.asset_sites={r['name']:r.get('location') for r in frappe.get_list('Asset',fields=['name','location'],limit_page_length=0)}
+        self.models={r.get('asset'):r.get('model') for r in reversed(self.sources.get('Bell Results',[])) if r.get('asset') and r.get('model')}
+        for dataset,config in datasets.items():
+            if config['doctype'] in self.sources:
+                self.populations[dataset]=self._population(dataset,config)
+
+    def _timezone(self, dt, field):
+        return source_timezone(self.oem, dt, field, self.system_tz)
+
+    def _normalize(self, source, dataset, config):
+        row=dict(source);dt=config['doctype']
+        if self.oem=='KOBELCO' and (_number(row.get('telemetry_version')) or 0)>=2:
+            for field in list(row):
+                if field.endswith('_available') and row[field] in (0,'0',False):
+                    numeric=field[:-10]
+                    if numeric in row:row[numeric]=None
+        for field in list(row):
+            df=self.meta[dt].get_field(field)
+            if df and df.fieldtype=='Datetime':row[field]=local_datetime(row[field],self._timezone(dt,field))
+        row['fleet_number']=row.get('asset') or 'Unmapped'
+        row['_doctype']=dt;row['_dataset']=dataset
+        row['site']=row.get('site') or self.asset_sites.get(row.get('asset'))
+        row['site_basis']='Recorded' if source.get('site') else 'Current Asset location' if row.get('site') else 'Unknown'
+        field=TIMESTAMPS.get(self.oem,{}).get(dataset)
+        stamp=local_datetime(row.get(field))
+        if not stamp and self.oem=='KOBELCO' and dataset=='fuel':
+            stamp=next((local_datetime(row.get(key)) for key in ('fuel_consumption_timestamp','fuel_remaining_timestamp','def_remaining_timestamp') if local_datetime(row.get(key))),None)
+        if not stamp and dataset in ('fleet','source'):
+            stamp=local_datetime(row.get('fetched_at') or row.get('fleet_snapshot_timestamp'))
+        row['_measurement']=stamp
+        scheduled=bool(row.get('scheduled_pull_time') and row.get('shift_date') and row.get('shift') in ('Day','Night'))
+        if dataset=='hours' and row.get('shift_date'):
+            row['operational_date']=str(row['shift_date'])[:10]
+        elif dataset in ('fuel','fuel_events') and scheduled:
+            row['operational_date']=str(row['shift_date'])[:10]
+        else:row['operational_date']=stamp.date().isoformat() if stamp else None
+        if row.get('shift') not in ('Day','Night') or (dataset in ('fuel','fuel_events') and not scheduled):
+            shift,day=classify_shift(stamp,row.get('site'),self.schedules,completed=dataset=='hours')
+            row['shift']=shift
+            if dataset=='hours' and not source.get('shift_date'):row['operational_date']=day
+        bell_hours=self.oem=='BELL' and dataset=='hours'
+        if bell_hours:
+            row.update(classify_bell_measurement(row,self.schedules))
+            row['operational_date']=row['shift_date']
+        row['import_status']='Failed' if row.get('import_failed') else row.get('import_status') or 'Unknown'
+        row['stale']=bool(stamp and self.now-stamp>timedelta(hours=24) and dataset!='faults')
+        old_measurement=row['stale']
+        if bell_hours and stamp and row.get('shift_end') and stamp<row['shift_end']:
+            row['stale']=True
+        issues=[]
+        if bell_hours and row.get('pull_quality'):issues.append(row['pull_quality'])
+        if row['import_status']=='Failed':issues.append('Failed import')
+        if old_measurement:issues.append('Stale measurement (>24 hours)')
+        elif row['stale']:issues.append('Stale Bell measurement at expected shift boundary')
+        if not stamp:issues.append('Missing source timestamp')
+        if not row.get('site'):issues.append('Unknown site')
+        if not row.get('shift'):issues.append('Unknown shift')
+        if row['site_basis']=='Current Asset location':issues.append('Site uses current Asset location; historical site unverified')
+        if row['import_status']=='Unknown':issues.append('Import status not tracked by this source')
+        if stamp and stamp>self.now:issues.append('Future source timestamp')
+        row['_reporting']=bool(row.get('asset') and stamp and stamp<=self.now and row['import_status']!='Failed' and self.now-stamp<=timedelta(hours=24))
+        row['data_quality']='; '.join(issues) or 'OK'
+        return row
+
+    def _hours(self, rows, config):
+        if self.oem=='BELL':
+            return self._bell_hours(rows)
+        # Derive completed shift windows for cumulative-only OEM snapshots.
+        if self.oem!='BELL':
+            derived=[]
+            for row in rows:
+                if not row.get('shift') or not row.get('operational_date'):continue
+                day=datetime.fromisoformat(row['operational_date']).date()
+                category='Weekday' if day.weekday()<5 else 'Saturday' if day.weekday()==5 else 'Sunday'
+                matches=[s for s in self.schedules if s.get('enabled') and s.get('site')==row.get('site') and s.get('shift')==row['shift'] and s.get('day_of_week')==category]
+                if len(matches)!=1:continue
+                schedule=matches[0];start=datetime.combine(day,_time(schedule['shift_start']));end=datetime.combine(day,_time(schedule['shift_end']))
+                if end<=start:end+=timedelta(days=1)
+                derived.append(dict(row,shift_date=day,shift_start=start,shift_end=end,scheduled_pull_time=schedule['pull_time'],
+                                    source_measurement_timestamp=row['_measurement'],retrieved_at=row.get('fetched_at'),
+                                    import_status='Success' if row['import_status']=='Unknown' and row['_measurement'] else row['import_status']))
+            calculations=calculate_hours(derived,self.schedules,now=self.now,latest_only=False,verify_pull=False)
+        else:calculations=calculate_hours(rows,self.schedules,self.models,now=self.now,latest_only=False)
+        outputs=[]
+        original={r['name']:r for r in rows}
+        represented=set()
+
+        for calculated in calculations:
+            shift_rows=calculated.get('_shift_rows', {})
+            if not shift_rows:
+                continue
+
+            selected_shift=self.filters.get('shift')
+            if selected_shift and selected_shift not in shift_rows:
+                continue
+
+            if selected_shift:
+                representative_source=shift_rows[selected_shift]
+            else:
+                representative_name=calculated.get('name')
+                representative_source=next(
+                    (source for source in shift_rows.values()
+                     if source['name']==representative_name),
+                    next(iter(shift_rows.values()))
+                )
+
+            representative=original.get(representative_source['name'])
+            if not representative:
+                continue
+
+            represented.update(
+                source['name'] for source in shift_rows.values()
+            )
+
+            day_hours=calculated.get('day_hours')
+            night_hours=calculated.get('night_hours')
+            total_hours=calculated.get('total_hours')
+
+            # A selected shift scopes the displayed working-hour total.
+            if selected_shift == 'Day':
+                night_hours=None
+                total_hours=day_hours
+            elif selected_shift == 'Night':
+                day_hours=None
+                total_hours=night_hours
+
+            row=dict(representative)
+            row.update(
+                day_hours=day_hours,
+                night_hours=night_hours,
+                total_hours=total_hours,
+                difference=None,
+                model=row.get('model') or self.models.get(row.get('asset')),
+                shift_date=calculated['shift_date'],
+                operational_date=calculated['shift_date'],
+                shift=selected_shift or '',
+            )
+
+            quality=[calculated.get('data_quality')]
+            for source in shift_rows.values():
+                quality.append(source.get('data_quality'))
+                source_row=original.get(source['name'], {})
+                quality.append(source_row.get('data_quality'))
+
+            row['data_quality']='; '.join(dict.fromkeys(
+                value for value in quality if value and value!='OK'
+            )) or 'OK'
+
+            outputs.append(row)
+
+        # Preserve unclassified and failed source readings for inspection.
+        for row in rows:
+            if row['name'] not in represented:
+                outputs.append(dict(
+                    row,
+                    day_hours=None,
+                    night_hours=None,
+                    total_hours=None,
+                    difference=None,
+                ))
+
+        return outputs
+
+    def _bell_hours(self, rows):
+        # Bell measurements identify endpoints; retrieval time is diagnostic only.
+        calculations=calculate_measurement_hours(rows,self.schedules,self.models,now=self.now)
+        outputs=[]
+        for calculated in calculations:
+            selected=[]
+            failures={}
+            for shift,source in calculated['_shift_rows'].items():
+                candidates=[r for r in rows if r.get('asset')==calculated['fleet_number']
+                            and r.get('site')==calculated['_site']
+                            and str(r.get('shift_date'))==calculated['shift_date'] and r.get('shift')==shift]
+                candidates=filter_rows(candidates,self.filters)
+                if not candidates:
+                    continue
+                failures[shift]=sum(r['import_status']=='Failed' for r in candidates)
+                valid_source=next((r for r in candidates if r['name']==source['name']),None)
+                # An unsuccessful later probe cannot erase an already valid pair
+                # of Bell meters. Explicit Failed filters still show that attempt.
+                if source['working_hours'] is not None and valid_source:
+                    row=valid_source
+                else:
+                    row=max(candidates,key=lambda r:(local_datetime(r.get('retrieved_at')) or datetime.min,r['name']))
+                computed=dict(source)
+                if row['name']!=source['name'] or row['import_status']!='Success':
+                    computed['working_hours']=None
+                    computed['data_quality']=row['data_quality']
+                selected.append((shift,row,computed))
+            if not selected:
+                continue
+            representative=max((r for _,r,_ in selected),key=lambda r:(local_datetime(r.get('retrieved_at')) or datetime.min,r['name']))
+            row=dict(representative,day_hours=None,night_hours=None,total_hours=None,difference=None,
+                     day_state='Missing',night_state='Missing')
+            quality=[]
+            for shift,source,computed in selected:
+                row[shift.lower()+'_hours']=computed['working_hours']
+                row[shift.lower()+'_state']='Failed' if source['import_status']=='Failed' else 'Valid' if computed['working_hours'] is not None else 'Missing'
+                quality.extend((source['data_quality'],shift+': '+computed['data_quality'] if computed['data_quality']!='OK' else ''))
+            required=('Day','Night')
+            for shift in required:
+                if shift not in {s for s,_,_ in selected}:
+                    quality.append(shift+': missing valid reading')
+            if all(row[s.lower()+'_hours'] is not None for s in required):
+                row['total_hours']=round(sum(row[s.lower()+'_hours'] for s in required),3)
+            row.update(shift=self.filters['shift'] or '',
+                       stale=any(r['stale'] for _,r,_ in selected),
+                       import_status='Success' if any(r['import_status']=='Success' for _,r,_ in selected) else representative['import_status'],
+                       _failed_imports=sum(failures.values()),
+                       _reporting=any(r.get('_reporting') for _,r,_ in selected),
+                       model=representative.get('model') or self.models.get(row.get('asset')))
+            row['data_quality']='; '.join(dict.fromkeys(q for q in quality if q and q!='OK')) or 'OK'
+            outputs.append(row)
+        # Unknown pulls have no invented shift/date. Resolved slots appear once.
+        for source in rows:
+            if not source.get('asset') or not source.get('shift'):
+                quality=source['data_quality']
+                if not source.get('asset'):
+                    quality='; '.join(q for q in (quality if quality!='OK' else '', 'Unmapped machine: no cumulative calculation') if q)
+                states=dict(day_state='Missing',night_state='Missing')
+                if source['import_status']=='Failed' and source.get('shift'):
+                    states[source['shift'].lower()+'_state']='Failed'
+                outputs.append(dict(source,day_hours=None,night_hours=None,total_hours=None,difference=None,data_quality=quality,**states))
+        return outputs
+
+    def _population(self, dataset, config):
+        sources=self.sources[config['doctype']]
+        if self.oem=='BELL' and dataset=='hours':
+            sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict')]
+        rows=[self._normalize(r,dataset,config) for r in sources]
+        if dataset=='hours':rows=self._hours(rows,config)
+        # Keep full history for cumulative baselines, then constrain visible population.
+        rows=filter_rows(rows,self.filters,include_status=False)
+        if self.oem=='BELL' and dataset=='fuel':
+            selected=select_fuel(rows,self.now)
+            source_quality={r['name']:r.get('data_quality') for r in rows}
+            for row in selected:
+                messages=[source_quality.get(row['name']),row.get('data_quality')]
+                row['data_quality']='; '.join(dict.fromkeys(message for message in messages if message and message!='OK')) or 'OK'
+                row['diesel_used_24h']=row['fuel_consumed'];row['diesel_units']=row.get('fuel_units')
+            failed=[dict(r,fuel_consumed=None) for r in rows if r.get('import_status')=='Failed']
+            rows=selected+failed
+        elif self.oem=='KOBELCO' and dataset=='fuel':
+            candidates=[]
+            for row in rows:
+                row['diesel_used_24h']=None
+                row['diesel_units']=row.get('fuel_used_last24_units')
+                row['measurement_timestamp']=row.get('fuel_used_last24_timestamp')
+                if row.get('import_status')=='Failed':continue
+                candidates.append(dict(row,fuel_consumed=row.get('fuel_used_last24'),fuel_units=row.get('fuel_used_last24_units'),
+                                       measurement_timestamp=row.get('fuel_used_last24_timestamp'),retrieved_at=row.get('fetched_at'),import_status='Success'))
+            originals={r['name']:r for r in rows}
+            for selected in select_fuel(candidates,self.now):
+                row=originals[selected['name']]
+                row['diesel_used_24h']=selected.get('fuel_consumed')
+                messages=[row.get('data_quality'),selected.get('data_quality')]
+                row['data_quality']='; '.join(dict.fromkeys(message for message in messages if message and message!='OK')) or 'OK'
+        return filter_rows(rows,self.filters)
+
+    def response(self, dataset, start=0, page_length=25):
+        rows=self.populations.get(dataset,[])
+        config=self.datasets.get(dataset)
+        columns=[]
+        if config:
+            if self.oem=='BELL' and dataset=='hours':
+                columns=[
+                    'shift_date',
+                    'fleet_number',
+                    'day_hours',
+                    'night_hours',
+                    'total_hours',
+                ]
+            else:
+                permitted=self.allowed.get(config['doctype'],set())
+                derived={'day_hours','night_hours','total_hours','difference','data_quality','fleet_number','model'} if dataset=='hours' else set()
+                metric_fields=['day_hours','night_hours','total_hours','difference'] if dataset=='hours' else []
+                for field in [*config['fields'],*metric_fields,*PUBLIC_CONTEXT]:
+                    if field not in columns and (field in PUBLIC_CONTEXT or field in derived or ('asset' if field=='fleet_number' else field) in permitted):columns.append(field)
+        # Hours are per shift/date so global shift and status filters never mix their values.
+        public=[]
+        for row in rows:
+            record={'name':row['name']}
+            for field in columns:
+                value=row.get(field)
+                if isinstance(value,datetime):value=sast_display(value)
+                record[field]=value
+
+            # Keep Model available in row data without displaying it
+            # as an Operating Hours table column.
+            if self.oem == 'BELL' and dataset == 'hours':
+                record['model'] = row.get('model')
+                # Hidden diagnostics remain available to the existing details panel.
+                record['data_quality'] = row.get('data_quality')
+                for shift in ('day','night'):
+                    if record[shift+'_hours'] is None:
+                        record[shift+'_hours']=row.get(shift+'_state','Missing')
+
+            public.append(record)
+        metrics=summarize([r for population in self.populations.values() for r in population])
+
+        page_start=start
+        previous_start=max(0,start-page_length) if page_length else 0
+        has_previous=bool(start)
+        next_start=None
+
+        if self.oem == 'BELL' and dataset == 'hours':
+            # Keep all machines for a date together on the same page.
+            public.sort(key=lambda r: (
+                str(r.get('shift_date') or '9999-99-99'),
+                str(r.get('fleet_number') or '').casefold()
+            ))
+
+            if page_length is None:
+                page_rows=public
+                page_start=0
+                previous_start=0
+                has_previous=False
+            else:
+                boundaries=[0]
+                cursor=0
+
+                while cursor < len(public):
+                    page_end=cursor
+
+                    while page_end < len(public):
+                        group_date=public[page_end].get('shift_date') or ''
+                        group_end=page_end+1
+
+                        while (
+                            group_end < len(public)
+                            and (public[group_end].get('shift_date') or '') == group_date
+                        ):
+                            group_end += 1
+
+                        # Never split a date group between pages.
+                        if page_end > cursor and group_end-cursor > page_length:
+                            break
+
+                        page_end=group_end
+
+                        if page_end-cursor >= page_length:
+                            break
+
+                    if page_end <= cursor:
+                        page_end=min(cursor+page_length,len(public))
+
+                    boundaries.append(page_end)
+                    cursor=page_end
+
+                page_index=0
+                for index,boundary in enumerate(boundaries[:-1]):
+                    if boundary <= start:
+                        page_index=index
+
+                page_start=boundaries[page_index]
+                page_end=boundaries[page_index+1] if page_index+1 < len(boundaries) else 0
+                page_rows=public[page_start:page_end]
+
+                previous_start=boundaries[page_index-1] if page_index else 0
+                has_previous=page_index > 0
+                next_start=page_end if page_end < len(public) else None
+
+        else:
+            page_rows=public[start:start+page_length] if page_length is not None else public
+            next_start=(
+                start+len(page_rows)
+                if page_length is not None and start+len(page_rows)<len(public)
+                else None
+            )
+
+        return dict(
+            oem=self.oem,
+            dataset=dataset,
+            doctype=config['doctype'] if config else '',
+            label=config['label'] if config else 'Unavailable integration',
+            columns=columns,
+            rows=page_rows,
+            start=page_start,
+            page_length=page_length,
+            has_more=next_start is not None,
+            has_previous=has_previous,
+            next_start=next_start,
+            previous_start=previous_start,
+            total=len(public),
+            raw_available=bool(config and config['raw']),
+            filters=self.filters,
+            **metrics,
+            summary_scope='Selected OEM across all readable datasets',
+        )

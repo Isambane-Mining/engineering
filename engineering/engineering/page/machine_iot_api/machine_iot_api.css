@@ -67,3 +67,242 @@
                     .mio-right {grid-column:auto;}
                     .mio-table-wrap {max-height:55vh;}
                 }
+
+.mio-pagination-actions {display:flex;gap:6px;}
+.mio-detail-doctype {margin-bottom:10px;}
+.mio-details dl.mio-detail-fields {margin-top:12px;}
+.mio-raw-heading {display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.mio-raw-field {margin-top:10px;}
+.mio-note {margin-bottom:12px;}
+.mio-table td.mio-quality {white-space:normal;min-width:220px;max-width:340px;}
+
+.mio-filter-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap;}
+.mio-filter-toolbar {flex:1;min-width:0;}
+.mio-filter-toolbar .filter-selector {margin:0;}
+.mio-filter-actions {display:flex;gap:6px;align-items:center;min-height:32px;flex-wrap:wrap;}
+.mio-summary {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:8px;}
+.mio-card {padding:12px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:8px;min-width:0;}
+.mio-card strong {display:block;margin-top:6px;font-size:19px;overflow-wrap:anywhere;}
+.mio-summary-scope {margin-bottom:12px;}
+.mio-comparison-panel {margin-top:14px;}
+@media(max-width:1100px) {.mio-summary {grid-template-columns:repeat(4,minmax(0,1fr));}}
+@media(max-width:600px) {.mio-summary {grid-template-columns:repeat(2,minmax(0,1fr));}.mio-filter-bar {align-items:stretch;flex-direction:column;}}
+
+
+/* Machine IoT inline ERPNext report filters */
+.mio-filter-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.mio-filter-controls {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(120px, 1fr));
+    align-items: end;
+    gap: 10px;
+    min-width: 0;
+}
+
+.mio-filter-control {
+    min-width: 0;
+}
+
+.mio-filter-control .form-group {
+    margin-bottom: 0;
+}
+
+.mio-filter-control .control-label {
+    font-size: 12px;
+    margin-bottom: 5px;
+}
+
+.mio-filter-control .control-input {
+    min-width: 0;
+}
+
+.mio-filter-control .control-input input,
+.mio-filter-control .control-input select {
+    width: 100%;
+    min-width: 0;
+}
+
+.mio-filter-actions {
+    display: flex;
+    gap: 6px;
+    align-items: end;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 1200px) {
+    .mio-filter-controls {
+        grid-template-columns: repeat(3, minmax(140px, 1fr));
+    }
+}
+
+@media (max-width: 700px) {
+    .mio-filter-bar {
+        grid-template-columns: 1fr;
+    }
+
+    .mio-filter-controls {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.mio-shift-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.mio-shift-failed {
+    color: #9a3412;
+    background-color: #fff7ed;
+}
+
+.mio-shift-missing {
+    color: #b91c1c;
+    background-color: #fef2f2;
+}
+
+
+/* BELL Operating Hours grouped shift presentation */
+.mio-results-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.mio-hours-legend {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 11px;
+}
+
+.mio-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.mio-legend-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+}
+
+.mio-day-dot {
+    background: #2563eb;
+}
+
+.mio-night-dot {
+    background: #9333ea;
+}
+
+.mio-bell-hours-table {
+    white-space: nowrap;
+}
+
+.mio-bell-hours-table th,
+.mio-bell-hours-table td {
+    vertical-align: middle;
+}
+
+.mio-bell-hours-table th:nth-child(3) {
+    min-width: 390px;
+}
+
+.mio-bell-hours-table td:nth-child(3) {
+    min-width: 390px;
+}
+
+.mio-date-group td {
+    background: #eaf2ff;
+    color: #1e3a8a;
+    padding: 10px 12px;
+    border-bottom: 1px solid #c7dafa;
+    font-weight: 700;
+}
+
+.mio-date-chevron {
+    display: inline-block;
+    margin-right: 9px;
+    font-size: 15px;
+}
+
+.mio-date-icon {
+    margin-right: 8px;
+}
+
+.mio-group-count {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 3px 9px;
+    border-radius: 14px;
+    background: #dbeafe;
+    color: #1e40af;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.mio-shift-values {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.mio-shift-entry {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.mio-shift-name,
+.mio-shift-value {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.mio-day-name,
+.mio-day-value {
+    color: #1d4ed8;
+    background: #dbeafe;
+}
+
+.mio-night-name,
+.mio-night-value {
+    color: #6d28d9;
+    background: #ede9fe;
+}
+
+.mio-total-hours {
+    font-weight: 700;
+}
+
+@media (max-width: 900px) {
+    .mio-hours-legend {
+        justify-content: flex-start;
+    }
+
+    .mio-bell-hours-table th:nth-child(3),
+    .mio-bell-hours-table td:nth-child(3) {
+        min-width: 310px;
+    }
+}

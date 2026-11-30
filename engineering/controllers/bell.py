@@ -154,8 +154,6 @@ def _store_result(machine, mapping, raw_xml):
         "unit_install_timestamp": machine.get("unit_install_timestamp"),
         "fleet_snapshot_timestamp": machine.get("fleet_snapshot_timestamp"),
         "fetched_at": now_datetime(),
-        "operating_hours": machine.get("operating_hours"),
-        "operating_hours_timestamp": machine.get("operating_hours_timestamp"),
         "idle_hours": machine.get("idle_hours"),
         "idle_hours_timestamp": machine.get("idle_hours_timestamp"),
         "load_count": machine.get("load_count"),
@@ -163,9 +161,6 @@ def _store_result(machine, mapping, raw_xml):
         "payload": machine.get("payload"),
         "payload_units": machine.get("payload_units"),
         "payload_timestamp": machine.get("payload_timestamp"),
-        "fuel_consumed": machine.get("fuel_consumed"),
-        "fuel_units": machine.get("fuel_units"),
-        "fuel_consumed_timestamp": machine.get("fuel_consumed_timestamp"),
         "fuel_remaining": machine.get("fuel_remaining"),
         "fuel_remaining_timestamp": machine.get("fuel_remaining_timestamp"),
         "def_remaining": machine.get("def_remaining"),
@@ -203,6 +198,48 @@ def _store_result(machine, mapping, raw_xml):
     )
 
     return outcome
+
+
+def _save_scheduled_results(snapshot, settings, sites, error=None):
+    """Persist the due sites from a shared Fleet response using the daily upsert."""
+    from engineering.controllers.bell_operating_hours import _mapping_index
+
+    created = updated = failed = 0
+    if error:
+        _status(False, error)
+        return {"ok": False, "created": 0, "updated": 0, "failed": 0, "message": error}
+
+    mappings = _mapping_index(settings)
+    candidates = {}
+    for machine in snapshot.machines:
+        mapping = next((mappings[value] for field in ("pin", "serial_number")
+                        if (value := (machine.get(field) or "").strip().upper()) in mappings), None)
+        if not mapping or not mapping.asset:
+            continue
+        if frappe.db.get_value("Asset", mapping.asset, "location") not in sites:
+            continue
+        candidates.setdefault(mapping.asset, []).append((machine, mapping))
+
+    for asset, machines in candidates.items():
+        if len(machines) != 1:
+            failed += 1
+            frappe.log_error(f"Ambiguous Bell Fleet records for {asset}.", "Bell Scheduled Results Save")
+            continue
+        machine, mapping = machines[0]
+        frappe.db.savepoint("bell_scheduled_result_row")
+        try:
+            outcome = _store_result(machine, mapping, snapshot.raw_xml)
+            created += outcome == "created"
+            updated += outcome == "updated"
+        except Exception:
+            frappe.db.rollback(save_point="bell_scheduled_result_row")
+            failed += 1
+            frappe.log_error(frappe.get_traceback(), "Bell Scheduled Results Save")
+
+    ok = bool(created + updated) and not failed
+    message = f"Scheduled Bell Results: {created} created; {updated} updated; {failed} failed."
+    _status(ok, message)
+    return {"ok": ok, "created": created, "updated": updated, "failed": failed, "message": message}
 
 
 def _run(store_results):
@@ -344,3 +381,103 @@ def pull_fault_codes():
 def pull_fuel_consumption():
     from engineering.controllers.bell_additional import pull_fuel_consumption as pull
     return pull()
+
+
+def run_fuel_and_operating_hours_sync():
+    """Background worker for the separate historical Bell datasets."""
+    from engineering.controllers.bell_additional import _run as run_additional
+    from engineering.controllers.bell_operating_hours import (
+        _pull as pull_hours,
+        _set_retrieval_status,
+    )
+
+    try:
+        with frappe.cache.lock(
+            frappe.cache.make_key("bell_manual_sync"),
+            timeout=1200,
+            blocking_timeout=1,
+        ):
+            settings = frappe.get_doc(SETTINGS, SETTINGS)
+
+            if settings.fuel_consumption_enabled:
+                fuel_result = run_additional("fuel_consumption", scheduled=False)
+            else:
+                fuel_result = {
+                    "ok": False,
+                    "message": "Fuel retrieval is disabled.",
+                }
+                frappe.db.set_single_value(SETTINGS, {
+                    "last_fuel_consumption_status": "Failed",
+                    "last_fuel_consumption_message": fuel_result["message"],
+                })
+
+            try:
+                hours_result = pull_hours(manual=True)
+            except Exception as error:
+                _set_retrieval_status(
+                    "Failed",
+                    f"Operating Hours retrieval failed ({type(error).__name__}).",
+                )
+                frappe.log_error(
+                    frappe.get_traceback(),
+                    "Bell Manual Operating Hours Retrieval",
+                )
+                hours_result = {
+                    "ok": False,
+                    "message": "Operating Hours retrieval failed.",
+                }
+
+            frappe.db.commit()
+            return {
+                "fuel": fuel_result,
+                "operating_hours": hours_result,
+            }
+
+    except LockError:
+        _set_retrieval_status(
+            "Failed", "Another Bell Fleet retrieval is running."
+        )
+        frappe.db.set_single_value(SETTINGS, {
+            "last_fuel_consumption_status": "Failed",
+            "last_fuel_consumption_message": "Another Bell Fleet retrieval is running.",
+        })
+        frappe.db.commit()
+    except Exception:
+        frappe.log_error(
+            frappe.get_traceback(),
+            "Bell Combined Historical Retrieval",
+        )
+        _set_retrieval_status("Failed", "Combined historical retrieval failed.")
+        frappe.db.set_single_value(SETTINGS, {
+            "last_fuel_consumption_status": "Failed",
+            "last_fuel_consumption_message": "Combined historical retrieval failed.",
+        })
+        frappe.db.commit()
+
+
+@frappe.whitelist(methods=["POST"])
+def pull_fuel_and_operating_hours_now():
+    """Queue both historical datasets without holding the browser request open."""
+    _settings()
+
+    frappe.db.set_single_value(SETTINGS, {
+        "last_fuel_consumption_status": "Queued",
+        "last_fuel_consumption_message": "Fuel retrieval queued.",
+        "last_operating_hours_status": "Queued",
+        "last_operating_hours_message": "Operating Hours retrieval queued.",
+        "last_operating_hours_sync": now_datetime(),
+    })
+
+    frappe.enqueue(
+        "engineering.controllers.bell.run_fuel_and_operating_hours_sync",
+        queue="long",
+        timeout=1200,
+        enqueue_after_commit=True,
+    )
+
+    frappe.clear_document_cache(SETTINGS, SETTINGS)
+
+    return {
+        "ok": True,
+        "message": "Fuel and Operating Hours retrieval queued. Refresh the settings to see their statuses.",
+    }
