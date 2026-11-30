@@ -91,7 +91,9 @@ def main():
         from frappe.desk.desk_page import get
         page=get('machine-iot-api')
         assert all(control in page['script'] for control in ('date_from','date_to','fleet_number','import_status','make_control','with_doctype'))
-        assert 'style=' not in page['script'] and '.mio-filter-bar' in page['style']
+        assert 'style=' not in page['script']
+        stylesheet = ROOT / 'engineering/public/css/engineering.css'
+        assert '.mio-filter-bar' in stylesheet.read_text()
         assert snapshot()==before,'Read-only audit changed stored source or schedule rows'
         print('PASS:',reports,'filtered reports;',exports,'XLSX comparisons; all23 preserved smoke rows and all source/schedule hashes unchanged; deterministic identities unused.')
     finally:

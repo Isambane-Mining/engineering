@@ -13,7 +13,7 @@ const pageDir = path.join(root, 'engineering/engineering/page/machine_iot_api');
         page.on('pageerror', error => errors.push(error.message));
         await page.setContent('<html><body><main id="wrapper"></main></body></html>');
         await page.addScriptTag({ path: path.resolve(root, '../frappe/node_modules/jquery/dist/jquery.js') });
-        await page.addStyleTag({ path: path.join(pageDir, 'machine_iot_api.css') });
+        await page.addStyleTag({ path: path.join(root, 'engineering/public/css/engineering.css') });
         await page.evaluate(() => {
             const labels = [['fleet', 'Machine & Fleet'], ['hours', 'Operating Hours'], ['fuel', 'Fuel & Fluids'],
                 ['location', 'Location & Movement'], ['faults', 'Fault Codes & Events'], ['source', 'API Source Data'], ['fuel_events', 'Fuel Consumption Events']];

@@ -120,6 +120,7 @@ scheduler_events = {
         "engineering.engineering.doctype.engineering_legals.engineering_legals.queue_unsynced_engineering_legals",
     ],
     "cron": {
+        # Check configured Bell pull times and fault polling intervals.
         "* * * * *": [
             "engineering.controllers.bell_additional.run_scheduled_syncs",
         ],
