@@ -1,10 +1,9 @@
 {
- "doctype": "DocType",
- "name": "Bell Operating Hours Reading",
- "module": "Engineering",
- "engine": "InnoDB",
+ "actions": [],
  "autoname": "field:record_title",
- "track_changes": 1,
+ "creation": "2026-11-30 20:11:39.947429",
+ "doctype": "DocType",
+ "engine": "InnoDB",
  "field_order": [
   "reading_key",
   "record_title",
@@ -35,238 +34,235 @@
   "import_error_details",
   "measurement_identity",
   "duplicate_of",
-  "measurement_conflict"
+  "measurement_conflict",
+  "resolved_by",
+  "resolved_at"
  ],
  "fields": [
   {
    "fieldname": "reading_key",
    "fieldtype": "Data",
    "label": "Reading Key",
-   "reqd": 1,
-   "unique": 1,
    "read_only": 1,
-   "hidden": 1,
-   "in_list_view": 0
+   "reqd": 1,
+   "unique": 1
   },
   {
    "fieldname": "asset",
    "fieldtype": "Link",
-   "label": "Fleet Number",
-   "options": "Asset",
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Fleet Number",
+   "options": "Asset"
   },
   {
    "fieldname": "site",
    "fieldtype": "Link",
+   "in_standard_filter": 1,
    "label": "Site",
    "options": "Location",
-   "reqd": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "reqd": 1
   },
   {
    "fieldname": "shift_date",
    "fieldtype": "Date",
-   "label": "Shift Date",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Shift Date"
   },
   {
    "fieldname": "day_of_week",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Day",
-   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday"
   },
   {
    "fieldname": "shift",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Shift",
-   "options": "Day\nNight\nManual",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "options": "Day\nNight\nManual"
   },
   {
    "fieldname": "shift_start",
    "fieldtype": "Datetime",
-   "label": "Shift Start",
-   "in_list_view": 0
+   "label": "Shift Start"
   },
   {
    "fieldname": "shift_end",
    "fieldtype": "Datetime",
-   "label": "Shift End",
-   "in_list_view": 0
+   "label": "Shift End"
   },
   {
    "fieldname": "scheduled_pull_time",
    "fieldtype": "Time",
    "label": "Scheduled Pull Time",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "operating_hours",
    "fieldtype": "Float",
-   "label": "Cumulative Operating Hours",
-   "reqd": 0,
-   "in_list_view": 0
+   "label": "Cumulative Operating Hours"
   },
   {
    "fieldname": "source_measurement_timestamp",
    "fieldtype": "Datetime",
-   "label": "Bell Measurement Time",
-   "in_list_view": 0,
    "in_standard_filter": 1,
+   "label": "Bell Measurement Time",
    "read_only": 1
   },
   {
    "fieldname": "retrieved_at",
    "fieldtype": "Datetime",
-   "label": "Isambane Pull Time",
-   "reqd": 1,
-   "in_list_view": 0,
    "in_standard_filter": 1,
-   "read_only": 1
+   "label": "Isambane Pull Time",
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "fieldname": "fleet_snapshot_timestamp",
    "fieldtype": "Datetime",
-   "label": "Bell Fleet Snapshot Timestamp",
-   "in_list_view": 0
+   "label": "Bell Fleet Snapshot Timestamp"
   },
   {
    "fieldname": "source_checksum",
    "fieldtype": "Data",
    "label": "Source Checksum",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "record_title",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Record Name",
-   "hidden": 0,
    "read_only": 1,
-   "in_list_view": 1
+   "unique": 1
   },
   {
+   "default": "Reporting",
    "fieldname": "retrieval_status",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Machine Reporting Status",
    "options": "Reporting\nNot Reporting",
-   "default": "Reporting",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "import_tracking_section",
    "fieldtype": "Section Break",
-   "label": "Import Tracking",
-   "in_list_view": 0
+   "label": "Import Tracking"
   },
   {
+   "default": "0",
    "fieldname": "import_failed",
    "fieldtype": "Check",
+   "in_standard_filter": 1,
    "label": "Import Failed",
-   "default": "0",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "last_import_attempt",
    "fieldtype": "Datetime",
+   "in_standard_filter": 1,
    "label": "Last Import Attempt",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "import_status",
    "fieldtype": "Select",
-   "label": "Import Status",
-   "options": "Success\nFailed",
-   "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
+   "label": "Import Status",
+   "options": "Success\nNo Hours\nFailed\nResolved",
+   "read_only": 1,
    "reqd": 1
   },
   {
    "fieldname": "import_error",
    "fieldtype": "Small Text",
    "label": "Import Error",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "import_error_details",
    "fieldtype": "Long Text",
    "label": "Import Error Details",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "equipment_id",
    "fieldtype": "Data",
    "label": "Bell Equipment ID",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "pin",
    "fieldtype": "Data",
    "label": "OEM PIN",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "retrieval_timing_section",
    "fieldtype": "Section Break",
-   "label": "Retrieval Timing",
-   "in_list_view": 0
+   "label": "Retrieval Timing"
   },
   {
    "fieldname": "retrieval_timing_col_2",
-   "fieldtype": "Column Break",
-   "in_list_view": 0
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "retrieval_timing_col_3",
-   "fieldtype": "Column Break",
-   "in_list_view": 0
+   "fieldtype": "Column Break"
   },
   {
+   "description": "Physical Bell measurement identity; populated only on the canonical successful reading.",
    "fieldname": "measurement_identity",
    "fieldtype": "Data",
+   "hidden": 1,
    "label": "Measurement Identity",
    "length": 64,
-   "unique": 1,
    "read_only": 1,
-   "hidden": 1,
-   "description": "Physical Bell measurement identity; populated only on the canonical successful reading."
+   "unique": 1
   },
   {
+   "description": "Canonical reading for an identical historical Bell measurement.",
    "fieldname": "duplicate_of",
    "fieldtype": "Link",
    "label": "Duplicate Of",
    "options": "Bell Operating Hours Reading",
-   "read_only": 1,
-   "description": "Canonical reading for an identical historical Bell measurement."
+   "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Different cumulative meters exist for this site, asset and Bell measurement time; excluded from reports.",
    "fieldname": "measurement_conflict",
    "fieldtype": "Check",
-   "label": "Measurement Conflict",
-   "default": "0",
-   "read_only": 1,
    "in_standard_filter": 1,
-   "description": "Different cumulative meters exist for this site, asset and Bell measurement time; excluded from reports."
+   "label": "Measurement Conflict",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resolved_by",
+   "fieldtype": "Link",
+   "label": "Resolved By Reading",
+   "options": "Bell Operating Hours Reading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resolved_at",
+   "fieldtype": "Datetime",
+   "label": "Resolved At",
+   "read_only": 1
   }
  ],
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-01 07:39:18.090941",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "Bell Operating Hours Reading",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
  "permissions": [
   {
    "export": 1,
@@ -312,9 +308,12 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
+ "search_fields": "asset,site,shift",
+ "show_title_field_in_link": 1,
  "sort_field": "retrieved_at",
  "sort_order": "DESC",
- "search_fields": "asset,site,shift",
+ "states": [],
  "title_field": "record_title",
- "show_title_field_in_link": 1
+ "track_changes": 1
 }

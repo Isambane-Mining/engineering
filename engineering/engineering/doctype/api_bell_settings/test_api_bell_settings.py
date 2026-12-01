@@ -1,6 +1,8 @@
-"""Bell database integration tests. HTTP is always mocked."""
+"""Bell persistence tests. HTTP is mocked; button admission has separate tests."""
 
 import unittest
+from inspect import unwrap
+from frappe.utils import now_datetime
 from datetime import datetime
 from unittest.mock import patch
 
@@ -119,7 +121,7 @@ class TestBellIntegration(unittest.TestCase):
 
     def test_fetch_discovers_embedded_mappings_without_results(self):
         with self.client():
-            result = bell.fetch_fleet()
+            result = unwrap(bell.fetch_fleet)()
 
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["count"], 2)
@@ -137,8 +139,8 @@ class TestBellIntegration(unittest.TestCase):
 
     def test_sync_creates_then_updates_latest_results(self):
         with self.client():
-            first = bell.sync_now()
-            second = bell.sync_now()
+            first = unwrap(bell.sync_now)()
+            second = unwrap(bell.sync_now)()
 
         self.assertTrue(first["ok"], first)
         self.assertEqual(first["created"], 2)
@@ -149,15 +151,15 @@ class TestBellIntegration(unittest.TestCase):
 
         self.assertEqual(frappe.db.count("Bell Results"), 2)
 
-        result = frappe.get_doc("Bell Results", "PIN-PIN-BELL-001")
-        self.assertEqual(result.operating_hours, 29144.8)
+        result = frappe.get_doc("Bell Results", f"UNMAPPED-PIN-BELL-001-{now_datetime():%Y%m%d}")
+        self.assertEqual(result.idle_hours, 4745.47)
         self.assertEqual(result.def_remaining, 0)
         self.assertEqual(result.mapping_status, "Unmapped")
         self.assertIn("<Fleet", result.raw_xml)
 
     def test_manual_asset_mapping_updates_existing_result(self):
         with self.client():
-            result = bell.sync_now()
+            result = unwrap(bell.sync_now)()
 
         self.assertTrue(result["ok"], result)
 
@@ -175,9 +177,12 @@ class TestBellIntegration(unittest.TestCase):
         )
 
         row.asset = asset.name
-        settings.save(ignore_permissions=True)
+        rename = frappe.rename_doc
+        with patch.object(frappe, "rename_doc", side_effect=lambda *a, **k:
+                rename(*a, **dict(k, rebuild_search=False))):
+            settings.save(ignore_permissions=True)
 
-        result = frappe.get_doc("Bell Results", "PIN-PIN-BELL-001")
+        result = frappe.get_doc("Bell Results", f"{asset.name}-{now_datetime():%Y%m%d}")
 
         self.assertEqual(result.asset, asset.name)
         self.assertEqual(result.mapping_status, "Mapped")
@@ -188,7 +193,7 @@ class TestBellIntegration(unittest.TestCase):
         settings.save(ignore_permissions=True)
 
         with self.client():
-            result = bell.test_connection()
+            result = unwrap(bell.test_connection)()
 
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["count"], 2)
@@ -201,13 +206,13 @@ class TestBellIntegration(unittest.TestCase):
 
         with patch.object(bell, "BellClient") as client:
             with self.assertRaises(frappe.ValidationError):
-                bell.sync_now()
+                unwrap(bell.sync_now)()
 
         client.assert_not_called()
 
     def test_failed_sync_preserves_last_success(self):
         with self.client():
-            first = bell.sync_now()
+            first = unwrap(bell.sync_now)()
 
         self.assertTrue(first["ok"])
 
@@ -221,7 +226,7 @@ class TestBellIntegration(unittest.TestCase):
             "BellClient",
             side_effect=BellError("Bell authentication failed."),
         ):
-            failed = bell.sync_now()
+            failed = unwrap(bell.sync_now)()
 
         self.assertFalse(failed["ok"])
         self.assertEqual(

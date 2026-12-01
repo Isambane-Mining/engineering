@@ -5,6 +5,7 @@ import os
 import sys
 from types import SimpleNamespace
 import unittest
+from inspect import unwrap
 from unittest.mock import patch
 
 import frappe
@@ -142,8 +143,8 @@ class SharedScheduleTests(lab.MissingHoursTests):
         with patch.object(results, '_settings', return_value=self.original_get_doc(hours.SETTINGS)), \
              patch.object(results, 'BellClient') as client:
             client.return_value.fetch_fleet.return_value = self.batch()
-            first = results.sync_now()
-            second = results.sync_now()
+            first = unwrap(results.sync_now)()
+            second = unwrap(results.sync_now)()
         self.assertTrue(first['ok'], first)
         self.assertTrue(second['ok'], second)
         self.assertEqual(second['created'], 0)

@@ -1,11 +1,8 @@
 {
+ "actions": [],
+ "creation": "2026-11-25 12:52:11.617731",
  "doctype": "DocType",
- "name": "API Bell Settings",
- "module": "Engineering",
  "engine": "InnoDB",
- "issingle": 1,
- "allow_rename": 0,
- "track_changes": 1,
  "field_order": [
   "api_configuration_tab",
   "enabled",
@@ -77,37 +74,41 @@
    "label": "API Configuration"
   },
   {
+   "default": "0",
    "fieldname": "enabled",
    "fieldtype": "Check",
-   "label": "Enabled",
-   "default": "0"
+   "label": "Enabled"
   },
   {
+   "default": "https://sso.bellequipment.com/connect/token",
    "fieldname": "token_url",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "OAuth Token URL",
-   "default": "https://sso.bellequipment.com/connect/token",
    "reqd": 1
   },
   {
+   "default": "https://b-fleet03.bellequipment.com:8080/Fleet",
    "fieldname": "fleet_url",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Fleet API URL",
-   "default": "https://b-fleet03.bellequipment.com:8080/Fleet",
    "reqd": 1
   },
   {
+   "default": "ISO_Export_Service",
    "fieldname": "client_id",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "OAuth Client ID",
-   "default": "ISO_Export_Service",
    "reqd": 1
   },
   {
+   "default": "jorriej-fleetauth@bell.co.za",
    "fieldname": "username",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "API Username",
-   "default": "jorriej-fleetauth@bell.co.za",
    "reqd": 1
   },
   {
@@ -123,17 +124,17 @@
    "reqd": 1
   },
   {
+   "default": "ISO_Exports",
    "fieldname": "scope",
    "fieldtype": "Data",
    "label": "OAuth Scope",
-   "default": "ISO_Exports",
    "reqd": 1
   },
   {
+   "default": "30",
    "fieldname": "timeout",
    "fieldtype": "Int",
    "label": "Connection Timeout (seconds)",
-   "default": "30",
    "reqd": 1
   },
   {
@@ -187,13 +188,11 @@
    "label": "Machine Mapping"
   },
   {
+   "description": "Use Fetch Fleet to discover machines. Select an existing ERPNext Asset for each machine after verifying its PIN or serial number.",
    "fieldname": "machine_mappings",
    "fieldtype": "Table",
    "label": "Bell Machines to ERPNext Assets",
-   "options": "Bell Machine Mapping",
-   "cannot_add_rows": 1,
-   "cannot_delete_rows": 1,
-   "description": "Use Fetch Fleet to discover machines. Select an existing ERPNext Asset for each machine after verifying its PIN or serial number."
+   "options": "Bell Machine Mapping"
   },
   {
    "fieldname": "additional_telemetry_tab",
@@ -206,16 +205,16 @@
    "label": "Fault Codes"
   },
   {
+   "default": "1",
    "fieldname": "fault_codes_enabled",
    "fieldtype": "Check",
-   "label": "Enable Fault Code Retrieval",
-   "default": "1"
+   "label": "Enable Fault Code Retrieval"
   },
   {
+   "default": "30",
    "fieldname": "fault_codes_lookback_days",
    "fieldtype": "Int",
-   "label": "Initial Fault History (Days)",
-   "default": "30"
+   "label": "Initial Fault History (Days)"
   },
   {
    "fieldname": "pull_fault_codes",
@@ -229,11 +228,11 @@
    "read_only": 1
   },
   {
+   "default": "Never Run",
    "fieldname": "last_fault_codes_status",
    "fieldtype": "Select",
    "label": "Fault Retrieval Status",
    "options": "\nNever Run\nSuccess\nPartial\nFailed",
-   "default": "Never Run",
    "read_only": 1
   },
   {
@@ -248,22 +247,22 @@
    "label": "Fuel Consumption"
   },
   {
+   "default": "1",
    "fieldname": "fuel_consumption_enabled",
    "fieldtype": "Check",
-   "label": "Enable Fuel Retrieval",
-   "default": "1"
+   "label": "Enable Fuel Retrieval"
   },
   {
+   "default": "30",
    "fieldname": "fuel_consumption_lookback_days",
    "fieldtype": "Int",
-   "label": "Initial Fuel History (Days)",
-   "default": "30"
+   "label": "Initial Fuel History (Days)"
   },
   {
    "fieldname": "pull_fuel_consumption",
    "fieldtype": "Button",
-   "label": "Pull Fuel Consumption",
-   "hidden": 1
+   "hidden": 1,
+   "label": "Pull Fuel Consumption"
   },
   {
    "fieldname": "last_fuel_consumption_sync",
@@ -272,11 +271,11 @@
    "read_only": 1
   },
   {
+   "default": "Never Run",
    "fieldname": "last_fuel_consumption_status",
    "fieldtype": "Select",
    "label": "Fuel Retrieval Status",
    "options": "\nNever Run\nQueued\nSuccess\nPartial\nFailed",
-   "default": "Never Run",
    "read_only": 1
   },
   {
@@ -291,17 +290,16 @@
    "label": "Active Regeneration"
   },
   {
+   "default": "0",
    "fieldname": "active_regeneration_enabled",
    "fieldtype": "Check",
    "label": "Enable Active Regeneration Retrieval",
-   "default": "0",
    "read_only": 1
   },
   {
    "fieldname": "active_regeneration_pull_time",
    "fieldtype": "Time",
    "label": "Daily Retrieval Time",
-   "default": "",
    "read_only": 1
   },
   {
@@ -311,11 +309,11 @@
    "read_only": 1
   },
   {
+   "default": "Never Run",
    "fieldname": "last_active_regeneration_status",
    "fieldtype": "Select",
    "label": "Regeneration Retrieval Status",
    "options": "\nNever Run\nSuccess\nFailed",
-   "default": "Never Run",
    "read_only": 1
   },
   {
@@ -356,10 +354,10 @@
    "read_only": 1
   },
   {
+   "default": "320",
    "fieldname": "fault_codes_interval_seconds",
    "fieldtype": "Int",
    "label": "Minimum Fault Retrieval Interval (Seconds)",
-   "default": "320",
    "read_only": 1
   },
   {
@@ -369,19 +367,19 @@
    "read_only": 1
   },
   {
+   "default": "18:00:00",
    "fieldname": "fuel_consumption_pull_time",
    "fieldtype": "Time",
-   "label": "Daily Fuel Retrieval Time",
-   "default": "18:00:00",
    "hidden": 1,
+   "label": "Daily Fuel Retrieval Time",
    "read_only": 1
   },
   {
    "fieldname": "last_fuel_consumption_scheduled_date",
    "fieldtype": "Date",
+   "hidden": 1,
    "label": "Last Scheduled Fuel Retrieval",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "active_regeneration_notice",
@@ -400,17 +398,17 @@
    "label": "Shared Fuel & Operating Hours Retrieval Schedule"
   },
   {
+   "default": "0",
    "fieldname": "operating_hours_schedule_enabled",
    "fieldtype": "Check",
-   "label": "Enable Automatic Fuel & Operating Hours Retrieval",
-   "default": "0"
+   "label": "Enable Automatic Fuel & Operating Hours Retrieval"
   },
   {
+   "description": "Both Fuel Consumption and Operating Hours use these site and shift pull times.",
    "fieldname": "operating_hours_schedule",
    "fieldtype": "Table",
    "label": "Shared Site and Shift Schedules",
-   "options": "Bell Operating Hours Schedule",
-   "description": "Both Fuel Consumption and Operating Hours use these site and shift pull times."
+   "options": "Bell Operating Hours Schedule"
   },
   {
    "fieldname": "pull_operating_hours_now",
@@ -429,11 +427,11 @@
    "read_only": 1
   },
   {
+   "default": "Never Run",
    "fieldname": "last_operating_hours_status",
    "fieldtype": "Select",
    "label": "Operating Hours Retrieval Status",
    "options": "\nNever Run\nQueued\nSuccess\nPartial\nFailed",
-   "default": "Never Run",
    "read_only": 1
   },
   {
@@ -448,6 +446,15 @@
    "label": "Operating Hours Retrieval Indicator"
   }
  ],
+ "grid_page_length": 50,
+ "issingle": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-01 07:36:21.061340",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "API Bell Settings",
+ "owner": "Administrator",
  "permissions": [
   {
    "create": 1,
@@ -478,8 +485,10 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
- "grid_page_length": 50,
- "rows_threshold_for_grid_search": 20
+ "states": [],
+ "track_changes": 1
 }

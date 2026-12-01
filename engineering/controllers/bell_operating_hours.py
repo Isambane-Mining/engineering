@@ -10,7 +10,8 @@ import frappe
 from frappe.utils import now_datetime
 from redis.exceptions import LockError
 
-from engineering.controllers.bell_client import BellClient, BellError
+from engineering.controllers.bell_client import BellClient, BellError, BellRequestBlocked
+from engineering.controllers.bell_manual import manual_action
 from engineering.controllers.bell_measurement_identity import measurement_identity, measurement_title, meter_value
 
 SETTINGS = "API Bell Settings"
@@ -130,11 +131,28 @@ def _due_schedules(settings, now, marker_field="last_run_key"):
             backup = _backup_run_key(primary, scheduled_at)
             marker = getattr(row, marker_field, None)
             age = (now - scheduled_at).total_seconds()
-            if 0 <= age < 1800 and marker not in (primary, backup):
+            if 0 <= age < 3600 and marker not in (primary, backup):
                 due.append((row, shift_date, primary, scheduled_at))
-            elif 3600 <= age < 5400 and marker != backup:
+            elif 3600 <= age and now < _attempt_deadline(settings, row.site, scheduled_at) and marker != backup:
                 due.append((row, shift_date, backup, scheduled_at))
     return due
+
+
+def _attempt_deadline(settings, site, scheduled_at):
+    """A delayed backup stays due until the site's next primary, at most 24h."""
+    deadline = scheduled_at + timedelta(days=1)
+    for row in settings.operating_hours_schedule or []:
+        if not row.enabled or row.site != site:
+            continue
+        for offset in (-1, 0, 1):
+            day = scheduled_at.date() + timedelta(days=offset)
+            category = 'Weekday' if day.weekday() < 5 else 'Saturday' if day.weekday() == 5 else 'Sunday'
+            if category != row.day_of_week:
+                continue
+            candidate = _scheduled_run(row, day)
+            if scheduled_at < candidate < deadline:
+                deadline = candidate
+    return deadline
 
 
 def _attempt_type(entry):
@@ -160,13 +178,13 @@ def _source_local(machine):
     return source.astimezone(TZ).replace(tzinfo=None)
 
 
-def _valid_endpoint_readings(asset, site, endpoint):
-    rows = frappe.get_all(
-        READINGS,
-        filters={"asset": asset, "site": site, "source_measurement_timestamp": endpoint},
-        fields=["operating_hours", "import_status", "import_failed", "duplicate_of", "measurement_conflict"],
-        limit_page_length=0,
-    )
+def _valid_endpoint_readings(asset, site, endpoint, for_update=False):
+    filters = {"asset": asset, "site": site, "source_measurement_timestamp": endpoint}
+    fields = ["name", "operating_hours", "import_status", "import_failed", "duplicate_of", "measurement_conflict"]
+    if for_update:
+        rows = frappe.db.get_values(READINGS, filters, fields, as_dict=True, for_update=True)
+    else:
+        rows = frappe.get_all(READINGS, filters=filters, fields=fields, limit_page_length=0)
     return [row for row in rows if _valid_reading(row)]
 
 
@@ -179,7 +197,61 @@ def _valid_reading(row):
 def _successful_endpoint(asset, site, endpoint):
     valid = _valid_endpoint_readings(asset, site, endpoint)
     # Conflicting successful measurements must remain unresolved, never overwritten.
-    return bool(valid) and len({float(row.get("operating_hours")) for row in valid}) == 1
+    successful = bool(valid) and len({float(row.get("operating_hours")) for row in valid}) == 1
+    if successful:
+        _resolve_failures(asset, site, endpoint)
+    return successful
+
+
+def _resolve_failures(asset, site, endpoint):
+    """Resolve only an explicitly recorded expected endpoint, never a date."""
+    if not asset or not site or endpoint is None:
+        return 0
+    # A current read also sees a concurrent insert winner after the unique-key
+    # collision path, even if this transaction already has an older snapshot.
+    valid = _valid_endpoint_readings(asset, site, endpoint, for_update=True)
+    if not valid or len({float(r.get('operating_hours')) for r in valid}) != 1:
+        return 0
+    canonical = sorted(r['name'] for r in valid)[0]
+    resolved = 0
+    for failure in frappe.db.get_values(READINGS,
+        {'asset': asset, 'site': site, 'shift_end': endpoint},
+        ['name', 'import_status'], as_dict=True, for_update=True):
+        if failure.import_status not in ('Failed', 'No Hours'):
+            continue
+        frappe.db.set_value(READINGS,
+            {'name': failure.name, 'import_status': failure.import_status},
+            {'import_status': 'Resolved', 'resolved_by': canonical, 'resolved_at': now_datetime()})
+        resolved += 1
+    return resolved
+
+
+def _issue_status(error):
+    text = str(error)
+    if 'ambiguous' in text.lower():
+        return 'Failed'
+    missing = ('did not contain operating hours and measurement timestamp',
+               'no valid finite operating-hours meter',
+               'does not match the expected shift boundary',
+               'omitted the machine')
+    return 'No Hours' if any(message in text for message in missing) else 'Failed'
+
+
+def reconcile_reading_issues():
+    """Explicit maintenance operation, deliberately not registered as a patch."""
+    counts = {'resolved': 0, 'no_hours': 0}
+    for failure in frappe.get_all(READINGS, fields=['name', 'asset', 'site', 'shift_end',
+        'import_status', 'import_error_details'], limit_page_length=0):
+        if failure.import_status not in ('Failed', 'No Hours'):
+            continue
+        if failure.shift_end and failure.asset and failure.site:
+            counts['resolved'] += _resolve_failures(failure.asset, failure.site, failure.shift_end)
+        current = frappe.db.get_value(READINGS, {'name': failure.name}, 'import_status')
+        if current == 'Failed' and _issue_status(failure.import_error_details) == 'No Hours':
+            frappe.db.set_value(READINGS, {'name': failure.name, 'import_status': 'Failed'},
+                                {'import_status': 'No Hours'})
+            counts['no_hours'] += 1
+    return counts
 
 
 def _reading_key(asset, source_time, schedule=None, shift_date=None):
@@ -238,7 +310,7 @@ def _scheduled_fallback_key(asset, site, schedule, shift_date):
 def _import_fields(status, error, attempted_at):
     message = str(error or "")
     return {
-        "import_failed": 1 if status == "Failed" else 0,
+        "import_failed": 1 if status in ("Failed", "No Hours") else 0,
         "last_import_attempt": attempted_at,
         "import_status": status,
         "import_error": message[:140],
@@ -248,7 +320,7 @@ def _import_fields(status, error, attempted_at):
 
 def _record_failed_reading(
     machine, mapping, schedule=None, shift_date=None,
-    manual=False, error="Operating Hours retrieval failed.", attempt_type=None,
+    manual=False, error="Operating Hours retrieval failed.", attempt_type=None, issue_status=None,
 ):
     retrieved = now_datetime()
     asset = mapping.asset if mapping else None
@@ -280,6 +352,21 @@ def _record_failed_reading(
     )
 
     start, end = _shift_window(schedule, shift_date) if schedule and shift_date else (None, None)
+    diagnostic = _measurement_diagnostic(machine, end, attempt_type, retrieved)
+    details = message + '\nBell measurement diagnostics: ' + json.dumps(diagnostic, default=str, ensure_ascii=True)
+    status = issue_status or _issue_status(error)
+    if end is not None and asset and site:
+        # A retry updates the outstanding issue rather than inventing another
+        # reading. Existing historical attempts are never deleted or merged.
+        existing = frappe.db.get_value(READINGS,
+            {'asset': asset, 'site': site, 'shift_end': end, 'import_status': status}, 'name')
+        if existing:
+            previous = frappe.db.get_value(READINGS, {'name': existing}, 'import_error_details') or ''
+            frappe.db.set_value(READINGS, {'name': existing}, {
+                'last_import_attempt': retrieved,
+                'import_error_details': previous + '\n' + details,
+            })
+            return existing
     values = {
         "doctype": READINGS,
         "reading_key": key,
@@ -300,10 +387,30 @@ def _record_failed_reading(
         "retrieved_at": retrieved,
         "fleet_snapshot_timestamp": machine.get("fleet_snapshot_timestamp"),
         "source_checksum": hashlib.sha256(message.encode()).hexdigest(),
-        **_import_fields("Failed", message, retrieved),
+        **_import_fields(status, message, retrieved),
+        'import_error_details': details,
     }
 
     frappe.get_doc(values).insert(ignore_permissions=True)
+
+
+def _measurement_diagnostic(machine, endpoint, attempt_type, retrieved):
+    try:
+        source = _source_local(machine)
+    except (ValueError, TypeError):
+        source = None
+    returned = machine.get('operating_hours')
+    if isinstance(returned, float) and not math.isfinite(returned):
+        returned = str(returned)
+    return {
+        'attempt': attempt_type, 'retrieved_at_sast': retrieved.isoformat(),
+        'expected_shift_end_sast': endpoint.isoformat() if endpoint else None,
+        'expected_shift_end_utc': endpoint.replace(tzinfo=TZ).astimezone(timezone.utc).isoformat() if endpoint else None,
+        'returned_meter': returned, 'raw_meter': machine.get('operating_hours_raw'),
+        'raw_timestamp': machine.get('operating_hours_timestamp_raw'),
+        'normalized_timestamp_utc': machine.get('operating_hours_timestamp'),
+        'returned_timestamp_sast': source.isoformat() if source else None,
+    }
 
 
 def _measurement_duplicate(identity, asset, site, stamp, hours, for_update=False):
@@ -383,6 +490,7 @@ def _store_machine(machine, mapping, schedule=None, shift_date=None, manual=Fals
     if strict_endpoint and schedule and source_time_display != _shift_window(schedule, shift_date)[1]:
         raise BellError("Bell measurement does not match the expected shift boundary.")
     if _measurement_duplicate(identity, asset, site, source_time_display, hours):
+        _resolve_failures(asset, site, source_time_display)
         return "duplicate"
 
     # reading_key continues to track the requested scheduler slot. It is never
@@ -444,8 +552,10 @@ def _store_machine(machine, mapping, schedule=None, shift_date=None, manual=Fals
     except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
         # A locking read sees a concurrent canonical winner under repeatable read.
         if _measurement_duplicate(identity, asset, site, source_time_display, hours, for_update=True):
+            _resolve_failures(asset, site, source_time_display)
             return "duplicate"
         raise BellError(f"Bell measurement naming/slot conflict: {record_title}. No record was overwritten.")
+    _resolve_failures(asset, site, source_time_display)
     return "created"
 
 
@@ -517,10 +627,18 @@ def _pull_scheduled(settings, entries):
     # The primary/backup reservation prevents repeated requests for the same attempt.
     try:
         snapshot = BellClient(settings).fetch_fleet()
+    except BellRequestBlocked as exc:
+        return exc.response()
     except Exception as exc:
         error = f"Bell Fleet request failed: {exc}"
 
     results = _sync_scheduled_results(snapshot, settings, {e[0].site for e in entries}, error)
+    if error:
+        # Transport/auth/Fleet errors describe this job, not individual meters.
+        frappe.log_error(error, 'Bell Operating Hours Fleet Retrieval')
+        _set_retrieval_status('Failed', error)
+        return {'ok': False, 'status': 'Failed', 'message': error,
+                **counts, 'attempts': audits, 'results': results}
 
     machines_by_asset = {}
     mappings = _mapping_index(settings)
@@ -537,8 +655,10 @@ def _pull_scheduled(settings, entries):
         failure = error
         frappe.db.savepoint("bell_scheduled_hours_row")
         try:
-            if not failure and len(machines) != 1:
-                failure = "Bell Fleet response omitted the machine or returned ambiguous machine records."
+            if not failure and not machines:
+                failure = "Bell Fleet response omitted the machine."
+            elif not failure and len(machines) > 1:
+                failure = "Bell Fleet response returned ambiguous machine records."
             if not failure and not _finite_meter(machine.get("operating_hours")):
                 failure = "Bell response has no valid finite operating-hours meter."
             source = _source_local(machine) if not failure else None
@@ -604,15 +724,12 @@ def _pull(schedule_entries=None, manual=False):
     mappings = _mapping_index(settings)
     try:
         snapshot = BellClient(settings).fetch_fleet()
-    except Exception as error:
-        for mapping in settings.machine_mappings or []:
-            if mapping.asset:
-                _record_failed_reading(
-                    {}, mapping, manual=manual,
-                    error=f"Bell Fleet request failed: {error}",
-                )
-        _set_retrieval_status("Failed", str(error))
+    except BellRequestBlocked:
         raise
+    except Exception as error:
+        frappe.log_error(f'Bell Fleet request failed: {error}', 'Bell Operating Hours Fleet Retrieval')
+        _set_retrieval_status("Failed", str(error))
+        return {'ok': False, 'status': 'Failed', 'message': f'Bell Fleet request failed: {error}'}
 
     by_site = {}
     for entry in schedule_entries or []:
@@ -715,6 +832,7 @@ def _mark_schedules(settings, entries, retrieved_at):
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action("Operating Hours", fleet=True)
 def pull_operating_hours_now():
     frappe.has_permission(SETTINGS, "write", throw=True)
     try:
@@ -731,7 +849,11 @@ def pull_operating_hours_now():
         )
         return result
     except LockError:
-        return {"ok": False, "message": "An operating-hours retrieval is already running."}
+        return BellRequestBlocked(
+            "An operating-hours retrieval is already running.", in_progress=True
+        ).response()
+    except BellRequestBlocked as exc:
+        return exc.response()
     except BellError as exc:
         _set_retrieval_status("Failed", str(exc))
         return {"ok": False, "status": "Failed", "message": str(exc)}
@@ -766,18 +888,38 @@ def run_scheduled_retrieval():
             "bell_operating_hours_schedule", timeout=600, blocking_timeout=1,
         ):
             # A global lock prevents overlapping due batches with different sites.
-            settings = frappe.get_doc(SETTINGS, SETTINGS)
+            # Refresh child markers with a current read after acquiring the lock;
+            # an older transaction snapshot must not restore a stale reservation.
+            settings = frappe.get_doc(SETTINGS, SETTINGS, for_update=True)
             entries = _due_schedules(settings, now)
             if not entries:
                 return
             # Reserve before I/O, including failed attempts. A durable reservation
             # survives scheduler worker failure and cannot re-run a primary.
+            previous = {row.name: (row.last_run_key, row.get('last_run_at')) for row, *_ in entries}
             _mark_schedules(settings, entries, now_datetime())
             frappe.db.commit()
-            _pull(schedule_entries=entries)
+            try:
+                result = _pull(schedule_entries=entries)
+            except BellRequestBlocked as exc:
+                result = exc.response()
+            if result and result.get('blocked'):
+                # Admission is not an attempted pull. Restore the primary or
+                # backup marker so the existing scheduler can retry it.
+                for row, _, run_key, _ in entries:
+                    key, stamp = previous[row.name]
+                    frappe.db.set_value('Bell Operating Hours Schedule',
+                        {'name': row.name, 'last_run_key': run_key},
+                        {'last_run_key': key, 'last_run_at': stamp}, update_modified=False)
+                    row.last_run_key, row.last_run_at = key, stamp
+                frappe.clear_document_cache(SETTINGS, SETTINGS)
+                frappe.db.commit()
+            return result
 
     except LockError:
         return
+    except BellRequestBlocked as exc:
+        return exc.response()
     except BellError as exc:
         _set_retrieval_status("Failed", str(exc))
         frappe.log_error(str(exc), "Bell Operating Hours Scheduled Retrieval")

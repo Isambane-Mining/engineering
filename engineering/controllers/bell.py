@@ -10,7 +10,8 @@ import frappe
 from frappe.utils import now_datetime
 from redis.exceptions import LockError
 
-from engineering.controllers.bell_client import BellClient, BellError
+from engineering.controllers.bell_client import BellClient, BellError, BellRequestBlocked
+from engineering.controllers.bell_manual import manual_action, current_reservation, run_reserved
 
 
 SETTINGS = "API Bell Settings"
@@ -316,10 +317,12 @@ def _run(store_results):
                 raise
 
     except LockError:
-        return {
-            "ok": False,
-            "message": "A Bell fetch or sync is already running. Try again shortly.",
-        }
+        return BellRequestBlocked(
+            "A Bell fetch or sync is already running.", in_progress=True
+        ).response()
+
+    except BellRequestBlocked as error:
+        return error.response()
 
     except BellError as error:
         message = str(error)
@@ -339,6 +342,7 @@ def _run(store_results):
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action('Test Connection', fleet=True)
 def test_connection():
     settings = _settings(require_enabled=False)
 
@@ -352,6 +356,9 @@ def test_connection():
                 f"{len(snapshot.machines)} machines returned."
             ),
         }
+    except BellRequestBlocked as error:
+        return error.response()
+
     except BellError as error:
         return {"ok": False, "message": str(error)}
     except Exception as error:
@@ -362,11 +369,13 @@ def test_connection():
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action('Fetch Fleet', fleet=True)
 def fetch_fleet():
     return _run(store_results=False)
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action('Sync Now', fleet=True)
 def sync_now():
     return _run(store_results=True)
 
@@ -383,7 +392,15 @@ def pull_fuel_consumption():
     return pull()
 
 
-def run_fuel_and_operating_hours_sync():
+def run_fuel_and_operating_hours_sync(manual_token=None):
+    if manual_token:
+        return run_reserved(manual_token, _run_fuel_and_operating_hours_sync)
+    return manual_action("Fuel & Operating Hours", fleet=True)(
+        _run_fuel_and_operating_hours_sync
+    )()
+
+
+def _run_fuel_and_operating_hours_sync():
     """Background worker for the separate historical Bell datasets."""
     from engineering.controllers.bell_additional import _run as run_additional
     from engineering.controllers.bell_operating_hours import (
@@ -413,6 +430,8 @@ def run_fuel_and_operating_hours_sync():
 
             try:
                 hours_result = pull_hours(manual=True)
+            except BellRequestBlocked as error:
+                hours_result = error.response()
             except Exception as error:
                 _set_retrieval_status(
                     "Failed",
@@ -434,14 +453,8 @@ def run_fuel_and_operating_hours_sync():
             }
 
     except LockError:
-        _set_retrieval_status(
-            "Failed", "Another Bell Fleet retrieval is running."
-        )
-        frappe.db.set_single_value(SETTINGS, {
-            "last_fuel_consumption_status": "Failed",
-            "last_fuel_consumption_message": "Another Bell Fleet retrieval is running.",
-        })
-        frappe.db.commit()
+        return {"ok": False, "blocked": True, "status": "in_progress",
+                "message": "Another Bell Fleet retrieval is running."}
     except Exception:
         frappe.log_error(
             frappe.get_traceback(),
@@ -456,23 +469,21 @@ def run_fuel_and_operating_hours_sync():
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action('Fuel & Operating Hours', fleet=True, queued=True)
 def pull_fuel_and_operating_hours_now():
     """Queue both historical datasets without holding the browser request open."""
     _settings()
 
-    frappe.db.set_single_value(SETTINGS, {
-        "last_fuel_consumption_status": "Queued",
-        "last_fuel_consumption_message": "Fuel retrieval queued.",
-        "last_operating_hours_status": "Queued",
-        "last_operating_hours_message": "Operating Hours retrieval queued.",
-        "last_operating_hours_sync": now_datetime(),
-    })
+    reservation = current_reservation()
 
     frappe.enqueue(
         "engineering.controllers.bell.run_fuel_and_operating_hours_sync",
         queue="long",
         timeout=1200,
         enqueue_after_commit=True,
+        job_id=reservation["job_id"],
+        deduplicate=True,
+        manual_token=reservation["token"],
     )
 
     frappe.clear_document_cache(SETTINGS, SETTINGS)

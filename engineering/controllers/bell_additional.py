@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 import frappe
 import requests
+from engineering.controllers.bell_manual import manual_action
 
 
 SETTINGS = "API Bell Settings"
@@ -663,12 +664,14 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action("Fault Codes")
 def pull_fault_codes():
     frappe.has_permission(SETTINGS, "write", throw=True)
     return _run("fault_codes")
 
 
 @frappe.whitelist(methods=["POST"])
+@manual_action("Fuel")
 def pull_fuel_consumption():
     frappe.has_permission(SETTINGS, "write", throw=True)
     return _run("fuel_consumption")

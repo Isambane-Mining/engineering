@@ -1,9 +1,67 @@
+const bell_manual_buttons = [
+    "test_connection", "fetch_fleet", "sync_now", "pull_fault_codes",
+    "pull_fuel_consumption", "pull_operating_hours_now"
+];
+
+function bell_apply_server_state(frm, state) {
+    frm._bell_manual_state = state;
+    frm._bell_state_received = performance.now();
+    frm._bell_status_known = true;
+    bell_render_buttons(frm);
+}
+
+function bell_remaining(frm) {
+    const state = frm._bell_manual_state;
+    if (!state) return 0;
+    return Math.max(0, Math.ceil((state.retry_after || 0) -
+        (performance.now() - frm._bell_state_received) / 1000));
+}
+
+function bell_render_buttons(frm) {
+    const remaining = bell_remaining(frm);
+    const active = frm._bell_manual_state?.active;
+    const waiting = !frm._bell_status_known || frm._bell_request_pending;
+    const can_write = frm.perm.some(p => p.write);
+    const suffix = active ? __("In progress") : remaining ?
+        `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}` :
+        waiting ? __("Checking...") : "";
+    frm._bell_button_labels ||= {};
+    bell_manual_buttons.forEach(name => {
+        const control = frm.fields_dict[name];
+        if (!control) return;
+        frm._bell_button_labels[name] ||= control.df.label;
+        control.$input?.prop("disabled", !can_write || waiting || active || remaining > 0 ||
+            (name !== "test_connection" && !frm.doc.enabled));
+        control.$input?.text(__(frm._bell_button_labels[name]) + (suffix ? ` (${suffix})` : ""));
+    });
+}
+
+function bell_refresh_server_state(frm) {
+    if (frm._bell_status_pending) return;
+    frm._bell_status_pending = true;
+    frappe.call({
+        method: "engineering.controllers.bell_manual.get_button_status",
+        callback(r) {
+            if (r.message) bell_apply_server_state(frm, r.message);
+        },
+        always() { frm._bell_status_pending = false; }
+    });
+}
+
 function bell_settings_action(frm, method, label) {
     if (frm.is_dirty()) {
         frappe.msgprint(__("Save Bell Settings before contacting the API."));
         return;
     }
-
+    if (frm._bell_request_pending || !frm._bell_status_known ||
+        frm._bell_manual_state?.active || bell_remaining(frm) > 0) {
+        bell_refresh_server_state(frm);
+        return;
+    }
+    // Suppress a second browser click immediately; the server independently
+    // reserves the same site-wide timer for every user and every endpoint.
+    frm._bell_request_pending = true;
+    bell_render_buttons(frm);
     frappe.call({
         method: `engineering.controllers.bell.${method}`,
         type: "POST",
@@ -11,16 +69,26 @@ function bell_settings_action(frm, method, label) {
         freeze_message: __("Contacting Bell..."),
         callback(r) {
             if (!r.message) return;
-
+            if (r.message.manual_state) bell_apply_server_state(frm, r.message.manual_state);
+            let message = r.message.message || "Operation completed.";
+            if (r.message.blocked && r.message.retry_at) {
+                const retry = new Intl.DateTimeFormat(undefined, {
+                    dateStyle: "short", timeStyle: "medium",
+                    timeZone: frappe.boot?.time_zone?.user || "Africa/Johannesburg"
+                }).format(new Date(r.message.retry_at * 1000));
+                message += ` ${__("Retry at {0}", [retry])}`;
+            }
             frappe.msgprint({
                 title: __(label),
-                indicator: r.message.ok ? "green" : "red",
-                message: frappe.utils.escape_html(
-                    r.message.message || "Operation completed."
-                )
+                indicator: r.message.blocked ? "orange" : r.message.ok ? "green" : "red",
+                message: frappe.utils.escape_html(message)
             });
-
-            frm.reload_doc();
+            if (!r.message.blocked) frm.reload_doc();
+        },
+        always() {
+            frm._bell_request_pending = false;
+            bell_render_buttons(frm);
+            bell_refresh_server_state(frm);
         }
     });
 }
@@ -179,4 +247,24 @@ frappe.ui.form.on("API Bell Settings", {
             }
         });
     },
+});
+
+frappe.ui.form.on("API Bell Settings", {
+    refresh(frm) {
+        clearInterval(frm._bell_timer);
+        // A reload always reads the server reservation, never a browser timer.
+        frm._bell_status_known = false;
+        bell_render_buttons(frm);
+        bell_refresh_server_state(frm);
+        let ticks = 0;
+        frm._bell_timer = setInterval(() => {
+            if (cur_frm !== frm) {
+                clearInterval(frm._bell_timer);
+                return;
+            }
+            bell_render_buttons(frm);
+            if (++ticks % 10 === 0) bell_refresh_server_state(frm);
+        }, 1000);
+    },
+    enabled(frm) { bell_render_buttons(frm); }
 });

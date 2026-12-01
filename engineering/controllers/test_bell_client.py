@@ -65,6 +65,13 @@ class TestBellParser(unittest.TestCase):
         machine = parse_fleet_xml(XML).machines[0]
         self.assertEqual(machine["def_remaining"], 0.0)
 
+    def test_hours_diagnostic_retains_raw_meter_and_timestamp_offset(self):
+        raw = XML.replace(b'2026-11-19T22:00:00Z', b'2026-11-20T00:00:00.000+02:00')
+        machine = parse_fleet_xml(raw).machines[0]
+        self.assertEqual(machine['operating_hours_raw'], '29144.80')
+        self.assertEqual(machine['operating_hours_timestamp_raw'], '2026-11-20T00:00:00.000+02:00')
+        self.assertEqual(machine['operating_hours_timestamp'].isoformat(), '2026-11-19T22:00:00')
+
     def test_missing_measurements_remain_missing(self):
         root = ET.fromstring(XML)
         ns = "{http://standards.iso.org/iso/15143/-3}"

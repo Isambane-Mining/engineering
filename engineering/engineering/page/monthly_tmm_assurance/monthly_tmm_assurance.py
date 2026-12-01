@@ -16,6 +16,9 @@ import frappe
 from frappe.utils import getdate, nowdate, now_datetime, get_url
 
 from engineering.controllers.failure_classification import classification_names, standard_subcategory, terms
+from engineering.engineering.page.daily_availability_and_utilization_dashboard.ownership_sections import (
+    should_show_spare_average_section,
+)
 
 
 GROUPS = ('ADTs', 'Excavators', 'Drills', 'Graders', 'FELs', 'Dozers', 'Diesel bowsers', 'Water bowsers', 'TLBs', 'Service trucks')
@@ -25,7 +28,11 @@ CATEGORY_GROUPS = {'ADT': 'ADTs', 'Excavator': 'Excavators', 'Drills': 'Drills',
                    'Service Truck': 'Service trucks', 'TLB': 'TLBs',
                    'Water Bowser': 'Water bowsers', 'Diesel Bowsers': 'Diesel bowsers'}
 OWNERSHIPS = ('Isambane & Excavo Assets', 'Suppliers Assets')
-BASIS = 'A&U Engine · 100% A & U · Production Machines · All Assets · equal mean of positive ownership values, each capped at 100%'
+SPARE_CARDS = {
+    owner: f"{owner} · Swing/Spare" for owner in OWNERSHIPS
+    if should_show_spare_average_section(owner)
+}
+BASIS = 'A&U Engine · 100% A & U · All Assets · Production + Swing/Spare · equal mean of positive Daily cards, each capped at 100%'
 ACTIONS = 'Monthly TMM Assurance Actions'
 PBM = 'Plant Breakdown or Maintenance'
 
@@ -336,7 +343,7 @@ def report_html(data):
     <p><b>Reporting month:</b> {esc(data['month_label'])} · <b>Period:</b> {esc(data['period_label'])} · <b>Submission due:</b> {esc(data['due_date'])}</p>
     <p>{esc(data['population'])}. Counting unit: {esc(data['counting_unit'])}. {esc(data['status_basis'])}.</p>
     <h2>Availability by equipment group</h2>{availability_image(data)}
-    <p class="text-muted">All Assets · 100% A &amp; U · Production Machines. Equal mean of positive Isambane &amp; Excavo and Suppliers category values, each capped at 100%. N/A means neither ownership has a positive value.</p>
+    <p class="text-muted">All Assets · 100% A &amp; U · Production + Swing/Spare. Equal mean of positive Daily category cards, each capped at 100%. N/A means no positive card.</p>
     {''.join(sections)}</body></html>'''
 
 
@@ -427,7 +434,7 @@ def _mpp_periods(site, period):
 
 
 def availability_by_group(site, period):
-    """Return the positive ownership mean and both raw Daily production values."""
+    """Return the mean of positive Daily cards and their raw values."""
     from engineering.engineering.page.daily_availability_and_utilization_dashboard import (
         daily_availability_and_utilization_dashboard as daily,
     )
@@ -435,14 +442,17 @@ def availability_by_group(site, period):
     for ownership in OWNERSHIPS:
         rows = daily.fetch_grouped_data(
             site, period['start'], period['end'],
-            machine_scope='Production Machines',
+            machine_scope='Production + Swing/Spare Machines',
             au_target_filter='100% A & U',
             asset_ownership=ownership,
         )
-        summaries[ownership], _spare = daily.build_scope_averages_from_source_rows(rows)
+        production, spare = daily.build_scope_averages_from_source_rows(rows)
+        summaries[ownership] = production
+        if ownership in SPARE_CARDS:
+            summaries[SPARE_CARDS[ownership]] = spare
     values, raw = {}, {}
     for category, group in CATEGORY_GROUPS.items():
-        raw[group] = {owner: summaries[owner][category]['avail'] for owner in OWNERSHIPS}
+        raw[group] = {card: summary[category]['avail'] for card, summary in summaries.items()}
         positive = [min(100, value) for value in raw[group].values()
                     if value is not None and value > 0]
         values[group] = sum(positive) / len(positive) if positive else None
@@ -614,7 +624,7 @@ def get_report(site, reporting_month=None):
         warnings.extend(month['warnings'])
         if month['status'] != 'ok':
             warnings.append(f"{month['label']}: MPP planning {month['status']}; availability is N/A.")
-            monthly_raw.append({g: {owner: None for owner in OWNERSHIPS} for g in GROUPS})
+            monthly_raw.append({g: dict.fromkeys((*OWNERSHIPS, *SPARE_CARDS.values())) for g in GROUPS})
             monthly.append({g:None for g in GROUPS})
             continue
         rows = _shift_rows(site, month)
@@ -791,7 +801,7 @@ def presentation_bytes(data):
             series.format.fill.solid();series.format.fill.fore_color.rgb = RGBColor.from_string(palette[index])
             series.format.line.fill.background()
         text(page,'\n'.join(f"{m['label']}: {m['dates_label']} · N/A: " + (', '.join(n for n in names if by_group[n]['availability'][i] is None) or 'none') for i,m in enumerate(data['months'])),.55,5.65,12.2,.9,12)
-        text(page,'All Assets · A&U Engine · 100% A & U · Production Machines.\nEqual mean of positive Isambane & Excavo / Suppliers category values, each capped at 100%. N/A = neither ownership positive.',.55,6.5,12.2,.5,11)
+        text(page,'All Assets · A&U Engine · 100% A & U · Production + Swing/Spare.\nEqual mean of positive Daily category cards, each capped at 100%. N/A = no positive card.',.55,6.5,12.2,.5,11)
         # Native workbook gaps preserve N/A separately from measured zero values.
 
     def element(tag, **attrs):
