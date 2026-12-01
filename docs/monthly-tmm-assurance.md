@@ -14,20 +14,23 @@ overlapping periods are rejected. Calendar dates are never substituted.
 
 Availability reuses the Daily A&U Engine Dashboard's `fetch_grouped_data` and
 `build_scope_averages_from_source_rows` helpers for the same site and exact
-inclusive MPP dates. Scope: **100% A & U**, **Production Machines**, **All Assets**.
-Calculate Isambane & Excavo Assets and Suppliers Assets independently with Daily's
-production category summaries. Cap each ownership category value at 100%, exclude
-missing, zero and negative values, then take the equal arithmetic mean of the
-positive ownership values. If just one is positive, use it; if neither is positive,
-show N/A. This is an ownership mean, not a combined-hours weighted percentage.
+inclusive MPP dates. Scope: **100% A & U**, **Production + Swing/Spare Machines**,
+**All Assets**. Use the three category cards Daily actually displays:
+Isambane & Excavo Production, Isambane & Excavo Swing/Spare, and Supplier
+Production. Daily hides Supplier Swing/Spare; that card does not contribute.
+Cap each positive card value at 100%, exclude missing, zero and negative values,
+then take the equal arithmetic mean of the remaining cards. If one is positive,
+use it; if none is positive, show N/A. Use the underlying card percentages before
+one-decimal display formatting. Do not average ownership totals or weight by hours.
 
 The shared `availability` arrays feed ERP, native PowerPoint charts and embedded
-workbooks. Each group's `availability_raw` array now contains an object per MPP
-with the two ownership labels and their unbounded Engine values. Raw zeroes and
-missing values remain distinct for diagnosis even though neither enters the mean.
+workbooks. Each group's `availability_raw` array contains an object per MPP:
+`Isambane & Excavo Assets` and `Suppliers Assets` are the Production cards;
+`Isambane & Excavo Assets · Swing/Spare` is the third card. Values are unbounded
+Engine percentages; zero and missing values remain distinct for diagnosis.
 Dozers appear on the first availability slide. Daily/Engine code is unchanged.
-See the [historical LAB ownership audit](monthly-tmm-lab-ownership-audit.md) for
-Water Bowser/TLB results by site, period and ownership.
+See the [historical LAB production ownership audit](monthly-tmm-lab-ownership-audit.md)
+for Water Bowser/TLB results by site, period and ownership.
 Stored A&U rows are still checked for complete source access and category warnings,
 but do not supply Monthly availability percentages. Daily/Engine code is unchanged.
 
