@@ -450,22 +450,32 @@
  ],
  "permissions": [
   {
+   "create": 1,
+   "read": 1,
    "role": "System Manager",
-   "read": 1,
-   "write": 1,
-   "create": 1
+   "write": 1
   },
   {
+   "create": 1,
+   "read": 1,
    "role": "Engineering Area Manager",
-   "read": 1,
-   "write": 1,
-   "create": 1
+   "write": 1
   },
   {
-   "role": "Engineering Manager",
+   "create": 1,
    "read": 1,
-   "write": 1,
-   "create": 1
+   "role": "Engineering Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Information Officer",
+   "share": 1,
+   "write": 1
   }
  ],
  "sort_field": "modified",

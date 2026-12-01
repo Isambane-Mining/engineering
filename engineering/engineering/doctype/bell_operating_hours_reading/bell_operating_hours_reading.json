@@ -269,34 +269,47 @@
  ],
  "permissions": [
   {
-   "role": "System Manager",
+   "export": 1,
    "read": 1,
    "report": 1,
-   "export": 1
+   "role": "System Manager"
   },
   {
-   "role": "Engineering Manager",
+   "export": 1,
    "read": 1,
    "report": 1,
-   "export": 1
+   "role": "Engineering Manager"
   },
   {
-   "role": "Engineering Area Manager",
+   "export": 1,
    "read": 1,
    "report": 1,
-   "export": 1
+   "role": "Engineering Area Manager"
   },
   {
-   "role": "Engineering User",
+   "export": 1,
    "read": 1,
    "report": 1,
-   "export": 1
+   "role": "Engineering User"
   },
   {
-   "role": "Fleet Manager",
+   "export": 1,
    "read": 1,
    "report": 1,
-   "export": 1
+   "role": "Fleet Manager"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Information Officer",
+   "select": 1,
+   "share": 1,
+   "write": 1
   }
  ],
  "sort_field": "retrieved_at",

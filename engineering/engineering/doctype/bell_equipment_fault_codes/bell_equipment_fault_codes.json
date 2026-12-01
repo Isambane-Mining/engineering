@@ -237,20 +237,33 @@
  ],
  "permissions": [
   {
-   "role": "System Manager",
-   "read": 1
+   "read": 1,
+   "role": "System Manager"
   },
   {
-   "role": "Engineering Area Manager",
-   "read": 1
+   "read": 1,
+   "role": "Engineering Area Manager"
   },
   {
-   "role": "Engineering Manager",
-   "read": 1
+   "read": 1,
+   "role": "Engineering Manager"
   },
   {
-   "role": "Engineering User",
-   "read": 1
+   "read": 1,
+   "role": "Engineering User"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Information Officer",
+   "select": 1,
+   "share": 1,
+   "write": 1
   }
  ],
  "sort_field": "occurred_at",
