@@ -50,7 +50,14 @@
   "engine_status_timestamp",
   "raw_section",
   "raw_xml",
-  "source_checksum"
+  "source_checksum",
+  "shift_identity",
+  "site",
+  "shift_date",
+  "shift",
+  "shift_start",
+  "shift_end",
+  "scheduled_pull_time"
  ],
  "fields": [
   {
@@ -334,6 +341,56 @@
    "fieldname": "active_regeneration_hours_timestamp",
    "fieldtype": "Datetime",
    "label": "Active Regeneration Hours Timestamp"
+  },
+  {
+   "fieldname": "shift_identity",
+   "fieldtype": "Data",
+   "label": "Shift Snapshot Identity",
+   "unique": 1,
+   "hidden": 1,
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "options": "Location",
+   "label": "Site",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_date",
+   "fieldtype": "Date",
+   "label": "Shift Start Date",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Select",
+   "options": "Day\nNight",
+   "label": "Shift",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_start",
+   "fieldtype": "Datetime",
+   "label": "Shift Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_end",
+   "fieldtype": "Datetime",
+   "label": "Shift End",
+   "read_only": 1
+  },
+  {
+   "fieldname": "scheduled_pull_time",
+   "fieldtype": "Time",
+   "label": "Scheduled Pull Time",
+   "read_only": 1
   }
  ],
  "permissions": [
