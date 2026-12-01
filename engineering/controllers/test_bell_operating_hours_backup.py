@@ -53,6 +53,7 @@ class BackupTests(unittest.TestCase):
             return bell._pull([self.entry(backup)])
 
     def test_backup_exactly_one_hour_after_configured_primary(self):
+        self.row.last_run_key = self.entry(False)[2]
         self.assertFalse(bell._due_schedules(self.settings, datetime(2026, 11, 26, 19, 4, tzinfo=bell.TZ)))
         self.assertIn('|backup=', self.entry(True)[2])
 
@@ -78,7 +79,7 @@ class BackupTests(unittest.TestCase):
         self.machine['operating_hours_timestamp'] = '2026-11-26T04:00:00Z'
         result = self.pull(True)
         self.assertEqual(result['created'], 0)
-        self.assertTrue(all(row['import_status'] == 'Failed' for row in self.db.rows.values()))
+        self.assertTrue(all(row['import_status'] == 'No Hours' for row in self.db.rows.values()))
         self.assertEqual(next(iter(self.db.rows.values()))['shift'], 'Day')
 
     def test_duplicate_does_not_mutate_existing_record(self):
@@ -109,7 +110,7 @@ class BackupTests(unittest.TestCase):
         clock = Mock(wraps=datetime)
         clock.now.return_value = datetime(2026, 11, 26, 18, 5, tzinfo=bell.TZ)
         original_get_doc = self.db.get_doc
-        def get_doc(*args):
+        def get_doc(*args, **kwargs):
             return self.settings if args[0] == bell.SETTINGS else original_get_doc(*args)
         with patch.object(bell.frappe, 'get_doc', side_effect=get_doc), \
              patch.object(bell.frappe, 'cache') as cache, \
@@ -127,8 +128,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(client.return_value.fetch_fleet.call_count, 2)
         self.assertEqual(self.db.commit.call_count, 2)
         self.assertTrue(self.row.last_run_key.startswith(primary_key + '|backup='))
-        self.assertEqual(len(self.db.rows), 2)
-        self.assertTrue(all(row['shift_end'] == datetime(2026, 11, 26, 18) for row in self.db.rows.values()))
+        self.assertEqual(len(self.db.rows), 0)  # Fleet outage is logged once per job.
+        self.assertEqual(bell.frappe.log_error.call_count, 2)
 
     def test_stale_occupied_legacy_slot_recovers_without_overwriting(self):
         stale = dict(self.machine, operating_hours_timestamp='2026-11-26T04:00:00Z')

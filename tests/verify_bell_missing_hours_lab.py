@@ -59,7 +59,7 @@ class MissingHoursTests(unittest.TestCase):
             self.assertEqual(len(rows), 3)
             by_asset = {r.asset: r for r in rows}
             failed = by_asset[self.assets[0]]
-            self.assertEqual(failed.import_status, 'Failed')
+            self.assertEqual(failed.import_status, 'No Hours')
             self.assertIsNone(failed.operating_hours)
             self.assertIsNone(failed.measurement_identity)
             for field in ('reading_key', 'record_title', 'asset', 'site', 'pin',

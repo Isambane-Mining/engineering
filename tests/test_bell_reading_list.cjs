@@ -50,7 +50,7 @@ const source = path.resolve(__dirname,
         assert.equal(await toggle.isChecked(), false);
         const rows = process.env.BELL_LIST_ROWS
             ? JSON.parse(fs.readFileSync(process.env.BELL_LIST_ROWS, 'utf8'))
-            : [{ name: 'canonical', duplicate_of: null }, { name: 'historical', duplicate_of: 'canonical' }];
+            : [{ name: 'canonical', import_status: 'Success', duplicate_of: null }, { name: 'outstanding', import_status: 'No Hours' }, { name: 'historical', import_status: 'Success', duplicate_of: 'canonical' }, { name: 'resolved attempt', import_status: 'Resolved', resolved_by: 'canonical' }];
         const original = JSON.stringify(rows);
         await page.evaluate(rows => { window.rows = rows; }, rows);
         const visible = () => page.evaluate(() => {
@@ -59,13 +59,16 @@ const source = path.resolve(__dirname,
                 if (f[1] === 'duplicate_of' && f[2] === 'is' && f[3] === 'not set') {
                     return !row.duplicate_of;
                 }
+                if (f[1] === 'import_status' && f[2] === '!=' && f[3] === 'Resolved') {
+                    return row.import_status !== 'Resolved';
+                }
                 return true;
             })).map(row => row.name);
         });
-        const canonical = rows.filter(row => !row.duplicate_of).map(row => row.name);
+        const canonical = rows.filter(row => !row.duplicate_of && row.import_status !== 'Resolved').map(row => row.name);
         assert.deepEqual(await visible(), canonical);
         await toggle.check();
-        assert.deepEqual(await visible(), rows.map(row => row.name));
+        assert.deepEqual(await visible(), rows.filter(row => row.import_status !== 'Resolved').map(row => row.name));
         assert.equal(await page.evaluate(() => listview.start), 0, 'toggle resets pagination');
         await toggle.uncheck();
         assert.deepEqual(await visible(), canonical);
@@ -75,16 +78,26 @@ const source = path.resolve(__dirname,
         });
         assert.equal(await page.evaluate(() => listview.get_filters_for_args()[0][1]), 'asset');
         await toggle.check();
-        assert.equal(await page.evaluate(() => listview.get_filters_for_args().length), 1);
+        assert.equal(await page.evaluate(() => listview.get_filters_for_args().length), 2);
         await toggle.uncheck();
         await page.evaluate(() => { listview.filters = []; });
         assert.deepEqual(await visible(), canonical, 'clearing saved filters keeps duplicates hidden');
         assert.equal(JSON.stringify(await page.evaluate(() => rows)), original, 'audit records unchanged');
+        const history = page.getByRole('checkbox', { name: 'Show Resolved Attempts' });
+        assert.equal(await history.isChecked(), false);
+        await history.check();
+        assert.deepEqual(await visible(), rows.filter(row => !row.duplicate_of).map(row => row.name));
+        await toggle.check();
+        assert.deepEqual(await visible(), rows.map(row => row.name));
+        assert.equal(await page.evaluate(() => listview.get_filters_for_args().length), 0);
+        await history.uncheck();
+        await toggle.uncheck();
+        assert.deepEqual(await visible(), canonical);
         const badges = await page.evaluate(() => {
             const settings = frappe.listview_settings['Bell Operating Hours Reading'];
-            return ['Success', 'Failed'].map(import_status => settings.get_indicator({ import_status })[0]);
+            return ['Success', 'Failed', 'No Hours', 'Resolved'].map(import_status => settings.get_indicator({ import_status })[0]);
         });
-        assert.deepEqual(badges, ['Success', 'Failed']);
+        assert.deepEqual(badges, ['Success', 'Failed', 'No Hours', 'Resolved']);
         console.log(`PASS: default ${canonical.length}, enabled ${rows.length}, disabled ${canonical.length}; pagination, filters, badges and audit links preserved.`);
     } finally {
         await browser.close();

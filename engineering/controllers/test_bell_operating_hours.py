@@ -38,6 +38,9 @@ class MemoryReadings:
         return [frappe._dict({field: row.get(field) for field in fields}) if fields else frappe._dict(row)
                 for row in self.rows.values() if self.matches(row, filters or {})]
 
+    def get_values(self, doctype, filters, fields, **kwargs):
+        return self.get_all(doctype, filters, fields)
+
     def get_value(self, doctype, filters, fields=None, **kwargs):
         if doctype == 'Asset':
             return 'Klipfontein'

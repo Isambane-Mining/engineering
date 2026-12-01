@@ -17,6 +17,40 @@ class BellError(Exception):
     pass
 
 
+class BellRequestBlocked(BellError):
+    """An expected admission rejection, not a failed Bell measurement."""
+    def __init__(self, message, *, retry_at=None, in_progress=False):
+        super().__init__(message)
+        self.retry_at = retry_at
+        self.in_progress = in_progress
+
+    def response(self):
+        import time
+        import math
+        return dict(ok=False, blocked=True,
+            status="in_progress" if self.in_progress else "cooldown",
+            message=str(self), retry_at=self.retry_at,
+            retry_after=math.ceil(max(0, self.retry_at-time.time())) if self.retry_at else 0)
+
+
+def fleet_retry_at(now=None):
+    """Read the existing Fleet reservation without consuming another request."""
+    import time
+    import frappe
+    from zoneinfo import ZoneInfo
+    from frappe.utils import get_datetime, get_system_timezone
+    last = frappe.db.get_single_value(
+        "API Bell Settings", "last_fleet_request_at", cache=False
+    )
+    if not last:
+        return None
+    stamp = get_datetime(last)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=ZoneInfo(get_system_timezone()))
+    deadline = stamp.timestamp() + 300
+    return deadline if deadline > (now if now is not None else time.time()) else None
+
+
 def _claim_fleet_request():
     """Enforce one shared five-minute Bell Fleet request interval."""
     import frappe
@@ -32,14 +66,14 @@ def _claim_fleet_request():
     )
 
     if not locked or locked[0][0] != 1:
-        raise BellError(
-            "Could not reserve the Bell Fleet API request. Try again shortly."
+        raise BellRequestBlocked(
+            "A Bell Fleet request is in progress.", in_progress=True
         )
 
     try:
         now = now_datetime()
         last = frappe.db.get_single_value(
-            "API Bell Settings", "last_fleet_request_at"
+            "API Bell Settings", "last_fleet_request_at", cache=False, for_update=True
         )
 
         if last:
@@ -49,10 +83,10 @@ def _claim_fleet_request():
 
             if remaining > 0:
                 minutes = max(1, int((remaining + 59) // 60))
-                raise BellError(
+                raise BellRequestBlocked(
                     f"Bell Fleet rate limit active. "
                     f"Wait approximately {minutes} minute(s) before "
-                    f"the next Fleet request."
+                    f"the next Fleet request.", retry_at=fleet_retry_at()
                 )
 
         # Persist the request timestamp before contacting Bell.
@@ -215,6 +249,9 @@ def parse_fleet_xml(raw_xml):
             if name not in mappings:
                 continue
 
+            if name == 'CumulativeOperatingHours':
+                machine['operating_hours_timestamp_raw'] = metric.attrib.get('datetime')
+                machine['operating_hours_raw'] = _text(metric, 'Hour')
             timestamp = _measurement(machine, metric, mappings[name])
             timestamp_fields = {
                 "Location": "location_timestamp",
