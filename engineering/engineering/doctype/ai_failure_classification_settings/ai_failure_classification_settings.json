@@ -5,6 +5,8 @@
   "engine": "InnoDB",
   "field_order": [
     "enabled",
+    "connection_method",
+    "flow_model",
     "ollama_endpoint",
     "preferred_model",
     "available_models",
@@ -24,15 +26,19 @@
       "fieldtype": "Data",
       "label": "Ollama Endpoint",
       "default": "http://127.0.0.1:11434",
-      "reqd": 1
+      "reqd": 0,
+      "mandatory_depends_on": "eval:doc.connection_method !== \"Native Frappe LLM\"",
+      "depends_on": "eval:doc.connection_method !== \"Native Frappe LLM\""
     },
     {
       "fieldname": "preferred_model",
       "fieldtype": "Select",
       "label": "Preferred Model",
       "default": "qwen3:8b",
-      "reqd": 1,
-      "options": "qwen3:8b"
+      "reqd": 0,
+      "options": "qwen3:8b",
+      "mandatory_depends_on": "eval:doc.connection_method !== \"Native Frappe LLM\"",
+      "depends_on": "eval:doc.connection_method !== \"Native Frappe LLM\""
     },
     {
       "fieldname": "request_timeout",
@@ -50,7 +56,24 @@
     {
       "fieldname": "available_models",
       "fieldtype": "Button",
-      "label": "Refresh Available Models"
+      "label": "Refresh Available Models",
+      "depends_on": "eval:doc.connection_method !== \"Native Frappe LLM\""
+    },
+    {
+      "fieldname": "connection_method",
+      "fieldtype": "Select",
+      "label": "AI Connection Method",
+      "options": "Direct Ollama\nNative Frappe LLM",
+      "default": "Direct Ollama",
+      "reqd": 0
+    },
+    {
+      "fieldname": "flow_model",
+      "fieldtype": "Link",
+      "label": "Flow Model",
+      "options": "Flow Model",
+      "depends_on": "eval:doc.connection_method == 'Native Frappe LLM'",
+      "mandatory_depends_on": "eval:doc.connection_method === \"Native Frappe LLM\""
     }
   ],
   "permissions": [
