@@ -24,7 +24,8 @@ CATEGORY_GROUPS = {'ADT': 'ADTs', 'Excavator': 'Excavators', 'Drills': 'Drills',
                    'Grader': 'Graders', 'Loader': 'FELs', 'Dozer': 'Dozers',
                    'Service Truck': 'Service trucks', 'TLB': 'TLBs',
                    'Water Bowser': 'Water bowsers', 'Diesel Bowsers': 'Diesel bowsers'}
-BASIS = 'A&U Engine · 100% A & U · Production Machines · Isambane & Excavo Assets'
+OWNERSHIPS = ('Isambane & Excavo Assets', 'Suppliers Assets')
+BASIS = 'A&U Engine · 100% A & U · Production Machines · All Assets · equal mean of positive ownership values, each capped at 100%'
 ACTIONS = 'Monthly TMM Assurance Actions'
 PBM = 'Plant Breakdown or Maintenance'
 
@@ -335,7 +336,7 @@ def report_html(data):
     <p><b>Reporting month:</b> {esc(data['month_label'])} · <b>Period:</b> {esc(data['period_label'])} · <b>Submission due:</b> {esc(data['due_date'])}</p>
     <p>{esc(data['population'])}. Counting unit: {esc(data['counting_unit'])}. {esc(data['status_basis'])}.</p>
     <h2>Availability by equipment group</h2>{availability_image(data)}
-    <p class="text-muted">A&amp;U Engine category totals: 100% A &amp; U; Production Machines; Isambane &amp; Excavo Assets. N/A means no valid Engine denominator.</p>
+    <p class="text-muted">All Assets · 100% A &amp; U · Production Machines. Equal mean of positive Isambane &amp; Excavo and Suppliers category values, each capped at 100%. N/A means neither ownership has a positive value.</p>
     {''.join(sections)}</body></html>'''
 
 
@@ -426,18 +427,26 @@ def _mpp_periods(site, period):
 
 
 def availability_by_group(site, period):
-    """Return raw Daily production category summaries for this exact MPP."""
+    """Return the positive ownership mean and both raw Daily production values."""
     from engineering.engineering.page.daily_availability_and_utilization_dashboard import (
         daily_availability_and_utilization_dashboard as daily,
     )
-    rows = daily.fetch_grouped_data(
-        site, period['start'], period['end'],
-        machine_scope='Production Machines',
-        au_target_filter='100% A & U',
-        asset_ownership='Isambane & Excavo Assets',
-    )
-    summaries, _spare = daily.build_scope_averages_from_source_rows(rows)
-    return {group: summaries[category]['avail'] for category, group in CATEGORY_GROUPS.items()}
+    summaries = {}
+    for ownership in OWNERSHIPS:
+        rows = daily.fetch_grouped_data(
+            site, period['start'], period['end'],
+            machine_scope='Production Machines',
+            au_target_filter='100% A & U',
+            asset_ownership=ownership,
+        )
+        summaries[ownership], _spare = daily.build_scope_averages_from_source_rows(rows)
+    values, raw = {}, {}
+    for category, group in CATEGORY_GROUPS.items():
+        raw[group] = {owner: summaries[owner][category]['avail'] for owner in OWNERSHIPS}
+        positive = [min(100, value) for value in raw[group].values()
+                    if value is not None and value > 0]
+        values[group] = sum(positive) / len(positive) if positive else None
+    return values, raw
 
 
 def _shift_rows(site, month):
@@ -605,15 +614,14 @@ def get_report(site, reporting_month=None):
         warnings.extend(month['warnings'])
         if month['status'] != 'ok':
             warnings.append(f"{month['label']}: MPP planning {month['status']}; availability is N/A.")
-            monthly_raw.append({g:None for g in GROUPS})
+            monthly_raw.append({g: {owner: None for owner in OWNERSHIPS} for g in GROUPS})
             monthly.append({g:None for g in GROUPS})
             continue
         rows = _shift_rows(site, month)
-        raw = availability_by_group(site, month)
+        values, raw = availability_by_group(site, month)
         monthly_raw.append(raw)
-        # Match Daily category-card bounds after Engine aggregation, preserving
-        # None and genuine zero. ERP and native PowerPoint use this one result.
-        monthly.append({g: None if raw[g] is None else min(100, max(0, raw[g])) for g in GROUPS})
+        # ERP and native PowerPoint consume the same ownership mean.
+        monthly.append(values)
         unknown = sorted({str(r.get('asset_category') or '(blank)') for r in rows
                           if r.get('docstatus')!=2 and r.get('invalid_pre_use_hours')!=1
                           and not equipment_group(r.get('asset_category'))})
@@ -783,7 +791,7 @@ def presentation_bytes(data):
             series.format.fill.solid();series.format.fill.fore_color.rgb = RGBColor.from_string(palette[index])
             series.format.line.fill.background()
         text(page,'\n'.join(f"{m['label']}: {m['dates_label']} · N/A: " + (', '.join(n for n in names if by_group[n]['availability'][i] is None) or 'none') for i,m in enumerate(data['months'])),.55,5.65,12.2,.9,12)
-        text(page,'A&U Engine · 100% A & U · Production Machines category totals.\nIsambane & Excavo Assets · 100 × Engine availability hours / Engine required hours. Display bounded to 0–100%; N/A = no valid denominator.',.55,6.5,12.2,.5,11)
+        text(page,'All Assets · A&U Engine · 100% A & U · Production Machines.\nEqual mean of positive Isambane & Excavo / Suppliers category values, each capped at 100%. N/A = neither ownership positive.',.55,6.5,12.2,.5,11)
         # Native workbook gaps preserve N/A separately from measured zero values.
 
     def element(tag, **attrs):

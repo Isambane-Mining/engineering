@@ -14,14 +14,20 @@ overlapping periods are rejected. Calendar dates are never substituted.
 
 Availability reuses the Daily A&U Engine Dashboard's `fetch_grouped_data` and
 `build_scope_averages_from_source_rows` helpers for the same site and exact
-inclusive MPP dates. Fixed scope: **100% A & U**, **Production Machines**,
-**Isambane & Excavo Assets**. Read the production category summary;
-exclude Swing/Spare machines and never average fleet cards. Engine integrity rules,
-planning and denominator handling apply; a missing/invalid denominator is N/A and
-a genuine zero remains zero. Bounds of 0–100% apply after aggregation. The shared
-`availability` values feed ERP, native PowerPoint charts and embedded workbooks;
-unbounded values remain in each report group’s `availability_raw` array for
-diagnosis. Dozers appear on the first availability slide.
+inclusive MPP dates. Scope: **100% A & U**, **Production Machines**, **All Assets**.
+Calculate Isambane & Excavo Assets and Suppliers Assets independently with Daily's
+production category summaries. Cap each ownership category value at 100%, exclude
+missing, zero and negative values, then take the equal arithmetic mean of the
+positive ownership values. If just one is positive, use it; if neither is positive,
+show N/A. This is an ownership mean, not a combined-hours weighted percentage.
+
+The shared `availability` arrays feed ERP, native PowerPoint charts and embedded
+workbooks. Each group's `availability_raw` array now contains an object per MPP
+with the two ownership labels and their unbounded Engine values. Raw zeroes and
+missing values remain distinct for diagnosis even though neither enters the mean.
+Dozers appear on the first availability slide. Daily/Engine code is unchanged.
+See the [historical LAB ownership audit](monthly-tmm-lab-ownership-audit.md) for
+Water Bowser/TLB results by site, period and ownership.
 Stored A&U rows are still checked for complete source access and category warnings,
 but do not supply Monthly availability percentages. Daily/Engine code is unchanged.
 
