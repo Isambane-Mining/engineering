@@ -24,7 +24,7 @@ CATEGORY_GROUPS = {'ADT': 'ADTs', 'Excavator': 'Excavators', 'Drills': 'Drills',
                    'Grader': 'Graders', 'Loader': 'FELs', 'Dozer': 'Dozers',
                    'Service Truck': 'Service trucks', 'TLB': 'TLBs',
                    'Water Bowser': 'Water bowsers', 'Diesel Bowsers': 'Diesel bowsers'}
-BASIS = 'A&U Engine · 100% A & U · Production + Swing/Spare Machines · Isambane & Excavo Assets'
+BASIS = 'A&U Engine · 100% A & U · Production Machines · Isambane & Excavo Assets'
 ACTIONS = 'Monthly TMM Assurance Actions'
 PBM = 'Plant Breakdown or Maintenance'
 
@@ -185,8 +185,7 @@ def availability_svg(data):
     """Three independently calculated monthly values per group; no averaging."""
     width, height, left, right, top, bottom = 1400, 290, 65, 1380, 30, 220
     groups = [g for g in data['groups'] if g['group'] in GROUPS]
-    values = [v for g in groups for v in g['availability'] if v is not None]
-    maximum = max(100, math.ceil(max(values, default=100)/20)*20)
+    maximum = 100
     colors = ('#234f87', '#3293ff', '#9ad0ff')
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="Availability by equipment group for three individual months" class="tmm-availability-svg">',
            '<rect width="100%" height="100%" fill="white"/>',
@@ -336,7 +335,7 @@ def report_html(data):
     <p><b>Reporting month:</b> {esc(data['month_label'])} · <b>Period:</b> {esc(data['period_label'])} · <b>Submission due:</b> {esc(data['due_date'])}</p>
     <p>{esc(data['population'])}. Counting unit: {esc(data['counting_unit'])}. {esc(data['status_basis'])}.</p>
     <h2>Availability by equipment group</h2>{availability_image(data)}
-    <p class="text-muted">A&amp;U Engine category totals: 100% A &amp; U; Production + Swing/Spare Machines; Isambane &amp; Excavo Assets. N/A means no valid Engine denominator.</p>
+    <p class="text-muted">A&amp;U Engine category totals: 100% A &amp; U; Production Machines; Isambane &amp; Excavo Assets. N/A means no valid Engine denominator.</p>
     {''.join(sections)}</body></html>'''
 
 
@@ -427,17 +426,17 @@ def _mpp_periods(site, period):
 
 
 def availability_by_group(site, period):
-    """Use the Daily dashboard's combined Engine category totals for this MPP."""
+    """Return raw Daily production category summaries for this exact MPP."""
     from engineering.engineering.page.daily_availability_and_utilization_dashboard import (
         daily_availability_and_utilization_dashboard as daily,
     )
     rows = daily.fetch_grouped_data(
         site, period['start'], period['end'],
-        machine_scope='Production + Swing/Spare Machines',
+        machine_scope='Production Machines',
         au_target_filter='100% A & U',
         asset_ownership='Isambane & Excavo Assets',
     )
-    summaries = daily.build_summary_averages_from_source_rows(rows)
+    summaries, _spare = daily.build_scope_averages_from_source_rows(rows)
     return {group: summaries[category]['avail'] for category, group in CATEGORY_GROUPS.items()}
 
 
@@ -601,14 +600,20 @@ def get_report(site, reporting_month=None):
     warnings = []
     unsupported = []
     monthly = []
+    monthly_raw = []
     for month in period['months']:
         warnings.extend(month['warnings'])
         if month['status'] != 'ok':
             warnings.append(f"{month['label']}: MPP planning {month['status']}; availability is N/A.")
+            monthly_raw.append({g:None for g in GROUPS})
             monthly.append({g:None for g in GROUPS})
             continue
         rows = _shift_rows(site, month)
-        monthly.append(availability_by_group(site, month))
+        raw = availability_by_group(site, month)
+        monthly_raw.append(raw)
+        # Match Daily category-card bounds after Engine aggregation, preserving
+        # None and genuine zero. ERP and native PowerPoint use this one result.
+        monthly.append({g: None if raw[g] is None else min(100, max(0, raw[g])) for g in GROUPS})
         unknown = sorted({str(r.get('asset_category') or '(blank)') for r in rows
                           if r.get('docstatus')!=2 and r.get('invalid_pre_use_hours')!=1
                           and not equipment_group(r.get('asset_category'))})
@@ -618,9 +623,12 @@ def get_report(site, reporting_month=None):
     counts, unassigned = breakdown_counts_by_group(site, selected['start'], selected['end'])
     groups = []
     for group in GROUPS:
+        if site.casefold() == 'gwab' and group in ('Drills', 'FELs'):
+            continue
         scope = _scope(site, period['reporting_month'], group)
         saved = _saved(scope)
         groups.append(dict(group=group, availability=[values[group] for values in monthly],
+                           availability_raw=[values[group] for values in monthly_raw],
                            counts=counts[group], pareto=counts[group]['categories'],
                            chart=count_chart_image(counts[group]), full_chart=count_chart_image(counts[group], limit=None),
                            summary=count_summary(counts[group]), **saved,
@@ -754,8 +762,10 @@ def presentation_bytes(data):
 
     by_group = {g['group']:g for g in data['groups'] if g['group'] in GROUPS}
     names_all = list(by_group)
-    for offset in range(0, len(names_all), 5):
-        names = names_all[offset:offset + 5]
+    availability_names = [n for n in ('ADTs', 'Excavators', 'Dozers') if n in by_group]
+    availability_names += [n for n in names_all if n not in availability_names]
+    for offset in range(0, len(availability_names), 5):
+        names = availability_names[offset:offset + 5]
         title = 'Equipment availability' + (' · continued' if offset else '')
         page = slide(title)
         cd = CategoryChartData();cd.categories = names
@@ -764,19 +774,16 @@ def presentation_bytes(data):
         chart = page.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,Inches(.5),Inches(1.65),Inches(12.3),Inches(3.85),cd).chart
         style(chart)
         chart.value_axis.axis_title.text_frame.text = 'Availability (%) — A&U Engine'
-        maximum = max((v for name in names for v in by_group[name]['availability'] if v is not None),default=100)
-        chart.value_axis.maximum_scale = max(100,math.ceil(maximum/20)*20)
+        chart.value_axis.maximum_scale = 100
         chart.plots[0].has_data_labels = True
-        chart.plots[0].data_labels.number_format = '0.00"%"'
-        chart.plots[0].data_labels.font.size = Pt(12)
+        chart.plots[0].data_labels.number_format = '0.0"%"'
+        chart.plots[0].data_labels.font.size = Pt(11)
         chart.plots[0].data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
         for index, series in enumerate(chart.series):
             series.format.fill.solid();series.format.fill.fore_color.rgb = RGBColor.from_string(palette[index])
             series.format.line.fill.background()
-        text(page,'\n'.join(f"{m['label']}: {m['dates_label']}" for m in data['months']),.55,5.65,12.2,.9,15)
-        missing = [f"{m['label']}: "+', '.join(n for n in names if by_group[n]['availability'][i] is None)
-                   for i,m in enumerate(data['months']) if any(by_group[n]['availability'][i] is None for n in names)]
-        text(page,'A&U Engine · 100% A & U · combined category totals (Production + Swing/Spare).\nIsambane & Excavo Assets · 100 × Engine availability hours / Engine required hours. N/A = no valid denominator.',.55,6.5,12.2,.5,11)
+        text(page,'\n'.join(f"{m['label']}: {m['dates_label']} · N/A: " + (', '.join(n for n in names if by_group[n]['availability'][i] is None) or 'none') for i,m in enumerate(data['months'])),.55,5.65,12.2,.9,12)
+        text(page,'A&U Engine · 100% A & U · Production Machines category totals.\nIsambane & Excavo Assets · 100 × Engine availability hours / Engine required hours. Display bounded to 0–100%; N/A = no valid denominator.',.55,6.5,12.2,.5,11)
         # Native workbook gaps preserve N/A separately from measured zero values.
 
     def element(tag, **attrs):

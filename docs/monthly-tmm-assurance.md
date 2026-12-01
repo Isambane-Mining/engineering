@@ -13,12 +13,15 @@ Identical duplicate intervals are warned about and deduplicated; conflicting or
 overlapping periods are rejected. Calendar dates are never substituted.
 
 Availability reuses the Daily A&U Engine Dashboard's `fetch_grouped_data` and
-`build_summary_averages_from_source_rows` helpers for the same site and exact
-inclusive MPP dates. Fixed scope: **100% A & U**, **Production + Swing/Spare
-Machines**, **Isambane & Excavo Assets**. Read the combined category summary;
-never average the Production and Swing/Spare fleet cards. Engine integrity rules,
+`build_scope_averages_from_source_rows` helpers for the same site and exact
+inclusive MPP dates. Fixed scope: **100% A & U**, **Production Machines**,
+**Isambane & Excavo Assets**. Read the production category summary;
+exclude Swing/Spare machines and never average fleet cards. Engine integrity rules,
 planning and denominator handling apply; a missing/invalid denominator is N/A and
-a genuine zero remains zero. ERP and PowerPoint consume the same report values.
+a genuine zero remains zero. Bounds of 0–100% apply after aggregation. The shared
+`availability` values feed ERP, native PowerPoint charts and embedded workbooks;
+unbounded values remain in each report group’s `availability_raw` array for
+diagnosis. Dozers appear on the first availability slide.
 Stored A&U rows are still checked for complete source access and category warnings,
 but do not supply Monthly availability percentages. Daily/Engine code is unchanged.
 
@@ -36,6 +39,11 @@ Explicit mappings:
 | Water Bowser | Water bowsers |
 | TLB | TLBs |
 | Service Truck | Service trucks |
+
+GWAB alone hides Drills and FELs from the shared report response, including
+ERP tabs/charts and presentation sections. Water Bowsers and TLBs remain visible.
+Other sites retain all groups. This is a display restriction; calculations and
+saved action records are unchanged. See the [read-only GWAB deployment checklist](monthly-tmm-gwab-live-verification.md).
 
 Unsupported categories are flagged. Support categories are calculated separately;
 there is no combined Ancillary availability. Existing Ancillary action scopes
