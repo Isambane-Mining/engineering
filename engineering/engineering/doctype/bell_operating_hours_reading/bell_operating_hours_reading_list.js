@@ -6,6 +6,21 @@ frappe.listview_settings["Bell Operating Hours Reading"] = {
         const get_filters = listview.get_filters_for_args.bind(listview);
         let show_duplicates;
         let show_resolved;
+        let active_names;
+        let loading;
+        const refresh = listview.refresh.bind(listview);
+        listview.refresh = async (...args) => {
+            if (!show_duplicates?.get_value() && !show_resolved?.get_value()) {
+                if (!loading) loading = (async () => {
+                    const result = await frappe.call({
+                        method: "engineering.controllers.bell_import_history.get_active_names"
+                    });
+                    active_names = result.message || [];
+                })();
+                try { await loading; } finally { loading = null; }
+            }
+            return refresh(...args);
+        };
         listview.get_filters_for_args = () => {
             const filters = get_filters();
             if (!show_duplicates?.get_value()) {
@@ -13,6 +28,9 @@ frappe.listview_settings["Bell Operating Hours Reading"] = {
             }
             if (!show_resolved?.get_value()) {
                 filters.push([listview.doctype, "import_status", "!=", "Resolved"]);
+            }
+            if (!show_duplicates?.get_value() && !show_resolved?.get_value()) {
+                filters.push([listview.doctype, "name", "in", active_names || []]);
             }
             return filters;
         };

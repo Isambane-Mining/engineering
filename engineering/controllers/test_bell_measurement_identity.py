@@ -56,7 +56,10 @@ class ImportIdentityTests(unittest.TestCase):
         self.schedule.pull_time='19:05:00'
         self.assertEqual(self.store(),'duplicate')
         self.assertEqual(self.store(manual=True),'duplicate')
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
         self.assertEqual(len(self.db.rows),1)
         row=next(iter(self.db.rows.values()))
         self.assertEqual(row['measurement_identity'],identity.measurement_identity('Mine','IS1','2026-11-26 18:00:00'))
@@ -70,7 +73,10 @@ class ImportIdentityTests(unittest.TestCase):
         with patch.object(frappe,'get_doc',wraps=self.db.get_doc) as insertion:
             self.assertEqual(self.store(manual=True),'duplicate')
         insertion.assert_not_called()
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
 
     def test_new_measurement_timestamp_creates_a_new_canonical_record(self):
         self.assertEqual(self.store(),'created')
@@ -91,7 +97,10 @@ class ImportIdentityTests(unittest.TestCase):
         self.machine['operating_hours']=124
         with self.assertRaisesRegex(bell.BellError,'[Cc]onflict'):
             self.store(manual=True)
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
 
     def test_unique_constraint_race_rechecks_the_measurement(self):
         def race(row):
@@ -132,7 +141,10 @@ class RetrievalPathIdentityTests(unittest.TestCase):
         before=copy.deepcopy(self.db.rows)
         result=self.pull(True)
         self.assertEqual((result['created'],result['duplicate']),(0,1))
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
         self.assertEqual(len(self.db.rows),1)
 
     def test_backup_then_manual_pull_keeps_exactly_one_record(self):
@@ -143,7 +155,10 @@ class RetrievalPathIdentityTests(unittest.TestCase):
                 machines=[self.machine],snapshot_timestamp=None)
             result=bell._pull(manual=True)
         self.assertEqual((result['created'],result['duplicate']),(0,1))
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
 
     def test_recovery_of_existing_measurement_skips_successful_insertion(self):
         self.machine['operating_hours_timestamp']='2026-11-25T16:00:00Z'
@@ -154,7 +169,9 @@ class RetrievalPathIdentityTests(unittest.TestCase):
         self.assertEqual(len(recovered),1)
         self.assertEqual(recovered[0]['outcome'],'duplicate')
         successes={name:row for name,row in self.db.rows.items() if row['import_status']=='Success'}
-        self.assertEqual(successes,before)
+        self.assertEqual(set(successes),set(before))
+        for name,old in before.items():
+            self.assertEqual(successes[name]['operating_hours'],old['operating_hours'])
         # The current requested endpoint is still missing: retain its separate
         # failed-attempt indicator, never fabricate another successful reading.
         self.assertEqual(result['attempts'][0]['still_missing'],[self.mapping.asset])
@@ -195,7 +212,10 @@ class DirectInsertHookTests(unittest.TestCase):
             operating_hours=124,source_measurement_timestamp='2026-11-26 18:00:00')
         with self.assertRaisesRegex(bell.BellError,'[Cc]onflict'):
             BellOperatingHoursReading.before_insert(doc)
-        self.assertEqual(self.db.rows,before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            self.assertEqual(self.db.rows[name]['operating_hours'],old['operating_hours'])
+            self.assertEqual(self.db.rows[name]['source_measurement_timestamp'],old['source_measurement_timestamp'])
 
 
 from engineering.controllers import test_machine_iot_global_matrix as matrix

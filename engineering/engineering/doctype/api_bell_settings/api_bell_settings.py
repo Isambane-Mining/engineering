@@ -1,6 +1,4 @@
 from urllib.parse import urlparse
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.model.document import Document
@@ -130,53 +128,20 @@ class APIBellSettings(Document):
             )
 
     def on_update(self):
-        today = datetime.now(
-            ZoneInfo("Africa/Johannesburg")
-        ).strftime("%Y%m%d")
-
+        # Existing IDs are permanent: old daily links remain valid, and a
+        # settings save must never rename a scheduled shift into a daily row.
         for row in self.machine_mappings or []:
-            records = frappe.get_all(
-                "Bell Results",
-                filters={"mapping": row.name},
-                fields=["name", "fetched_at", "pin", "serial_number"],
-            )
-
+            records = frappe.get_all("Bell Results", filters={"mapping": row.name},
+                fields=["name", "shift_identity"], limit_page_length=0)
             for record in records:
-                day = (
-                    record.fetched_at.strftime("%Y%m%d")
-                    if record.fetched_at else today
-                )
+                if record.shift_identity:
+                    continue
+                frappe.db.set_value("Bell Results", record.name, {
+                    "asset": row.asset, "mapping": row.name,
+                    "mapping_status": row.mapping_status,
+                }, update_modified=False)
 
-                identifier = row.pin or record.pin or row.serial_number or record.serial_number
-                prefix = row.asset or "UNMAPPED-" + identifier.upper()
-                new_name = f"{prefix}-{day}"
-                current_name = record.name
-
-                if current_name != new_name:
-                    if frappe.db.exists("Bell Results", new_name):
-                        frappe.throw(
-                            f"Bell daily result {new_name} already exists. "
-                            "Check duplicate Asset mappings."
-                        )
-
-                    frappe.rename_doc(
-                        "Bell Results", current_name, new_name, force=True
-                    )
-                    current_name = new_name
-
-                frappe.db.set_value(
-                    "Bell Results",
-                    current_name,
-                    {
-                        "external_key": current_name,
-                        "asset": row.asset,
-                        "mapping": row.name,
-                        "mapping_status": row.mapping_status,
-                    },
-                    update_modified=False,
-                )
-
-        # Refresh exact shift cron slots after settings changes. No API requests.
+        # Refresh exact shift jobs after settings changes.
         from engineering.controllers.bell_shift_schedule import sync_shift_jobs
 
         sync_shift_jobs()

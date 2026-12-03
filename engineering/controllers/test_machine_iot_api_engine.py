@@ -78,6 +78,22 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual(result['doctype'], dt)
                 self.assertEqual(result['rows'][0]['fleet_number'], 'IS1')
 
+    def test_scheduled_bell_snapshot_keeps_night_start_date_in_report(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from engineering.controllers.machine_iot_reporting import Report
+        from engineering.controllers.machine_iot_report import normalize_filters
+        report=Report('BELL',engine.DATASETS['BELL'],engine._permitted_fields,normalize_filters({}),
+                      now=datetime(2026,12,1,8,tzinfo=ZoneInfo('Africa/Johannesburg')))
+        source=dict(name='IS1 - 30-11-2026 - Night',asset='IS1',site='Mine',
+            shift='Night',shift_date='2026-11-30',scheduled_pull_time='06:05:00',
+            shift_start='2026-11-30 18:00:00',shift_end='2026-12-01 06:00:00',
+            fleet_snapshot_timestamp='2026-12-01 04:05:00',fetched_at='2026-12-01 06:05:00')
+        row=report._normalize(source,'source',engine.DATASETS['BELL']['source'])
+        self.assertEqual(row['operational_date'],'2026-11-30')
+        self.assertEqual(row['shift'],'Night')
+        self.assertEqual(row['shift_end'].hour,6)
+
     def test_no_source_permission_raises(self):
         def denied(message, *args):
             raise PermissionError(message)

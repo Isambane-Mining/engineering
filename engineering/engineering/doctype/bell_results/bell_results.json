@@ -1,10 +1,10 @@
 {
- "doctype": "DocType",
- "name": "Bell Results",
- "module": "Engineering",
- "engine": "InnoDB",
+ "actions": [],
+ "allow_rename": 1,
  "autoname": "field:external_key",
- "track_changes": 1,
+ "creation": "2026-11-25 12:25:05.977126",
+ "doctype": "DocType",
+ "engine": "InnoDB",
  "field_order": [
   "identity_section",
   "external_key",
@@ -19,6 +19,13 @@
   "unit_install_timestamp",
   "fleet_snapshot_timestamp",
   "fetched_at",
+  "shift_identity",
+  "site",
+  "shift_date",
+  "shift",
+  "shift_start",
+  "shift_end",
+  "scheduled_pull_time",
   "telemetry_tab",
   "operating_hours",
   "operating_hours_timestamp",
@@ -68,24 +75,24 @@
   {
    "fieldname": "external_key",
    "fieldtype": "Data",
+   "hidden": 1,
    "label": "External Key",
-   "unique": 1,
    "read_only": 1,
-   "hidden": 1
+   "unique": 1
   },
   {
    "fieldname": "equipment_id",
    "fieldtype": "Data",
-   "label": "Bell Equipment ID",
    "in_list_view": 1,
+   "label": "Bell Equipment ID",
    "read_only": 1
   },
   {
    "fieldname": "pin",
    "fieldtype": "Data",
+   "in_standard_filter": 1,
    "label": "OEM ISO Identifier / PIN",
-   "read_only": 1,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "serial_number",
@@ -102,32 +109,32 @@
   {
    "fieldname": "model",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Model",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fieldname": "asset",
    "fieldtype": "Link",
+   "in_list_view": 1,
    "label": "ERPNext Asset",
    "options": "Asset",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fieldname": "mapping",
    "fieldtype": "Data",
+   "hidden": 1,
    "label": "Machine Mapping Reference",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "mapping_status",
    "fieldtype": "Select",
+   "in_list_view": 1,
    "label": "Mapping Status",
    "options": "Unmapped\nMapped",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fieldname": "unit_install_timestamp",
@@ -155,17 +162,17 @@
   {
    "fieldname": "operating_hours",
    "fieldtype": "Float",
-   "label": "Cumulative Operating Hours",
-   "read_only": 1,
+   "hidden": 1,
    "in_list_view": 1,
-   "hidden": 1
+   "label": "Cumulative Operating Hours",
+   "read_only": 1
   },
   {
    "fieldname": "operating_hours_timestamp",
    "fieldtype": "Datetime",
+   "hidden": 1,
    "label": "Operating Hours Timestamp",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "idle_hours",
@@ -212,23 +219,23 @@
   {
    "fieldname": "fuel_consumed",
    "fieldtype": "Float",
+   "hidden": 1,
    "label": "Cumulative Fuel Consumed",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "fuel_units",
    "fieldtype": "Data",
+   "hidden": 1,
    "label": "Fuel Units",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "fuel_consumed_timestamp",
    "fieldtype": "Datetime",
+   "hidden": 1,
    "label": "Fuel Timestamp",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   },
   {
    "fieldname": "fuel_remaining",
@@ -393,6 +400,15 @@
    "read_only": 1
   }
  ],
+ "grid_page_length": 50,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-01 07:35:54.908720",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "Bell Results",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
  "permissions": [
   {
    "read": 1,
@@ -428,9 +444,10 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
+ "search_fields": "equipment_id,pin,serial_number,asset,model",
  "sort_field": "modified",
  "sort_order": "DESC",
- "search_fields": "equipment_id,pin,serial_number,asset,model",
- "grid_page_length": 50,
- "allow_rename": 1
+ "states": [],
+ "track_changes": 1
 }

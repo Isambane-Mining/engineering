@@ -182,7 +182,7 @@ class TestBellIntegration(unittest.TestCase):
                 rename(*a, **dict(k, rebuild_search=False))):
             settings.save(ignore_permissions=True)
 
-        result = frappe.get_doc("Bell Results", f"{asset.name}-{now_datetime():%Y%m%d}")
+        result = frappe.get_doc("Bell Results", f"UNMAPPED-PIN-BELL-001-{now_datetime():%Y%m%d}")
 
         self.assertEqual(result.asset, asset.name)
         self.assertEqual(result.mapping_status, "Mapped")

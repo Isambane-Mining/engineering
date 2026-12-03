@@ -219,7 +219,7 @@ def calculate_measurement_hours(readings, schedules, models=None, now=None):
     now = local_datetime(now)
     endpoints, slots = defaultdict(list), defaultdict(list)
     for source in readings:
-        if source.get('duplicate_of') or source.get('measurement_conflict'):
+        if source.get('duplicate_of') or source.get('measurement_conflict') or source.get('superseded_by'):
             continue
         row = dict(source, **classify_bell_measurement(source, schedules))
         asset, site = row.get('asset'), row.get('site')
@@ -353,7 +353,7 @@ def calculate_hours(readings, schedules, models=None, now=None, latest_only=True
     now = local_datetime(now)
     slots = defaultdict(list)
     for row in readings:
-        if row.get('duplicate_of') or row.get('measurement_conflict'):
+        if row.get('duplicate_of') or row.get('measurement_conflict') or row.get('superseded_by'):
             continue
         if row.get('asset') and row.get('shift_date') and row.get('shift') in ('Day', 'Night'):
             slots[(row['asset'], str(row['shift_date']), row['shift'])].append(row)
@@ -444,6 +444,7 @@ def select_fuel(readings, now):
     now = local_datetime(now)
     for row in readings:
         measured = local_datetime(row.get('measurement_timestamp'))
+        if row.get('superseded_by'):continue
         value = _number(row.get('fuel_consumed'))
         if (row.get('asset') and _successful(row) and measured and measured <= now
                 and value is not None and value >= 0 and row.get('record_type') != 'Retrieval Attempt'):

@@ -14,9 +14,9 @@ class TestKobelcoScheduler(unittest.TestCase):
 
     def setUp(self):
         _integration.TestKobelcoIntegration.setUp(self)
-        # Exercise the LAB-only wrapper on the isolated connection. Do not rename
+        # Exercise the site-restricted wrapper on the isolated connection. Do not rename
         # frappe.local.site: that would reuse live site Redis keys and caches.
-        gate = patch.object(self.api, "LAB_SITE", frappe.local.site)
+        gate = patch.object(self.api, "SYNC_SITES", (frappe.local.site,))
         gate.start()
         self.addCleanup(gate.stop)
 
@@ -34,11 +34,11 @@ class TestKobelcoScheduler(unittest.TestCase):
                                 'frequency': 'Hourly', 'last_execution': '2026-11-20 10:15:00'})
         self.assertEqual(str(job.get_next_execution()), '2026-11-20 11:00:00')
 
-    def test_non_lab_guard_precedes_settings_or_http(self):
-        for site in ('example.test', 'isambane.co.za', None):
+    def test_unlisted_site_guard_precedes_settings_or_http(self):
+        for site in ('example.test', None):
             with self.subTest(site=site), patch.object(frappe.local, 'site', site), \
-                    patch.object(frappe.db, 'get_single_value', side_effect=AssertionError('settings read outside LAB')):
-                self.assertEqual(self.scheduled()['skipped'], 'not_lab')
+                    patch.object(frappe.db, 'get_single_value', side_effect=AssertionError('settings read outside allowed sites')):
+                self.assertEqual(self.scheduled()['skipped'], 'site_not_allowed')
         self.get.assert_not_called()
 
     def test_disabled_does_not_sync_or_change_last_attempt(self):

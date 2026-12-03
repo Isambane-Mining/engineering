@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 import frappe
 import requests
 from engineering.controllers.bell_manual import manual_action
+from engineering.controllers.bell_additional_diagnostics import log_failure
 
 
 SETTINGS = "API Bell Settings"
@@ -353,6 +354,11 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
     if not settings.get(enabled_field):
         return {"ok": False, "message": f"{kind} retrieval is disabled."}
 
+    if kind == "fuel_consumption":
+        from engineering.controllers.bell_fuel import run_import
+        return run_import(settings, scheduled, site_filter, schedule_entries)
+
+    stage, token = "prepare", None
     try:
         days = int(
             settings.get(
@@ -386,6 +392,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
             for entry in (schedule_entries or [])
         }
 
+        stage = "authenticate"
         token = _credentials(settings)
 
         pending = []
@@ -394,6 +401,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
         skipped_machines = 0
 
         for mapping in mappings:
+            stage = "prepare_machine"
             mapping_site = (
                 frappe.db.get_value("Asset", mapping.asset, "location")
                 if mapping.asset else None
@@ -453,6 +461,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
             end = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
             try:
+                stage = "fetch_events"
                 if kind == "fault_codes":
                     events = _fetch_events(
                         settings, token, mapping.pin,
@@ -467,6 +476,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                         start, end,
                     )
 
+                stage = "parse_events"
                 machine_pending = []
                 identity = _identity(mapping)
 
@@ -475,120 +485,64 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                         raw_xml.encode("utf-8")
                     ).hexdigest()
 
-                    if kind == "fault_codes":
-                        code = (data.get("Identifier") or "").strip()
-                        if not code:
-                            raise BellAdditionalError(
-                                "Fault without an identifier."
-                            )
-
-                        key = _key(
-                            "FAULT", mapping.pin,
-                            (code, timestamp.isoformat()),
+                    code = (data.get("Identifier") or "").strip()
+                    if not code:
+                        raise BellAdditionalError(
+                            "Fault without an identifier."
                         )
 
-                        fault_utc = (
-                            timestamp.replace(tzinfo=timezone.utc)
-                            if timestamp.tzinfo is None
-                            else timestamp.astimezone(timezone.utc)
-                        )
-                        fault_local = fault_utc.astimezone(
-                            ZoneInfo("Africa/Johannesburg")
-                        )
-                        record_title = (
-                            f"{mapping.asset} - {fault_local:%d-%m-%Y} - "
-                            f"Fault {code} ({fault_local:%H:%M})"
-                        )
+                    key = _key(
+                        "FAULT", mapping.pin,
+                        (code, timestamp.isoformat()),
+                    )
 
-                        values = {
-                            **identity,
-                            "external_key": key,
-                            "record_title": record_title,
-                            "record_type": "Fault Event",
-                            **_import_fields("Success", "", now),
-                            "fault_code": code,
-                            "description": data.get("Description") or "",
-                            "occurred_at": timestamp,
-                            "retrieved_at": now.replace(tzinfo=None),
-                            "query_start": machine_start.replace(tzinfo=None),
-                            "query_end": now.replace(tzinfo=None),
-                            "source_event_xml": raw_xml,
-                            "source_checksum": checksum,
-                        }
-                        doctype = FAULT_DOCTYPE
+                    fault_utc = (
+                        timestamp.replace(tzinfo=timezone.utc)
+                        if timestamp.tzinfo is None
+                        else timestamp.astimezone(timezone.utc)
+                    )
+                    fault_local = fault_utc.astimezone(
+                        ZoneInfo("Africa/Johannesburg")
+                    )
+                    record_title = (
+                        f"{mapping.asset} - {fault_local:%d-%m-%Y} - "
+                        f"Fault {code} ({fault_local:%H:%M})"
+                    )
 
-                    else:
-                        try:
-                            consumed = float(data["FuelConsumed"])
-                        except (ValueError, TypeError, KeyError):
-                            raise BellAdditionalError(
-                                "Invalid fuel consumption measurement."
-                            ) from None
-
-                        if consumed < 0:
-                            raise BellAdditionalError(
-                                "Negative fuel consumption measurement."
-                            )
-
-                        units = data.get("FuelUnits") or ""
-                        key = _key(
-                            "FUEL24", mapping.pin,
-                            (timestamp.isoformat(),),
-                        )
-
-                        measurement_utc = (
-                            timestamp.replace(tzinfo=timezone.utc)
-                            if timestamp.tzinfo is None
-                            else timestamp.astimezone(timezone.utc)
-                        )
-                        measurement_local = measurement_utc.astimezone(
-                            ZoneInfo("Africa/Johannesburg")
-                        )
-                        measurement_display = measurement_local.replace(
-                            tzinfo=None
-                        )
-
-                        record_title = (
-                            f"{mapping.asset} - {shift_date:%d-%m-%Y} - "
-                            f"{shift_name} ({measurement_local:%H:%M})"
-                        )
-
-                        values = {
-                            **identity,
-                            "external_key": key,
-                            "record_title": record_title,
-                            "site": mapping_site,
-                            "shift_date": shift_date,
-                            "shift": shift_name,
-                            "scheduled_pull_time": (
-                                pull_time if schedule_entry else None
-                            ),
-                            **_import_fields("Success", "", now),
-                            "retrieval_status": "Reporting",
-                            "fuel_consumed": consumed,
-                            "fuel_units": units,
-                            "measurement_timestamp": measurement_display,
-                            "retrieved_at": now.replace(tzinfo=None),
-                            "query_start": machine_start.replace(tzinfo=None),
-                            "query_end": now.replace(tzinfo=None),
-                            "source_event_xml": raw_xml,
-                            "source_checksum": checksum,
-                        }
-                        doctype = FUEL_DOCTYPE
+                    values = {
+                        **identity,
+                        "external_key": key,
+                        "record_title": record_title,
+                        "record_type": "Fault Event",
+                        **_import_fields("Success", "", now),
+                        "fault_code": code,
+                        "description": data.get("Description") or "",
+                        "occurred_at": timestamp,
+                        "retrieved_at": now.replace(tzinfo=None),
+                        "query_start": machine_start.replace(tzinfo=None),
+                        "query_end": now.replace(tzinfo=None),
+                        "source_event_xml": raw_xml,
+                        "source_checksum": checksum,
+                    }
+                    doctype = FAULT_DOCTYPE
 
                     machine_pending.append((doctype, values))
 
                 pending.extend(machine_pending)
                 successful_machines += 1
+                stage = "update_machine_status"
                 _set_machine_status(mapping, kind, True, "", now)
 
             except Exception as error:
-                _set_machine_status(mapping, kind, False, str(error), now)
+                diagnostic = log_failure(error, settings, kind, stage,
+                    [schedule_entry] if schedule_entry else None, mapping, token, scheduled=scheduled)
+                safe_error = diagnostic["error"]
+                _set_machine_status(mapping, kind, False, safe_error, now)
                 failures.append(
-                    f"{mapping.equipment_id or mapping.pin}: {str(error)[:180]}"
+                    f"{mapping.equipment_id or mapping.pin}: {safe_error[:180]}"
                 )
                 failed_doctype, failed_values = _failed_attempt_values(
-                    kind, mapping, error, now, shift_date, shift_name,
+                    kind, mapping, safe_error, now, shift_date, shift_name,
                     pull_time, mapping_site, machine_start,
                 )
                 pending.append((failed_doctype, failed_values))
@@ -607,6 +561,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                 + "; ".join(failures[:5])
             )
 
+        stage = "save_records"
         frappe.db.savepoint("bell_additional_sync")
 
         try:
@@ -639,6 +594,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
         if failures:
             message += " Machine failures: " + "; ".join(failures[:5])
 
+        stage = "update_status"
         _set_status(kind, not failures and not skipped_machines, message, partial=bool(failures or skipped_machines) and successful_machines > 0)
 
         return {
@@ -654,8 +610,9 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
         }
 
     except Exception as error:
+        diagnostic = log_failure(error, settings, kind, stage, schedule_entries, token=token, scheduled=scheduled)
         message = (
-            str(error)
+            diagnostic["error"]
             if isinstance(error, BellAdditionalError)
             else f"Bell additional retrieval failed ({type(error).__name__})."
         )
@@ -715,12 +672,20 @@ def run_scheduled_syncs():
                 ZoneInfo("Africa/Johannesburg")
             ).replace(second=0, microsecond=0)
 
+            # Refresh reservations under the scheduler lock using a current
+            # read, even if settings was loaded before another worker committed.
+            for row in settings.operating_hours_schedule or []:
+                marker = frappe.db.get_value("Bell Operating Hours Schedule", row.name,
+                    ["last_fuel_run_key", "last_fuel_run_at"], as_dict=True, for_update=True)
+                if marker:
+                    row.update(marker)
             due = _due_fuel_schedules(settings, local_now)
 
             if due:
                 sites = {entry[0].site for entry in due}
                 checked_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
+                previous = {row.name: (row.last_fuel_run_key, row.get("last_fuel_run_at")) for row, *_ in due}
                 # Reserve each shift before contacting Bell to prevent duplicates.
                 for row, shift_date, run_key, scheduled_at in due:
                     frappe.db.set_value(
@@ -743,6 +708,16 @@ def run_scheduled_syncs():
                     site_filter=sites,
                     schedule_entries=due,
                 )
+                if result and result.get("blocked") and not result.get("request_sent"):
+                    # Admission rejection is not a machine attempt or a used slot.
+                    for row, _, run_key, _ in due:
+                        key, stamp = previous[row.name]
+                        frappe.db.set_value("Bell Operating Hours Schedule",
+                            {"name": row.name, "last_fuel_run_key": run_key},
+                            {"last_fuel_run_key": key, "last_fuel_run_at": stamp},
+                            update_modified=False)
+                        row.last_fuel_run_key, row.last_fuel_run_at = key, stamp
+                    frappe.clear_document_cache(SETTINGS, SETTINGS)
                 frappe.db.commit()
 
                 frappe.logger("bell_additional").info(

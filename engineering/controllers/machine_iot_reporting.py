@@ -9,7 +9,7 @@ from engineering.controllers.machine_iot_bell import (
 from engineering.controllers.machine_iot_report import classify_shift, filter_rows, summarize
 
 TIMESTAMPS = {
-    'BELL':dict(fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
+    'BELL':dict(payload='payload_timestamp',levels='fuel_remaining_timestamp',regeneration='active_regeneration_hours_timestamp',idle='idle_hours_timestamp',fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
                 location='location_timestamp',faults='occurred_at',source='fleet_snapshot_timestamp',fuel_events='measurement_timestamp'),
     'KOBELCO':dict(fleet='snapshot_timestamp',hours='operating_hours_timestamp',fuel='fuel_used_last24_timestamp',location='location_timestamp',source='snapshot_timestamp'),
     'MPI':dict(fleet='position_timestamp',location='position_timestamp',activity='position_timestamp'),
@@ -46,15 +46,16 @@ class Report:
             if dt in self.sources or not frappe.has_permission(dt,'read'):continue
             allowed=permitted_fields(dt);self.allowed[dt]=allowed;self.meta[dt]=frappe.get_meta(dt)
             fields=set(CONTEXT_FIELDS)
-            if dt=='Bell Operating Hours Reading':fields.update(('operating_hours','measurement_identity','duplicate_of','measurement_conflict'))
-            if dt=='Bell Equipment Fuel Consumption':fields.add('record_type')
+            if dt=='Bell Operating Hours Reading':fields.update(('operating_hours','measurement_identity','duplicate_of','measurement_conflict','superseded_by'))
+            if dt=='Bell Equipment Fuel Consumption':fields.update(('record_type','period_unverified','superseded_by','shift_start','shift_end','expected_identity'))
             for key,other in datasets.items():
                 if other['doctype']==dt:
                     fields.update('asset' if f=='fleet_number' else f for f in other['fields'])
                     fields.add(TIMESTAMPS.get(oem,{}).get(key,''))
             if oem=='KOBELCO':fields.update(field+'_available' for field in list(fields))
             fields=(fields & allowed)-set().union(*(set(c['raw']) for c in datasets.values() if c['doctype']==dt))
-            filters={'duplicate_of':['is','not set'],'measurement_conflict':0} if dt=='Bell Operating Hours Reading' else {}
+            filters={'duplicate_of':['is','not set'],'measurement_conflict':0,'superseded_by':['is','not set']} if dt=='Bell Operating Hours Reading' else {}
+            if dt=='Bell Equipment Fuel Consumption':filters={'superseded_by':['is','not set']}
             self.sources[dt]=frappe.get_list(dt,fields=['name',*sorted(fields)],filters=filters,order_by='modified desc, name desc',limit_page_length=0)
         self.asset_sites={}
         if frappe.has_permission('Asset','read') and 'location' in permitted_fields('Asset'):
@@ -83,6 +84,13 @@ class Report:
         row['site_basis']='Recorded' if source.get('site') else 'Current Asset location' if row.get('site') else 'Unknown'
         field=TIMESTAMPS.get(self.oem,{}).get(dataset)
         stamp=local_datetime(row.get(field))
+        metric_times = {
+            "payload": ("payload_timestamp", "load_count_timestamp"),
+            "levels": ("fuel_remaining_timestamp", "def_remaining_timestamp"),
+        }
+        if self.oem == "BELL" and dataset in metric_times:
+            stamps = [local_datetime(row.get(key)) for key in metric_times[dataset]]
+            stamp = max((value for value in stamps if value), default=None)
         if not stamp and self.oem=='KOBELCO' and dataset=='fuel':
             stamp=next((local_datetime(row.get(key)) for key in ('fuel_consumption_timestamp','fuel_remaining_timestamp','def_remaining_timestamp') if local_datetime(row.get(key))),None)
         if not stamp and dataset in ('fleet','source'):
@@ -98,6 +106,9 @@ class Report:
             shift,day=classify_shift(stamp,row.get('site'),self.schedules,completed=dataset=='hours')
             row['shift']=shift
             if dataset=='hours' and not source.get('shift_date'):row['operational_date']=day
+        if dt=='Bell Equipment Fuel Consumption' and row.get('period_unverified'):
+            row['shift']=None
+            row['operational_date']=stamp.date().isoformat() if stamp else None
         bell_hours=self.oem=='BELL' and dataset=='hours'
         if bell_hours:
             row.update(classify_bell_measurement(row,self.schedules))
@@ -110,6 +121,8 @@ class Report:
         issues=[]
         if bell_hours and row.get('pull_quality'):issues.append(row['pull_quality'])
         if row['import_status']=='Failed':issues.append('Failed import')
+        if row['import_status']=='No Fuel Reading':issues.append('No Fuel Reading')
+        if dt=='Bell Equipment Fuel Consumption' and row.get('period_unverified'):issues.append('Bell fuel period unconfirmed; original measurement timestamp retained')
         if old_measurement:issues.append('Stale measurement (>24 hours)')
         elif row['stale']:issues.append('Stale Bell measurement at expected shift boundary')
         if not stamp:issues.append('Missing source timestamp')
@@ -287,20 +300,50 @@ class Report:
     def _population(self, dataset, config):
         sources=self.sources[config['doctype']]
         if self.oem=='BELL' and dataset=='hours':
-            sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict')]
+            sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict') and not r.get('superseded_by')]
+        if config['doctype']=='Bell Equipment Fuel Consumption':sources=[r for r in sources if not r.get('superseded_by')]
         rows=[self._normalize(r,dataset,config) for r in sources]
         if dataset=='hours':rows=self._hours(rows,config)
         # Keep full history for cumulative baselines, then constrain visible population.
         rows=filter_rows(rows,self.filters,include_status=False)
         if self.oem=='BELL' and dataset=='fuel':
-            selected=select_fuel(rows,self.now)
-            source_quality={r['name']:r.get('data_quality') for r in rows}
-            for row in selected:
-                messages=[source_quality.get(row['name']),row.get('data_quality')]
-                row['data_quality']='; '.join(dict.fromkeys(message for message in messages if message and message!='OK')) or 'OK'
-                row['diesel_used_24h']=row['fuel_consumed'];row['diesel_units']=row.get('fuel_units')
-            failed=[dict(r,fuel_consumed=None) for r in rows if r.get('import_status')=='Failed']
-            rows=selected+failed
+            by_date = {}
+            for row in rows:
+                by_date.setdefault(
+                    (row.get('operational_date') or '', row.get('shift') or ''),
+                    []
+                ).append(row)
+            visible = []
+            for date_rows in by_date.values():
+                selected = select_fuel(date_rows, self.now)
+                represented = {row['asset'] for row in selected}
+                source_quality = {row['name']: row.get('data_quality') for row in date_rows}
+                for row in selected:
+                    messages = [source_quality.get(row['name']), row.get('data_quality')]
+                    row['data_quality'] = '; '.join(dict.fromkeys(
+                        message for message in messages if message and message != 'OK'
+                    )) or 'OK'
+                    row['diesel_used_24h'] = row['fuel_consumed']
+                    row['diesel_units'] = row.get('fuel_units')
+                missing = {}
+                def rank(item):
+                    return (
+                        local_datetime(item.get('shift_end')) or
+                        local_datetime(item.get('measurement_timestamp')) or datetime.min,
+                        local_datetime(item.get('retrieved_at')) or datetime.min,
+                        item['name'],
+                    )
+                for row in date_rows:
+                    if row.get('asset') in represented:
+                        continue
+                    if row.get('import_status') not in ('Failed', 'No Fuel Reading', 'Missing'):
+                        continue
+                    key = row.get('asset') or row['name']
+                    if key not in missing or rank(row) > rank(missing[key]):
+                        missing[key] = row
+                visible.extend(selected)
+                visible.extend(dict(row, fuel_consumed=None) for row in missing.values())
+            rows = visible
         elif self.oem=='KOBELCO' and dataset=='fuel':
             candidates=[]
             for row in rows:

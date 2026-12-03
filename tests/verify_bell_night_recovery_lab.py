@@ -70,10 +70,11 @@ class NightRecoveryLAB(unittest.TestCase):
         self.assertEqual(result['created'],1)
         self.assertEqual(self.fetch.call_count,2);self.assertEqual(self.save_results.call_count,2)
         resolved=frappe.get_doc(hours.READINGS,issue.name)
-        self.assertEqual(resolved.import_status,'Resolved')
-        self.assertEqual(frappe.get_doc(hours.READINGS,resolved.resolved_by).operating_hours,0)
+        self.assertEqual(resolved.import_status,'Success')
+        self.assertEqual(resolved.operating_hours,0)
+        self.assertEqual(len(resolved.import_history),2)
         self.run_at(7,17)
-        self.assertEqual(self.fetch.call_count,2);self.assertEqual(len(self.rows()),2)
+        self.assertEqual(self.fetch.call_count,2);self.assertEqual(len(self.rows()),1)
 
     def test_both_attempts_missing_have_blank_hours_and_both_diagnostics(self):
         self.machine.update(operating_hours=12.3,operating_hours_raw='12.30',
@@ -85,8 +86,11 @@ class NightRecoveryLAB(unittest.TestCase):
         rows=self.rows();self.assertEqual(len(rows),1)
         self.assertEqual(rows[0].import_status,'No Hours')
         self.assertIsNone(rows[0].operating_hours);self.assertIsNone(rows[0].source_measurement_timestamp)
-        for evidence in ['12.30','45.60','primary','backup','2099-11-30T22:00:00.000Z','2099-12-01T04:00:00+00:00']:
-            self.assertIn(evidence,rows[0].import_error_details)
+        history=frappe.get_doc(hours.READINGS,rows[0].name).import_history
+        self.assertEqual([a.returned_meter for a in history],['12.30','45.60'])
+        self.assertEqual([a.attempt_type for a in history],['Primary','Backup'])
+        self.assertTrue(all(a.raw_timestamp=='2099-11-30T22:00:00.000Z' for a in history))
+        self.assertEqual(rows[0].shift_end,self.expected)
         self.assertEqual(self.fetch.call_count,2);self.assertEqual(self.save_results.call_count,2)
 
     def test_cooldown_does_not_consume_backup_slot(self):
@@ -101,7 +105,7 @@ class NightRecoveryLAB(unittest.TestCase):
         self.fetch.side_effect=None;self.machine['operating_hours']=0
         self.run_at(7,42)
         self.assertEqual(sum(r.import_status=='Success' for r in self.rows()),1)
-        self.assertEqual(len(self.rows()),2)
+        self.assertEqual(len(self.rows()),1)
         self.assertEqual(self.save_results.call_count,2)
 
 

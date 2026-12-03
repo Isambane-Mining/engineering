@@ -1,11 +1,9 @@
 {
- "doctype": "DocType",
- "name": "Bell Equipment Fault Codes",
- "module": "Engineering",
- "engine": "InnoDB",
+ "actions": [],
  "autoname": "field:external_key",
- "allow_rename": 0,
- "track_changes": 1,
+ "creation": "2026-11-26 09:14:41.913448",
+ "doctype": "DocType",
+ "engine": "InnoDB",
  "field_order": [
   "identity_section",
   "external_key",
@@ -40,201 +38,185 @@
   {
    "fieldname": "identity_section",
    "fieldtype": "Section Break",
-   "label": "Machine Identity",
-   "in_list_view": 0
+   "label": "Machine Identity"
   },
   {
    "fieldname": "external_key",
    "fieldtype": "Data",
-   "label": "External Key",
-   "unique": 1,
    "hidden": 1,
+   "label": "External Key",
    "read_only": 1,
-   "in_list_view": 0
+   "unique": 1
   },
   {
+   "default": "Fault Event",
    "fieldname": "record_type",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Record Type",
    "options": "Fault Event\nRetrieval Attempt",
-   "default": "Fault Event",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
+   "columns": 2,
    "fieldname": "asset",
    "fieldtype": "Link",
-   "label": "Fleet Number",
-   "options": "Asset",
    "in_list_view": 1,
-   "columns": 2,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Fleet Number",
+   "options": "Asset"
   },
   {
    "fieldname": "equipment_id",
    "fieldtype": "Data",
    "label": "Bell Equipment ID",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "pin",
    "fieldtype": "Data",
    "label": "OEM ISO Identifier / PIN",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "serial_number",
    "fieldtype": "Data",
    "label": "Serial Number",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "oem",
    "fieldtype": "Data",
    "label": "OEM",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "fault_section",
    "fieldtype": "Section Break",
-   "label": "Fault Information",
-   "in_list_view": 0
+   "label": "Fault Information"
   },
   {
    "fieldname": "fault_code",
    "fieldtype": "Data",
-   "label": "Fault Code",
-   "in_list_view": 0
+   "label": "Fault Code"
   },
   {
    "fieldname": "description",
    "fieldtype": "Small Text",
-   "label": "Fault Description",
-   "in_list_view": 0
+   "label": "Fault Description"
   },
   {
    "fieldname": "occurred_at",
    "fieldtype": "Datetime",
    "label": "Bell Fault Time",
-   "in_list_view": 0,
    "read_only": 1
   },
   {
    "fieldname": "retrieved_at",
    "fieldtype": "Datetime",
    "label": "Isambane Pull Time",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "source_section",
    "fieldtype": "Section Break",
-   "label": "Source Information",
-   "in_list_view": 0
+   "label": "Source Information"
   },
   {
    "fieldname": "query_start",
    "fieldtype": "Datetime",
-   "label": "Query Start",
-   "in_list_view": 0
+   "label": "Query Start"
   },
   {
    "fieldname": "query_end",
    "fieldtype": "Datetime",
-   "label": "Query End",
-   "in_list_view": 0
+   "label": "Query End"
   },
   {
    "fieldname": "source_event_xml",
    "fieldtype": "Long Text",
-   "label": "Original Fault XML",
-   "in_list_view": 0
+   "label": "Original Fault XML"
   },
   {
    "fieldname": "source_checksum",
    "fieldtype": "Data",
    "label": "Source Checksum",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "import_tracking_section",
    "fieldtype": "Section Break",
-   "label": "Import Tracking",
-   "in_list_view": 0
+   "label": "Import Tracking"
   },
   {
+   "default": "0",
    "fieldname": "import_failed",
    "fieldtype": "Check",
+   "in_standard_filter": 1,
    "label": "Import Failed",
-   "default": "0",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "last_import_attempt",
    "fieldtype": "Datetime",
+   "in_standard_filter": 1,
    "label": "Last Import Attempt",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "import_status",
    "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Import Status",
    "options": "Success\nFailed",
    "read_only": 1,
-   "in_list_view": 1,
-   "in_standard_filter": 1,
    "reqd": 1
   },
   {
    "fieldname": "import_error",
    "fieldtype": "Small Text",
    "label": "Import Error",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "import_error_details",
    "fieldtype": "Long Text",
    "label": "Import Error Details",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "record_title",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Record Name",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fieldname": "fault_timing_section",
    "fieldtype": "Section Break",
-   "label": "Retrieval Timing",
-   "in_list_view": 0
+   "label": "Retrieval Timing"
   },
   {
    "fieldname": "fault_timing_col_2",
-   "fieldtype": "Column Break",
-   "in_list_view": 0
+   "fieldtype": "Column Break"
   }
  ],
+ "grid_page_length": 50,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-01 07:37:08.193371",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "Bell Equipment Fault Codes",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
  "permissions": [
   {
    "read": 1,
@@ -266,10 +248,12 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
+ "search_fields": "asset,pin,fault_code,description",
+ "show_title_field_in_link": 1,
  "sort_field": "occurred_at",
  "sort_order": "DESC",
- "search_fields": "asset,pin,fault_code,description",
- "grid_page_length": 50,
+ "states": [],
  "title_field": "record_title",
- "show_title_field_in_link": 1
+ "track_changes": 1
 }

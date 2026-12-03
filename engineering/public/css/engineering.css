@@ -3120,12 +3120,11 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 .monthly-tmm-assurance .tmm-availability-basis {font-size:12px;margin:8px 0 0}
 
 /* Machine IoT API Engine */
-.mio-shell { color: var(--text-color); }
-                .mio-heading {
-                    display:flex;justify-content:space-between;
-                    align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 20px;
-                }
-                .mio-heading h2 {font-size:23px;font-weight:700;margin:0;}
+.mio-shell {
+    --mio-accent: #173b62;
+    --mio-tint: color-mix(in srgb, #6e9dcd 18%, var(--card-bg));
+    color: var(--text-color);
+}
                 .mio-muted {color:var(--text-muted);font-size:12px;}
                 .mio-tabs {display:flex;gap:7px;overflow-x:auto;margin-bottom:18px;}
                 .mio-tab {
@@ -3133,15 +3132,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
                     padding:10px 23px;border-radius:8px;font-weight:650;
                     white-space:nowrap;cursor:pointer;
                 }
-                .mio-tab.active {background:var(--primary);color:white;border-color:var(--primary);}
-                .mio-meta {
-                    display:flex;justify-content:space-between;align-items:center;
-                    flex-wrap:wrap;gap:12px;background:var(--card-bg);
-                    border:1px solid var(--border-color);padding:15px;
-                    border-radius:10px;margin-bottom:18px;
-                }
-                .mio-meta strong {font-size:18px;}
-                .mio-layout {display:grid;grid-template-columns:220px minmax(0,1fr) 310px;gap:14px;align-items:start;}
+                .mio-tab.active {background:var(--mio-accent);color:white;border-color:var(--mio-accent);}
+                .mio-layout {display:grid;grid-template-columns:205px minmax(0,1fr);gap:14px;align-items:start;}
                 .mio-panel {
                     background:var(--card-bg);border:1px solid var(--border-color);
                     border-radius:10px;overflow:hidden;min-width:0;
@@ -3152,20 +3144,21 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
                     border:0;border-bottom:1px solid var(--border-color);
                     background:transparent;color:var(--text-color);cursor:pointer;
                 }
-                .mio-dataset.active {background:var(--subtle-accent);font-weight:700;color:var(--primary);}
+                .mio-dataset.active {background:var(--mio-tint);font-weight:700;}
                 .mio-content {padding:14px;}
                 .mio-search {display:flex;gap:8px;margin-bottom:12px;}
                 .mio-search input {flex:1;min-width:0;}
                 .mio-table-wrap {overflow:auto;max-height:65vh;}
-                .mio-table {width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap;}
+                .mio-table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;}
                 .mio-table th {
-                    position:sticky;top:0;background:var(--subtle-accent);
+                    position:sticky;top:0;background:var(--mio-tint);
                     z-index:1;text-align:left;padding:11px 9px;
                     border-bottom:1px solid var(--border-color);
                 }
                 .mio-table td {padding:10px 9px;border-bottom:1px solid var(--border-color);max-width:240px;overflow:hidden;text-overflow:ellipsis;}
                 .mio-table tr[data-name] {cursor:pointer;}
-                .mio-table tr[data-name]:hover,.mio-table tr.selected {background:var(--subtle-accent);}
+                .mio-table tbody tr:nth-child(even) {background:var(--control-bg);}
+                .mio-table tr[data-name]:hover,.mio-table tr.selected {background:var(--mio-tint);}
                 .mio-pagination {display:flex;justify-content:space-between;align-items:center;padding:12px;gap:8px;}
                 .mio-details {padding:13px;}
                 .mio-details dl {display:grid;grid-template-columns:1fr;gap:0;margin:0;}
@@ -3180,6 +3173,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
                 }
                 .mio-empty {padding:35px 15px;text-align:center;color:var(--text-muted);}
                 .mio-status {color:var(--text-muted);font-size:12px;}
+                .mio-right[hidden] {display:none;}
+                @media(min-width:1151px) {
+                    .mio-layout:has(.mio-right:not([hidden])) {grid-template-columns:205px minmax(0,1fr) 310px;}
+                }
                 @media(max-width:1150px) {
                     .mio-layout {grid-template-columns:190px minmax(0,1fr);}
                     .mio-right {grid-column:1/-1;}
@@ -3427,4 +3424,170 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     .mio-bell-hours-table td:nth-child(3) {
         min-width: 310px;
     }
+}
+
+/* Fuel Usage shift alignment */
+.mio-shell .mio-fuel-table .mio-shift-values {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 150px;
+    gap: 0;
+    align-items: center;
+}
+.mio-shell .mio-fuel-table .mio-shift-entry {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 14px;
+    min-width: 0;
+}
+.mio-shell .mio-fuel-table .mio-shift-entry:first-child {
+    padding-left: 0;
+}
+.mio-shell .mio-fuel-table .mio-shift-entry + .mio-shift-entry {
+    border-left: 1px solid var(--border-color);
+}
+
+/* Fuel Usage status centering */
+.mio-shell .mio-fuel-table th:nth-child(4),
+.mio-shell .mio-fuel-table tr[data-name] td:nth-child(4) {
+    text-align: center;
+}
+.mio-shell .mio-fuel-table td:nth-child(4) .mio-shift-values {
+    text-align: left;
+    vertical-align: middle;
+}
+
+/* Fuel Usage centered column headings */
+.mio-shell .mio-fuel-table thead th {
+    text-align: center;
+}
+
+/* Fuel Usage centered row data */
+.mio-shell .mio-fuel-table tr[data-name] td {
+    text-align: center;
+}
+.mio-shell .mio-fuel-table tr[data-name] .mio-shift-values {
+    text-align: left;
+    vertical-align: middle;
+}
+
+/* Bell Location inspection tree */
+.mio-location-tree summary {
+    cursor: pointer;
+    padding: 11px 14px;
+}
+.mio-location-tree summary strong {
+    margin-right: 12px;
+}
+.mio-location-date {
+    margin-bottom: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+}
+.mio-location-date > summary {
+    background: var(--mio-tint);
+    font-weight: 700;
+}
+.mio-location-machine {
+    margin: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.mio-location-machine > summary {
+    background: var(--control-bg);
+}
+.mio-shell .mio-location-tree .mio-table th,
+.mio-shell .mio-location-tree .mio-table td {
+    text-align: center;
+    vertical-align: middle;
+}
+
+/* Bell fault inspection tree */
+.mio-shell .mio-fault-tree .mio-table {
+    table-layout: fixed;
+}
+.mio-shell .mio-fault-tree .mio-table td {
+    max-width: none;
+}
+.mio-shell .mio-fault-tree .mio-table td:nth-child(2) {
+    font-family: ui-monospace, monospace;
+}
+.mio-shell .mio-fault-tree .mio-table td:nth-child(3) {
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    text-overflow: clip;
+}
+
+/* Bell paired metric tables */
+.mio-shell .mio-paired-table thead th,
+.mio-shell .mio-paired-table tr[data-name] td {
+    text-align: center;
+}
+.mio-shell .mio-paired-table .mio-shift-values {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 150px;
+    gap: 0;
+    align-items: center;
+    text-align: left;
+    vertical-align: middle;
+}
+.mio-shell .mio-paired-table .mio-shift-entry {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 14px;
+    min-width: 0;
+}
+.mio-shell .mio-paired-table .mio-shift-entry:first-child {
+    padding-left: 0;
+}
+.mio-shell .mio-paired-table .mio-shift-entry + .mio-shift-entry {
+    border-left: 1px solid var(--border-color);
+}
+
+/* Bell aligned shift status columns */
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) thead th:last-child,
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child {
+    text-align: center;
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child {
+    min-width: 380px;
+    max-width: none;
+    overflow: visible;
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child .mio-shift-values {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 190px;
+    gap: 0;
+    vertical-align: middle;
+    text-align: left;
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child .mio-shift-entry {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child .mio-shift-entry + .mio-shift-entry {
+    border-left: 1px solid var(--border-color);
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child .mio-shift-name {
+    text-align: center;
+}
+.mio-shell :is(.mio-fuel-table, .mio-paired-table) tr[data-name] td:last-child .indicator-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 24px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.3;
 }

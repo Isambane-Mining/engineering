@@ -222,6 +222,18 @@ class ManualCooldownTests(unittest.TestCase):
             self.assertEqual(manual.run_reserved(token, callback), {'ok': True})
         callback.assert_called_once()
 
+    def test_queued_fuel_worker_owns_its_button_reservation(self):
+        from engineering.controllers import bell_fuel
+        frappe.local.site='test-site'
+        token,_=manual.reserve('Fuel & Operating Hours',queued=True)
+        def execute():
+            bell_fuel.claim_request()
+            return {'ok':True}
+        result=manual.run_reserved(token,execute)
+        self.assertTrue(result.get('ok'),result)
+        self.assertIsNone(manual.current_reservation())
+        self.assertEqual(float(self.cache.get(self.cache.make_key(bell_fuel.FUEL_TIMER))),1300)
+
     def test_original_fleet_reservation_still_rejects_recent_scheduled_request(self):
         from engineering.controllers import bell_client
         from datetime import datetime
