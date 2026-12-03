@@ -17,7 +17,7 @@ DATASETS = {
     "BELL": {
         "fleet": {
             "doctype": "Bell Results",
-            "label": "Machine & Fleet",
+            "label": "Fleet",
             "fields": ["fleet_number", "model", "mapping_status"],
             "search": ["fleet_number"],
             "raw": [],
@@ -31,9 +31,65 @@ DATASETS = {
             "search": ["fleet_number"],
             "raw": [],
         },
+        "payload": {
+            "doctype": "Bell Results",
+            "label": "Payload & Loads",
+            "fields": [
+                "fleet_number",
+                "fetched_at",
+                "payload",
+                "payload_timestamp",
+                "payload_units",
+                "load_count",
+                "load_count_timestamp"
+            ],
+            "search": [
+                "fleet_number"
+            ],
+            "raw": []
+        },
+        "levels": {
+            "doctype": "Bell Results",
+            "label": "Fuel & DEF Levels",
+            "fields": [
+                "fleet_number",
+                "fetched_at",
+                "fuel_remaining",
+                "fuel_remaining_timestamp",
+                "def_remaining",
+                "def_remaining_timestamp"
+            ],
+            "search": [
+                "fleet_number"
+            ],
+            "raw": []
+        },
+        "regeneration": {
+            "doctype": "Bell Results",
+            "label": "Active Regeneration",
+            "fields": [
+                "fleet_number",
+                "fetched_at",
+                "active_regeneration_hours",
+                "active_regeneration_hours_timestamp"
+            ],
+            "search": [
+                "fleet_number"
+            ],
+            "raw": []
+        },
+        "idle": {
+            "doctype": "Bell Results",
+            "label": "Idling Time",
+            "fields": [
+                "fleet_number", "idle_hours", "idle_hours_timestamp", "fetched_at",
+            ],
+            "search": ["fleet_number"],
+            "raw": [],
+        },
         "fuel": {
             "doctype": "Bell Equipment Fuel Consumption",
-            "label": "Fuel & Fluids",
+            "label": "Fuel Usage",
             "fields": ["fleet_number", "model", "fuel_consumed", "fuel_units",
                        "measurement_timestamp", "retrieved_at", "import_status", "data_quality"],
             "search": ["fleet_number"],
@@ -46,7 +102,7 @@ DATASETS = {
                 "fleet_number", "model", "latitude", "longitude",
                 "location_timestamp", "odometer", "odometer_units",
                 "odometer_timestamp", "engine_running",
-                "engine_status_timestamp",
+                "engine_status_timestamp", "fetched_at",
             ],
             "search": ["fleet_number"],
             "raw": [],
@@ -213,6 +269,56 @@ BELL_LABELS = {
     "fuel_consumed": "Diesel Used (Last 24 Hours)", "fuel_units": "Fuel Units",
     "measurement_timestamp": "Bell Measurement Time", "import_status": "Import Status",
 }
+def _bell_fleet_inventory(report, selected):
+    """One row per readable Bell asset."""
+    import re
+
+    settings = frappe.get_doc("API Bell Settings")
+    settings.check_permission("read")
+    if not {"item_code", "location"}.issubset(_permitted_fields("Asset")):
+        frappe.throw("Asset Item Code and Location access is required.", frappe.PermissionError)
+
+    mappings = {}
+    for mapping in settings.get("machine_mappings") or []:
+        if mapping.get("asset"):
+            mappings.setdefault(mapping.asset, mapping)
+
+    asset_filters = {}
+    if selected.get("site"):
+        asset_filters["location"] = ["in", selected["site"]]
+    assets = frappe.get_list(
+        "Asset", filters=asset_filters,
+        fields=["name", "item_code", "location"],
+        order_by="name asc", limit_page_length=0,
+    )
+    reporting = {
+        row.get("asset") for row in report.populations.get("fleet", [])
+        if row.get("_measurement") and row["_measurement"] <= report.now
+        and row.get("import_status") != "Failed"
+        and not row.get("import_failed")
+    }
+    search = (selected.get("fleet_number") or "").casefold()
+    rows = []
+    for asset in assets:
+        item_code = str(asset.get("item_code") or "")
+        if asset.name not in mappings and not re.match(r"^bell(?:\b|_)", item_code, re.I):
+            continue
+        if search and search not in asset.name.casefold():
+            continue
+        mapping = mappings.get(asset.name)
+        status = "Unmapped" if mapping is None else (
+            "Mapped" if asset.name in reporting else "Non-reporting"
+        )
+        rows.append({
+            "name": asset.name,
+            "fleet_number": asset.name,
+            "model": (mapping.get("model") if mapping else None) or report.models.get(asset.name),
+            "mapping_status": status,
+            "site": asset.get("location"),
+        })
+    return rows
+
+
 def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
     from engineering.controllers.machine_iot_report import normalize_filters
     from engineering.controllers.machine_iot_reporting import Report, CONTEXT_LABELS
@@ -227,7 +333,45 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
         _dataset(oem, dataset)
     report = Report(oem, DATASETS.get(oem, {}), _permitted_fields, selected)
     result = report.response(dataset, start, page_length)
+    if oem == "BELL" and dataset == "fleet":
+        rows = _bell_fleet_inventory(report, selected)
+        result.update(
+            label="Fleet", rows=rows, total=len(rows), start=0,
+            columns=["fleet_number", "model", "mapping_status", "site"],
+            has_more=False, has_previous=False, previous_start=0, next_start=None,
+            summary={"machines_reporting": sum(row["mapping_status"] == "Mapped" for row in rows)},
+            comparison=[],
+        )
+    if oem == "BELL" and dataset == "fuel":
+        result["columns"] = ["operational_date", "fleet_number", "shift_fuel", "fuel_status"]
+        sources = {row["name"]: row for row in report.populations.get("fuel", [])}
+        for row in result["rows"]:
+            source = sources.get(row["name"], {})
+            status = source.get("import_status")
+            value = row.get("fuel_consumed")
+            units = str(source.get("fuel_units") or "").strip().casefold()
+            if status == "Failed":
+                row["fuel_status"] = "Failed"
+                row["fuel_consumed"] = None
+            elif status in ("No Fuel Reading", "Missing"):
+                row["fuel_status"] = "Missing"
+                row["fuel_consumed"] = None
+            elif value is None:
+                row["fuel_status"] = "Check reading"
+            elif units not in ("l", "litre", "litres", "liter", "liters"):
+                row["fuel_status"] = "Check units"
+                row["fuel_consumed"] = None
+            elif source.get("period_unverified"):
+                row["fuel_status"] = "Unconfirmed"
+            else:
+                row["fuel_status"] = "Success"
+            shift = row.get("shift") or "Unconfirmed"
+            reading = row.get("fuel_consumed")
+            row["shift_fuel"] = f"{shift}: {reading if reading is not None else '—'}"
     labels = dict(CONTEXT_LABELS, **BELL_LABELS)
+    if oem == "BELL" and dataset == "fuel":
+        labels.update(operational_date="Date", fuel_status="Status",
+                      shift_fuel="Shift Fuel Reading (L)")
     if oem == "BELL" and dataset == "hours":
         labels["shift_date"] = "Date"
         labels["data_quality"] = "Status"
@@ -236,7 +380,10 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
         labels["total_hours"] = "Total Machine Hours"
     meta = frappe.get_meta(result["doctype"]) if result["doctype"] else None
     result["fields"] = []
-    for field in result.pop("columns"):
+    columns = result.pop("columns")
+    if oem == "BELL" and dataset == "fleet":
+        columns = [field for field in ("fleet_number", "model", "mapping_status", "site") if field in columns]
+    for field in columns:
         df = meta.get_field("asset" if field == "fleet_number" else field) if meta else None
         label = labels.get(field) or (df.label if df else field.replace("_", " ").title())
         result["fields"].append({"fieldname": field, "label": label})
@@ -244,12 +391,14 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
 
 
 @frappe.whitelist()
-def get_dataset(oem, dataset, search="", start=0, page_length=25, filters=None):
+def get_dataset(oem, dataset, search="", start=0, page_length=25, filters=None, show_all=False):
     try:
         start = max(0, int(start))
         page_length = min(100, max(1, int(page_length)))
     except (TypeError, ValueError):
         frappe.throw("Invalid pagination values.")
+    if str(show_all).lower() in ("1", "true"):
+        start, page_length = 0, None
     return _report(oem, dataset, filters, search, start, page_length)
 
 
@@ -308,7 +457,7 @@ def build_export(oem, dataset, filters=None, search=""):
     append(selected, ["Dataset", result["dataset"]])
     append(selected, ["Summary scope", result["summary_scope"]])
     for key, value in result["filters"].items():
-        append(selected, [key, value or "All"])
+        append(selected, [key, (", ".join(value) if isinstance(value, list) else value) or "All"])
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
@@ -324,6 +473,13 @@ def export_excel(oem, dataset, filters=None, search=""):
 
 @frappe.whitelist()
 def get_record(oem, dataset, name, filters=None):
+    if (oem or "").upper() == "BELL" and dataset == "fleet":
+        result = _report(oem, dataset, filters, page_length=None)
+        row = next((row for row in result["rows"] if row["name"] == name), None)
+        if row is None:
+            frappe.throw("Fleet asset is unavailable for these filters.", frappe.PermissionError)
+        return {"doctype": "Asset", "record": row, "raw": {}}
+
     config, doctype = _dataset(oem, dataset)
     permitted = _permitted_fields(doctype)
 

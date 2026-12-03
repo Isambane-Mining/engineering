@@ -444,6 +444,7 @@ def select_fuel(readings, now):
     now = local_datetime(now)
     for row in readings:
         measured = local_datetime(row.get('measurement_timestamp'))
+        if row.get('superseded_by'):continue
         value = _number(row.get('fuel_consumed'))
         if (row.get('asset') and _successful(row) and measured and measured <= now
                 and value is not None and value >= 0 and row.get('record_type') != 'Retrieval Attempt'):

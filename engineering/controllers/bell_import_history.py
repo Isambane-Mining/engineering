@@ -28,8 +28,8 @@ def job_identity(explicit=None):
     return token
 
 
-def _lock(identity):
-    name='bell-hours-'+identity[:48]
+def _lock(identity, namespace="hours"):
+    name='bell-'+namespace+'-'+identity[:48]
     if frappe.db.sql('SELECT GET_LOCK(%s, 10)',(name,))[0][0]!=1:
         raise frappe.ValidationError('This Bell shift is being imported; retry the job.')
     # Hold through transaction completion, including inserts not yet visible to

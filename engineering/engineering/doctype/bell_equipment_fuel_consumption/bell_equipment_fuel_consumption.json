@@ -1,11 +1,9 @@
 {
- "doctype": "DocType",
- "name": "Bell Equipment Fuel Consumption",
- "module": "Engineering",
- "engine": "InnoDB",
+ "actions": [],
  "autoname": "field:record_title",
- "allow_rename": 0,
- "track_changes": 1,
+ "creation": "2026-11-26 09:14:41.648180",
+ "doctype": "DocType",
+ "engine": "InnoDB",
  "field_order": [
   "identity_section",
   "external_key",
@@ -40,256 +38,287 @@
   "last_import_attempt",
   "import_status",
   "import_error",
-  "import_error_details"
+  "import_error_details",
+  "expected_identity",
+  "shift_start",
+  "shift_end",
+  "superseded_by",
+  "period_unverified",
+  "history_section",
+  "import_history"
  ],
  "fields": [
   {
    "fieldname": "identity_section",
    "fieldtype": "Section Break",
-   "label": "Machine Identity",
-   "in_list_view": 0
+   "label": "Machine Identity"
   },
   {
    "fieldname": "external_key",
    "fieldtype": "Data",
-   "label": "External Key",
-   "unique": 1,
    "hidden": 1,
+   "label": "External Key",
    "read_only": 1,
-   "in_list_view": 0
+   "unique": 1
   },
   {
+   "columns": 2,
    "fieldname": "asset",
    "fieldtype": "Link",
-   "label": "Fleet Number",
-   "options": "Asset",
    "in_list_view": 1,
-   "columns": 2,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Fleet Number",
+   "options": "Asset"
   },
   {
    "fieldname": "equipment_id",
    "fieldtype": "Data",
    "label": "Bell Equipment ID",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "pin",
    "fieldtype": "Data",
    "label": "OEM ISO Identifier / PIN",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "serial_number",
    "fieldtype": "Data",
    "label": "Serial Number",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "oem",
    "fieldtype": "Data",
    "label": "OEM",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "fuel_section",
    "fieldtype": "Section Break",
-   "label": "Fuel Consumption",
-   "in_list_view": 0
+   "label": "Fuel Consumption"
   },
   {
    "fieldname": "fuel_consumed",
    "fieldtype": "Float",
-   "label": "Fuel Consumed (24h)",
-   "in_list_view": 0
+   "label": "Fuel Consumed (24h)"
   },
   {
    "fieldname": "fuel_units",
    "fieldtype": "Data",
-   "label": "Fuel Units",
-   "in_list_view": 0
+   "label": "Fuel Units"
   },
   {
    "fieldname": "measurement_timestamp",
    "fieldtype": "Datetime",
-   "label": "Bell Measurement Time",
-   "in_list_view": 0,
    "in_standard_filter": 1,
+   "label": "Bell Measurement Time",
    "read_only": 1
   },
   {
    "fieldname": "retrieved_at",
    "fieldtype": "Datetime",
-   "label": "Isambane Pull Time",
    "in_standard_filter": 1,
-   "read_only": 1,
-   "in_list_view": 0
+   "label": "Isambane Pull Time",
+   "read_only": 1
   },
   {
    "fieldname": "source_section",
    "fieldtype": "Section Break",
-   "label": "Source Information",
-   "in_list_view": 0
+   "label": "Source Information"
   },
   {
    "fieldname": "query_start",
    "fieldtype": "Datetime",
-   "label": "Query Start",
-   "in_list_view": 0
+   "label": "Query Start"
   },
   {
    "fieldname": "query_end",
    "fieldtype": "Datetime",
-   "label": "Query End",
-   "in_list_view": 0
+   "label": "Query End"
   },
   {
    "fieldname": "source_event_xml",
    "fieldtype": "Long Text",
-   "label": "Original Fuel XML",
-   "in_list_view": 0
+   "label": "Original Fuel XML"
   },
   {
    "fieldname": "source_checksum",
    "fieldtype": "Data",
    "label": "Source Checksum",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "record_title",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Record Name",
-   "hidden": 0,
    "read_only": 1,
-   "in_list_view": 1
+   "unique": 1
   },
   {
    "fieldname": "site",
    "fieldtype": "Link",
+   "in_standard_filter": 1,
    "label": "Site",
-   "options": "Location",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "options": "Location"
   },
   {
    "fieldname": "shift_date",
    "fieldtype": "Date",
-   "label": "Shift Date",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Shift Date"
   },
   {
    "fieldname": "shift",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Shift",
-   "options": "Day\nNight\nManual",
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "options": "Day\nNight\nManual"
   },
   {
    "fieldname": "scheduled_pull_time",
    "fieldtype": "Time",
-   "label": "Scheduled Pull Time",
    "in_standard_filter": 1,
-   "read_only": 1,
-   "in_list_view": 0
+   "label": "Scheduled Pull Time",
+   "read_only": 1
   },
   {
+   "default": "Reporting",
    "fieldname": "retrieval_status",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Machine Reporting Status",
    "options": "Reporting\nNot Reporting",
-   "default": "Reporting",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "import_tracking_section",
    "fieldtype": "Section Break",
-   "label": "Import Tracking",
-   "in_list_view": 0
+   "label": "Import Tracking"
   },
   {
+   "default": "0",
    "fieldname": "import_failed",
    "fieldtype": "Check",
+   "in_standard_filter": 1,
    "label": "Import Failed",
-   "default": "0",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "last_import_attempt",
    "fieldtype": "Datetime",
+   "in_standard_filter": 1,
    "label": "Last Import Attempt",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "import_status",
    "fieldtype": "Select",
-   "label": "Import Status",
-   "options": "Success\nFailed",
-   "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
+   "label": "Import Status",
+   "options": "Success\nNo Fuel Reading\nFailed",
+   "read_only": 1,
    "reqd": 1
   },
   {
    "fieldname": "import_error",
    "fieldtype": "Small Text",
    "label": "Import Error",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
    "fieldname": "import_error_details",
    "fieldtype": "Long Text",
    "label": "Import Error Details",
-   "read_only": 1,
-   "in_list_view": 0
+   "read_only": 1
   },
   {
+   "default": "Fuel Reading",
    "fieldname": "record_type",
    "fieldtype": "Select",
+   "in_standard_filter": 1,
    "label": "Record Type",
    "options": "Fuel Reading\nRetrieval Attempt",
-   "default": "Fuel Reading",
-   "read_only": 1,
-   "in_list_view": 0,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "fuel_timing_section",
    "fieldtype": "Section Break",
-   "label": "Retrieval Timing",
-   "in_list_view": 0
+   "label": "Retrieval Timing"
   },
   {
    "fieldname": "fuel_timing_col_2",
-   "fieldtype": "Column Break",
-   "in_list_view": 0
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "fuel_timing_col_3",
-   "fieldtype": "Column Break",
-   "in_list_view": 0
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "expected_identity",
+   "fieldtype": "Data",
+   "label": "Expected Shift Identity",
+   "unique": 1,
+   "length": 64,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_start",
+   "fieldtype": "Datetime",
+   "label": "Expected Shift Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_end",
+   "fieldtype": "Datetime",
+   "label": "Expected Shift End",
+   "read_only": 1
+  },
+  {
+   "fieldname": "superseded_by",
+   "fieldtype": "Link",
+   "options": "Bell Equipment Fuel Consumption",
+   "label": "Active Fuel Record",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_unverified",
+   "fieldtype": "Check",
+   "label": "Bell Measurement Period Unconfirmed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "history_section",
+   "fieldtype": "Section Break",
+   "label": "Import History"
+  },
+  {
+   "fieldname": "import_history",
+   "fieldtype": "Table",
+   "options": "Bell Fuel Import Attempt",
+   "label": "Import History",
+   "read_only": 1
   }
  ],
+ "grid_page_length": 50,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-01 07:36:40.298310",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "Bell Equipment Fuel Consumption",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
  "permissions": [
   {
    "read": 1,
@@ -321,10 +350,12 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
+ "search_fields": "asset,pin,equipment_id,measurement_timestamp",
+ "show_title_field_in_link": 1,
  "sort_field": "measurement_timestamp",
  "sort_order": "DESC",
- "search_fields": "asset,pin,equipment_id,measurement_timestamp",
- "grid_page_length": 50,
+ "states": [],
  "title_field": "record_title",
- "show_title_field_in_link": 1
+ "track_changes": 1
 }

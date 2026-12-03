@@ -163,10 +163,15 @@ def _execution_locks():
 
 
 def run_reserved(token, callback):
+    previous = current_reservation()
     try:
         with _mutex():
-            if _read().get('token') != token:
+            state = _read()
+            if state.get('token') != token:
                 return _busy_response()
+            # Queued workers need the same verified ownership context as the
+            # synchronous decorator when downstream admission checks run.
+            frappe.local.bell_manual_reservation = state
         with _execution_locks():
             return callback()
     except LockError:
@@ -174,6 +179,7 @@ def run_reserved(token, callback):
     except BellRequestBlocked as error:
         return error.response()
     finally:
+        frappe.local.bell_manual_reservation = previous
         release(token)
 
 

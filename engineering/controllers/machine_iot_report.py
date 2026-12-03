@@ -18,11 +18,18 @@ def normalize_filters(value=None, search=''):
             result[key] = date.fromisoformat(result[key]).isoformat()
     if result['date_from'] and result['date_to'] and result['date_from'] > result['date_to']:
         raise ValueError('Date From must not be later than Date To.')
-    for field, allowed in (('shift', ('','All','Day','Night')), ('import_status', ('','All','Success','Failed','Stale'))):
+    for field, allowed in (('shift', ('','All','Day','Night')), ('import_status', ('','All','Success','No Fuel Reading','Failed','Stale'))):
         if result[field] not in allowed:
             raise ValueError('Invalid '+field.replace('_',' ')+'.')
         if result[field] == 'All':result[field] = ''
-    if result['site'] == 'All Sites':result['site'] = ''
+    sites = value.get("site") or []
+    if isinstance(sites, str):
+        sites = json.loads(sites) if sites.lstrip().startswith("[") else [sites]
+    if not isinstance(sites, list) or any(not isinstance(site, str) for site in sites):
+        raise ValueError("Invalid site selection.")
+    result["site"] = [] if "All Sites" in sites else list(dict.fromkeys(
+        site.strip() for site in sites if site.strip()
+    ))
     result['fleet_number'] = (result['fleet_number'] or search or '').strip()[:100]
     return result
 
@@ -51,7 +58,7 @@ def filter_rows(rows, filters, include_status=True):
         day=str(row.get('operational_date') or '')[:10]
         if filters['date_from'] and (not day or day<filters['date_from']):continue
         if filters['date_to'] and (not day or day>filters['date_to']):continue
-        if filters['site'] and row.get('site')!=filters['site']:continue
+        if filters['site'] and row.get('site') not in filters['site']:continue
         if filters['shift'] and row.get('shift')!=filters['shift']:continue
         if filters['fleet_number'].casefold() not in str(row.get('fleet_number') or '').casefold():continue
         status=filters['import_status']

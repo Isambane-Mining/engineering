@@ -12,7 +12,28 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     let selected = null;
     let requestToken = 0;
     let refreshTimer;
-    const filters = {date_from: "", date_to: "", site: "", shift: "", import_status: "", fleet_number: ""};
+    const today = frappe.datetime.get_today();
+    const siteStorageKey = `machine-iot-api:site:${frappe.session.user}`;
+    let savedSite = [];
+    try {
+        const storedSite = window.localStorage.getItem(siteStorageKey) || "";
+        try {
+            savedSite = JSON.parse(storedSite || "[]");
+        } catch {
+            savedSite = storedSite ? [storedSite] : [];
+        }
+        if (!Array.isArray(savedSite)) savedSite = savedSite ? [String(savedSite)] : [];
+    } catch {
+        // The filter still works when browser storage is unavailable.
+    }
+    const filters = {
+        date_from: `${today.slice(0, 7)}-01`,
+        date_to: today,
+        site: savedSite,
+        shift: "",
+        import_status: "",
+        fleet_number: ""
+    };
     const filterControls = {};
     const pageLength = 25;
 
@@ -33,37 +54,19 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     function renderShell() {
         $body.html(`
 <div class="mio-shell">
-                <div class="mio-heading">
-                    <div>
-                        <h2>Machine IoT API Engine</h2>
-                        <div class="mio-muted">OEM API results · Inspect, search and explore source data</div>
-                    </div>
-                    <span class="mio-status">Read-only data browser</span>
-                </div>
-
-                <div class="mio-filter-bar" aria-label="Global report filters">
-                    <div id="mio-filter-controls" class="mio-filter-controls"></div>
-                    <div class="mio-filter-actions">
-                        <button class="btn btn-primary btn-sm" id="mio-refresh">Refresh</button>
-                        <button class="btn btn-default btn-sm" id="mio-clear-filters">Clear</button>
-                        <button class="btn btn-default btn-sm" id="mio-export">Export Excel</button>
-                    </div>
-                </div>
                 <div class="mio-tabs" id="mio-oems">
                     ${OEMS.map(name => `
                         <button class="mio-tab ${name === oem ? "active" : ""}" data-oem="${name}">${name}</button>
                     `).join("")}
                 </div>
+                <div class="mio-filter-bar" aria-label="Global report filters">
+                    <div id="mio-filter-controls" class="mio-filter-controls"></div>
+                    <div class="mio-filter-actions">
+                        <button class="btn btn-default btn-sm" id="mio-export">Export Excel</button>
+                    </div>
+                </div>
 
                 <div class="mio-summary" id="mio-summary" aria-live="polite"></div>
-
-                <div class="mio-meta">
-                    <div>
-                        <strong id="mio-oem-title">BELL</strong>
-                        <div class="mio-muted" id="mio-dataset-title">Fleet / Machines</div>
-                    </div>
-                    <div class="mio-status" id="mio-count">Loading...</div>
-                </div>
 
                 <div class="mio-layout">
                     <section class="mio-panel">
@@ -73,6 +76,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
 
                     <section class="mio-panel">
                         <div class="mio-panel-title mio-results-heading">
+                            <span id="mio-fleet-totals" aria-live="polite" style="display:flex;gap:16px;flex-wrap:wrap"></span>
                             <span id="mio-table-title">API Results</span>
                             <div id="mio-hours-legend" class="mio-hours-legend" hidden>
                                 <strong>Legend:</strong>
@@ -93,6 +97,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                                     Failed
                                 </span>
                             </div>
+                            <span class="mio-status" id="mio-count" style="display:none"></span>
                         </div>
                         <div class="mio-content">
                             <div class="mio-muted mio-note" id="mio-note" hidden></div>
@@ -100,17 +105,13 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                                 <div class="mio-empty">Loading records...</div>
                             </div>
                         </div>
-                        <div class="mio-pagination">
-                            <span class="mio-muted" id="mio-page-label">Page 1</span>
-                            <div class="mio-pagination-actions">
-                                <button class="btn btn-default btn-sm" id="mio-prev">Previous</button>
-                                <button class="btn btn-default btn-sm" id="mio-next">Next</button>
-                            </div>
-                        </div>
                     </section>
 
-                    <section class="mio-panel mio-right">
-                        <div class="mio-panel-title">Record details</div>
+                    <section class="mio-panel mio-right" id="mio-details-panel" hidden>
+                        <div class="mio-panel-title" style="display:flex;align-items:center;justify-content:space-between">
+                            <span>Record details</span>
+                            <button type="button" class="btn btn-default btn-xs" id="mio-close-details" aria-label="Close record details" title="Close">&times;</button>
+                        </div>
                         <div id="mio-details" class="mio-details">
                             <div class="mio-empty">Select a record to inspect its fields and source data.</div>
                         </div>
@@ -119,6 +120,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             </div>
         `);
 
+        $("#mio-summary, #mio-count").hide();
         renderMetrics({summary: {}, comparison: []});
         initReportFilters();
         bindEvents();
@@ -144,7 +146,22 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     }
 
     function renderDatasets() {
-        const items = (catalogue[oem] || []).map(
+        const bellOrder = {
+            fleet: 0,
+            hours: 1,
+            fuel: 2,
+            location: 3,
+            faults: 4,
+            payload: 5,
+            idle: 6,
+            levels: 7
+        };
+        const items = (catalogue[oem] || [])
+            .filter(item => oem !== "BELL" || !["source", "fuel_events", "regeneration"].includes(item.key))
+            .sort((a, b) => oem === "BELL"
+                ? (bellOrder[a.key] ?? 99) - (bellOrder[b.key] ?? 99)
+                : 0)
+            .map(
             item => [item.key, item.label]
         );
         if (!items.some(item => item[0] === dataset)) {
@@ -160,15 +177,29 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             : `<div class="mio-empty">No verified dataset available for ${esc(oem)} yet.</div>`
         );
 
+        if (oem === "BELL" && (catalogue[oem] || []).some(item => item.key === "regeneration")) {
+            $("#mio-datasets").append(`
+                <button type="button" class="mio-dataset" disabled aria-disabled="true"
+                    style="color:var(--text-muted);background:var(--control-bg);cursor:not-allowed">
+                    <span>Active Regeneration</span>
+                    <small style="display:block;color:#b8860b;font-size:11px;margin-top:3px">
+                        Coming soon
+                    </small>
+                </button>
+            `);
+        }
+
         $("#mio-note").text("").prop("hidden", true);
-        $("#mio-oem-title").text(oem);
-        $("#mio-dataset-title").text(items.find(x => x[0] === dataset)?.[1] || "No dataset");
+        $("#mio-summary, #mio-count").toggle(oem !== "BELL");
         $("#mio-count").text(items.length ? "Existing stored API records" : "Integration not yet available");
         $("#mio-table").html(`<div class="mio-empty">${items.length ? "Select a dataset." : "No stored data configured for this OEM."}</div>`);
         $("#mio-details").html(`<div class="mio-empty">Select a record to inspect its details.</div>`);
     }
 
     function loadData() {
+        renderFleetTotals(null);
+        selected = null;
+        $("#mio-details-panel").prop("hidden", true);
         const token = ++requestToken;
         $("#mio-export").prop("disabled", !dataset);
         if (!dataset) {
@@ -182,7 +213,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
 
         frappe.call({
             method: "engineering.controllers.machine_iot_api_engine.get_dataset",
-            args: {oem, dataset, filters: {...filters}, start, page_length: pageLength},
+            args: {oem, dataset, filters: {...filters}, show_all: 1},
             callback: function(r) {
                 if (token !== requestToken) return;
                 if (r.exc || !r.message) {
@@ -200,7 +231,495 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         });
     }
 
+    function renderBellLocationTree(data) {
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+
+        const dates = new Map();
+        for (const row of data.rows || []) {
+            const date = String(row.operational_date || "").slice(0, 10);
+            const fleet = row.fleet_number || "Unmapped";
+            const machine = fleet === "Unmapped" ? row.name : fleet;
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            if (!machines.has(machine)) machines.set(machine, []);
+            machines.get(machine).push(row);
+        }
+
+        const timestamp = value => {
+            if (!value) return "—";
+            const [date, ...time] = String(value).split(" ");
+            return `${esc(date)}<br>${esc(time.join(" "))}`;
+        };
+        const present = value => value !== null && value !== undefined && value !== "";
+        const groups = [];
+
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((part, index) =>
+                    Number(part) - (index === 1 ? 1 : 0)
+                )).toLocaleDateString("en-ZA", {
+                    day: "numeric", month: "long", year: "numeric"
+                })
+                : "Unclassified date";
+            const machineGroups = [];
+
+            for (const machine of [...machines.keys()].sort((a, b) =>
+                String(a).localeCompare(String(b), undefined, {numeric: true})
+            )) {
+                const rows = machines.get(machine).sort((a, b) =>
+                    String(b.location_timestamp || "").localeCompare(String(a.location_timestamp || "")) ||
+                    String(b.fetched_at || "").localeCompare(String(a.fetched_at || "")) ||
+                    String(a.name).localeCompare(String(b.name))
+                );
+
+                const records = rows.map(row => {
+                    const gps = present(row.latitude) && present(row.longitude)
+                        ? `${display(row.latitude)}, ${display(row.longitude)}` : "—";
+                    const odometer = present(row.odometer)
+                        ? `${display(row.odometer)} ${row.odometer_units || "(unit unknown)"}` : "—";
+                    const state = present(row.engine_running)
+                        ? display(row.engine_running) : "Unknown";
+                    const colour = state === "Running" ? "green" : "gray";
+
+                    return `<tr data-name="${esc(row.name)}">
+                        <td>${timestamp(row.location_timestamp)}</td>
+                        <td>${esc(gps)}</td><td>${esc(odometer)}</td>
+                        <td><span class="indicator-pill ${colour}">${esc(state)}</span></td>
+                        <td>${timestamp(row.engine_status_timestamp)}</td>
+                        <td>${timestamp(row.fetched_at)}</td>
+                    </tr>`;
+                }).join("");
+
+                machineGroups.push(`<details class="mio-location-machine">
+                    <summary>
+                        <strong>${esc(rows[0].fleet_number || "Unmapped")}</strong>
+                        <span class="mio-muted">${rows.length} stored ${rows.length === 1 ? "record" : "records"}</span>
+                    </summary>
+                    <table class="mio-table"><thead><tr>
+                        <th>GPS Timestamp (SAST)</th><th>GPS Coordinates</th>
+                        <th>Odometer</th><th>Reported Engine Status</th>
+                        <th>Engine Timestamp (SAST)</th><th>ERP Pull (SAST)</th>
+                    </tr></thead><tbody>${records}</tbody></table>
+                </details>`);
+            }
+
+            groups.push(`<details class="mio-location-date">
+                <summary>
+                    <strong>${esc(dateLabel)}</strong>
+                    <span class="mio-group-count">${machines.size} ${machines.size === 1 ? "machine" : "machines"}</span>
+                </summary>${machineGroups.join("")}
+            </details>`);
+        }
+
+        $("#mio-table").html(groups.length
+            ? `<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px">
+                <button type="button" class="btn btn-default btn-sm" id="mio-location-expand-all">Expand All</button>
+                <button type="button" class="btn btn-default btn-sm" id="mio-location-collapse-all">Collapse All</button>
+            </div>
+            <div class="mio-location-tree">${groups.join("")}</div>`
+            : '<div class="mio-empty">No records found.</div>');
+    }
+
+    function renderBellFaultTree(data) {
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+
+        const dates = new Map();
+        for (const row of data.rows || []) {
+            const date = String(row.operational_date || row.occurred_at || "").slice(0, 10);
+            const fleet = row.fleet_number || "Unmapped";
+            const key = fleet === "Unmapped" ? row.name : fleet;
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            if (!machines.has(key)) machines.set(key, []);
+            machines.get(key).push(row);
+        }
+
+        const timestamp = value => {
+            if (!value) return "—";
+            const [date, ...time] = String(value).split(" ");
+            return `${esc(date)}<br>${esc(time.join(" "))}`;
+        };
+        const groups = [];
+
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const label = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((part, index) =>
+                    Number(part) - (index === 1 ? 1 : 0)
+                )).toLocaleDateString("en-ZA", {
+                    day: "numeric", month: "long", year: "numeric"
+                })
+                : "Unclassified date";
+            const machineGroups = [];
+
+            for (const key of [...machines.keys()].sort((a, b) =>
+                String(a).localeCompare(String(b), undefined, {numeric: true})
+            )) {
+                const rows = machines.get(key).sort((a, b) =>
+                    String(b.occurred_at || "").localeCompare(String(a.occurred_at || "")) ||
+                    String(b.retrieved_at || "").localeCompare(String(a.retrieved_at || "")) ||
+                    String(a.name).localeCompare(String(b.name))
+                );
+                const records = rows.map(row => `<tr data-name="${esc(row.name)}">
+                    <td>${timestamp(row.occurred_at)}</td>
+                    <td>${esc(display(row.fault_code))}</td>
+                    <td>${esc(display(row.description))}</td>
+                    <td>${timestamp(row.retrieved_at)}</td>
+                </tr>`).join("");
+
+                machineGroups.push(`<details class="mio-location-machine">
+                    <summary><strong>${esc(rows[0].fleet_number || "Unmapped")}</strong>
+                        <span class="mio-muted">${rows.length} ${rows.length === 1 ? "fault record" : "fault records"}</span>
+                    </summary>
+                    <table class="mio-table"><colgroup>
+                        <col style="width:22%"><col style="width:12%">
+                        <col style="width:44%"><col style="width:22%">
+                    </colgroup><thead><tr>
+                        <th>Bell Fault Time (SAST)</th><th>Fault Code</th>
+                        <th>Fault Description</th><th>ERP Pull Time (SAST)</th>
+                    </tr></thead><tbody>${records}</tbody></table>
+                </details>`);
+            }
+
+            groups.push(`<details class="mio-location-date">
+                <summary><strong>${esc(label)}</strong>
+                    <span class="mio-group-count">${machines.size} ${machines.size === 1 ? "machine" : "machines"}</span>
+                </summary>${machineGroups.join("")}
+            </details>`);
+        }
+
+        $("#mio-table").html(groups.length
+            ? `<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px">
+                    <button type="button" class="btn btn-default btn-sm" id="mio-fault-expand-all">Expand All</button>
+                    <button type="button" class="btn btn-default btn-sm" id="mio-fault-collapse-all">Collapse All</button>
+                </div><div class="mio-location-tree mio-fault-tree">${groups.join("")}</div>`
+            : '<div class="mio-empty">No fault records found for these filters.</div>'
+        );
+    }
+
+
+    function renderBellMetricsTree(data) {
+        const metrics = {
+            "payload": [
+                {
+                    "field": "payload",
+                    "time": "payload_timestamp",
+                    "label": "Cumulative Payload",
+                    "timeLabel": "Payload Timestamp",
+                    "unitField": "payload_units"
+                },
+                {
+                    "field": "load_count",
+                    "time": "load_count_timestamp",
+                    "label": "Cumulative Loads",
+                    "timeLabel": "Load Timestamp",
+                    "unit": "loads"
+                }
+            ],
+            "levels": [
+                {
+                    "field": "fuel_remaining",
+                    "time": "fuel_remaining_timestamp",
+                    "label": "Fuel Remaining",
+                    "timeLabel": "Fuel Timestamp",
+                    "unit": "%"
+                },
+                {
+                    "field": "def_remaining",
+                    "time": "def_remaining_timestamp",
+                    "label": "DEF Remaining",
+                    "timeLabel": "DEF Timestamp",
+                    "unit": "%"
+                }
+            ],
+            "regeneration": [
+                {
+                    "field": "active_regeneration_hours",
+                    "time": "active_regeneration_hours_timestamp",
+                    "label": "Cumulative Regeneration Hours",
+                    "timeLabel": "Bell Measurement",
+                    "unit": "h"
+                }
+            ]
+        }[dataset];
+
+        const headers = metrics.map(metric =>
+            `<th>${esc(metric.label)}</th><th>${esc(metric.timeLabel)} (SAST)</th>`
+        ).join("") + "<th>ERP Pull (SAST)</th><th>Data Quality</th>";
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+
+        const dates = new Map();
+        for (const row of data.rows || []) {
+            const date = String(row.operational_date || "").slice(0, 10);
+            const fleet = row.fleet_number || "Unmapped";
+            const machine = fleet === "Unmapped" ? row.name : fleet;
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            if (!machines.has(machine)) machines.set(machine, []);
+            machines.get(machine).push(row);
+        }
+
+        const timestamp = value => {
+            if (!value) return "—";
+            const [date, ...time] = String(value).split(" ");
+            return `${esc(date)}<br>${esc(time.join(" "))}`;
+        };
+        const present = value => value !== null && value !== undefined && value !== "";
+        const groups = [];
+
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((part, index) =>
+                    Number(part) - (index === 1 ? 1 : 0)
+                )).toLocaleDateString("en-ZA", {
+                    day: "numeric", month: "long", year: "numeric"
+                })
+                : "Unclassified date";
+            const machineGroups = [];
+
+            for (const machine of [...machines.keys()].sort((a, b) =>
+                String(a).localeCompare(String(b), undefined, {numeric: true})
+            )) {
+                const rows = machines.get(machine).sort((a, b) =>
+                    String(b.fetched_at || "").localeCompare(String(a.fetched_at || "")) ||
+                    String(a.name).localeCompare(String(b.name))
+                );
+
+                const records = rows.map(row => {
+                    let available = 0;
+                    let invalid = false;
+                    let cells = "";
+                    for (const metric of metrics) {
+                        const value = row[metric.field];
+                        const present = value !== null && value !== undefined && value !== "";
+                        const measured = Boolean(row[metric.time]);
+                        const numeric = Number(value);
+                        const valid = present && Number.isFinite(numeric) && numeric >= 0 &&
+                            (metric.unit !== "%" || numeric <= 100);
+                        if (measured && valid) available += 1;
+                        if (measured && present && !valid) invalid = true;
+                        const units = metric.unitField
+                            ? row[metric.unitField] || "(unit unknown)" : metric.unit;
+                        const reading = measured && present
+                            ? `${display(value)} ${units || ""}`.trim() : "—";
+                        cells += `<td>${esc(reading)}</td><td>${timestamp(row[metric.time])}</td>`;
+                    }
+
+                    let status = "Recorded";
+                    if (invalid) status = "Check reading";
+                    else if (!available) status = "No reading";
+                    else if (available < metrics.length) status = "Partial reading";
+                    else if (String(row.data_quality || "").includes("Future")) status = "Check timestamp";
+                    else if (String(row.data_quality || "").includes("Stale")) status = "Stale";
+                    const colour = status === "Recorded" ? "green" : "orange";
+
+                    return `<tr data-name="${esc(row.name)}">${cells}
+                        <td>${timestamp(row.fetched_at)}</td>
+                        <td><span class="indicator-pill ${colour}">${esc(status)}</span></td>
+                    </tr>`;
+                }).join("");
+
+                machineGroups.push(`<details class="mio-location-machine">
+                    <summary>
+                        <strong>${esc(rows[0].fleet_number || "Unmapped")}</strong>
+                        <span class="mio-muted">${rows.length} stored ${rows.length === 1 ? "record" : "records"}</span>
+                    </summary>
+                    <table class="mio-table"><thead><tr>${headers}</tr></thead><tbody>${records}</tbody></table>
+                </details>`);
+            }
+
+            groups.push(`<details class="mio-location-date">
+                <summary>
+                    <strong>${esc(dateLabel)}</strong>
+                    <span class="mio-group-count">${machines.size} ${machines.size === 1 ? "machine" : "machines"}</span>
+                </summary>${machineGroups.join("")}
+            </details>`);
+        }
+
+        $("#mio-table").html(groups.length
+            ? `<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px">
+                    <button type="button" class="btn btn-default btn-sm" id="mio-metrics-expand-all">Expand All</button>
+                    <button type="button" class="btn btn-default btn-sm" id="mio-metrics-collapse-all">Collapse All</button>
+                </div><div class="mio-location-tree mio-metrics-tree">${groups.join("")}</div>`
+            : '<div class="mio-empty">No records found for these filters.</div>');
+    }
+
+    function renderBellPairedTable(data) {
+        const metrics = {
+            "payload": [
+                {
+                    "field": "payload",
+                    "time": "payload_timestamp",
+                    "label": "Cumulative Payload",
+                    "unitField": "payload_units"
+                },
+                {
+                    "field": "load_count",
+                    "time": "load_count_timestamp",
+                    "label": "Cumulative Load Count",
+                    "unit": ""
+                }
+            ],
+            "idle": [
+                {
+                    "field": "idle_hours",
+                    "time": "idle_hours_timestamp",
+                    "label": "Cumulative Idle Hours",
+                    "unit": "h"
+                }
+            ],
+            "levels": [
+                {
+                    "field": "fuel_remaining",
+                    "time": "fuel_remaining_timestamp",
+                    "label": "Fuel Remaining (%)",
+                    "unit": "%"
+                },
+                {
+                    "field": "def_remaining",
+                    "time": "def_remaining_timestamp",
+                    "label": "DEF Remaining (%)",
+                    "unit": "%"
+                }
+            ]
+        }[dataset];
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+
+        const dates = new Map();
+        const stamp = row => String(row.fetched_at ||
+            metrics.map(metric => row[metric.time] || "").sort().pop() || "");
+        for (const row of data.rows || []) {
+            const date = String(row.operational_date || "").slice(0, 10);
+            const fleet = row.fleet_number || row.name;
+            const shift = ["Day", "Night"].includes(row.shift) ? row.shift : "Unknown";
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            if (!machines.has(fleet)) machines.set(fleet, new Map());
+            const records = machines.get(fleet);
+            const previous = records.get(shift);
+            if (!previous || stamp(row) > stamp(previous) ||
+                (stamp(row) === stamp(previous) && String(row.name) > String(previous.name))) {
+                records.set(shift, row);
+            }
+        }
+
+        const valid = (row, field, time) => {
+            const metric = metrics.find(item => item.field === field);
+            return row && row[time] &&
+                row[field] !== null && row[field] !== undefined && row[field] !== "" &&
+                Number.isFinite(Number(row[field])) && Number(row[field]) >= 0 &&
+                (metric.unit !== "%" || Number(row[field]) <= 100);
+        };
+
+        const badge = shift => shift === "Unknown" ? ""
+            : `<span class="mio-shift-name mio-${shift.toLowerCase()}-name">${shift}</span>`;
+
+        const reading = (row, shift, field, time) => {
+            const metric = metrics.find(item => item.field === field);
+            const units = metric.unitField
+                ? row?.[metric.unitField] || "(unit unknown)" : metric.unit;
+            const value = valid(row, field, time)
+                ? `${display(row[field])} ${units || ""}`.trim() : "—";
+            const content = row
+                ? `<button type="button" class="btn btn-link btn-xs mio-paired-reading mio-${shift.toLowerCase()}-value"
+                    data-record="${esc(row.name)}" title="${esc(row[time] || "No source timestamp")}"
+                    aria-label="${esc(shift + " " + field + " record for " + row.fleet_number)}"
+                    style="padding:0;text-decoration:none">${esc(value)}</button>`
+                : "<span>—</span>";
+            return `<span class="mio-shift-entry">${badge(shift)}${content}</span>`;
+        };
+
+        const quality = (row, shift) => {
+            let status = "Recorded";
+            const available = metrics.filter(metric => valid(row, metric.field, metric.time)).length;
+            if (!row) status = data.filters?.import_status ? "—" : "Missing";
+            else if (shift === "Unknown") status = "Shift unavailable";
+            else if (!available) status = "No reading";
+            else if (available < metrics.length) status = "Partial reading";
+            else if (String(row.data_quality || "").includes("Future")) status = "Check timestamp";
+            else if (String(row.data_quality || "").includes("Stale")) status = "Stale";
+            const colour = status === "Recorded" ? "green" : "orange";
+            return `<span class="mio-shift-entry">${badge(shift)}
+                <span class="indicator-pill ${colour}">${esc(status)}</span></span>`;
+        };
+
+        const body = [];
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const label = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((part, index) =>
+                    Number(part) - (index === 1 ? 1 : 0)
+                )).toLocaleDateString("en-ZA", {
+                    day: "numeric", month: "long", year: "numeric"
+                })
+                : "Unclassified date";
+            body.push(`<tr class="mio-date-group" role="button" tabindex="0"
+                aria-expanded="true" style="cursor:pointer"><td colspan="${metrics.length + 3}">
+                <span class="mio-date-chevron">⌄</span><strong>${esc(label)}</strong>
+                <span class="mio-group-count">${machines.size} ${machines.size === 1 ? "machine" : "machines"}</span>
+                </td></tr>`);
+
+            for (const fleet of [...machines.keys()].sort((a, b) =>
+                String(a).localeCompare(String(b), undefined, {numeric: true})
+            )) {
+                const records = machines.get(fleet);
+                const selected = data.filters?.shift;
+                const assigned = records.has("Day") || records.has("Night");
+                const shifts = assigned
+                    ? (selected && selected !== "All" ? [selected] : ["Day", "Night"])
+                    : ["Unknown"];
+                const cells = metrics.map(metric =>
+                    shifts.map(shift => reading(records.get(shift), shift, metric.field, metric.time))
+                );
+                cells.push(shifts.map(shift => quality(records.get(shift), shift)));
+                const first = records.get(shifts[0]) || records.values().next().value;
+                body.push(`<tr data-name="${esc(first.name)}">
+                    <td>${esc(date || "—")}</td><td>${esc(fleet)}</td>
+                    ${cells.map(cell => `<td><div class="mio-shift-values">${cell.join("")}</div></td>`).join("")}
+                </tr>`);
+            }
+        }
+
+        $("#mio-table").html(body.length
+            ? `<table class="mio-table mio-paired-table"><thead><tr>
+                <th>Date</th><th>Fleet Number</th>
+                ${metrics.map(metric => `<th>${esc(metric.label)}</th>`).join("")}<th>Data Quality</th>
+                </tr></thead><tbody>${body.join("")}</tbody></table>`
+            : '<div class="mio-empty">No readings found for these filters.</div>');
+    }
+
     function renderTable(data) {
+        if (oem === "BELL" && ["payload", "idle", "levels"].includes(dataset)) {
+            renderBellPairedTable(data);
+            return;
+        }
+        if (oem === "BELL" && ["regeneration"].includes(dataset)) {
+            renderBellMetricsTree(data);
+            return;
+        }
+        if (oem === "BELL" && dataset === "faults") {
+            renderBellFaultTree(data);
+            return;
+        }
+        if (oem === "BELL" && dataset === "location") {
+            renderBellLocationTree(data);
+            return;
+        }
+        if (oem === "BELL" && dataset === "fuel") {
+            renderBellFuelTable(data);
+            return;
+        }
+        renderFleetTotals(data.rows);
         renderMetrics(data);
         const fields = data.fields;
         const rows = data.rows;
@@ -218,6 +737,10 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 ["Failed", "Missing"].includes(value)) {
                 const stateClass = value === "Failed" ? "mio-shift-failed" : "mio-shift-missing";
                 return `<span class="mio-shift-badge ${stateClass}">${esc(value)}</span>`;
+            }
+            if (oem === "BELL" && dataset === "fleet" && field.fieldname === "mapping_status") {
+                const colour = {"Mapped": "green", "Unmapped": "red", "Non-reporting": "orange"}[value];
+                if (colour) return `<span class="indicator-pill ${colour}">${esc(value)}</span>`;
             }
             return esc(display(value));
         };
@@ -252,6 +775,90 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         `);
     }
 
+
+    function renderBellFuelTable(data) {
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+
+        const dates = new Map();
+        for (const row of data.rows || []) {
+            if (!["Day", "Night"].includes(row.shift)) continue;
+            const date = row.operational_date || "";
+            const fleet = row.fleet_number || row.name;
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            if (!machines.has(fleet)) machines.set(fleet, new Map());
+            const shift = ["Day", "Night"].includes(row.shift) ? row.shift : "Unconfirmed";
+            machines.get(fleet).set(shift, row);
+        }
+
+        const colours = {Success: "green", Failed: "red", Missing: "orange"};
+        const body = [];
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const label = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((value, index) =>
+                    Number(value) - (index === 1 ? 1 : 0)
+                )).toLocaleDateString("en-ZA", {
+                    day: "numeric", month: "long", year: "numeric"
+                })
+                : "Unclassified date";
+
+            body.push(`<tr class="mio-date-group" role="button" tabindex="0"
+                aria-expanded="true" style="cursor:pointer">
+                <td colspan="4"><span class="mio-date-chevron">⌄</span>
+                <strong>${esc(label)}</strong>
+                <span class="mio-group-count">${machines.size} machines</span></td>
+            </tr>`);
+
+            for (const fleet of [...machines.keys()].sort((a, b) =>
+                String(a).localeCompare(String(b), undefined, {numeric: true})
+            )) {
+                const records = machines.get(fleet);
+                const selectedShift = data.filters?.shift;
+                const shifts = selectedShift && selectedShift !== "All"
+                    ? [selectedShift] : ["Day", "Night"];
+
+                const readings = [];
+                const statuses = [];
+                for (const shift of shifts) {
+                    const row = records.get(shift);
+                    const key = shift.toLowerCase();
+                    const name = `<span class="mio-shift-name mio-${key}-name">${esc(shift)}</span>`;
+                    const value = row?.fuel_consumed;
+                    const reading = value === null || value === undefined || value === ""
+                        ? "—" : display(value);
+                    const content = row
+                        ? `<button type="button" class="btn btn-link btn-xs mio-fuel-reading mio-${key}-value"
+                            data-record="${esc(row.name)}" aria-label="${esc(shift + " record for " + fleet)}"
+                            style="padding:0;text-decoration:none">${esc(reading)}</button>`
+                        : '<span>—</span>';
+
+                    readings.push(`<span class="mio-shift-entry">${name}${content}</span>`);
+                    const status = row?.fuel_status || (data.filters?.import_status ? "—" : "Missing");
+                    statuses.push(`<span class="mio-shift-entry">${name}
+                        <span class="indicator-pill ${colours[status] || "orange"}">${esc(status)}</span>
+                    </span>`);
+                }
+
+                const first = records.values().next().value;
+                body.push(`<tr data-name="${esc(first.name)}">
+                    <td>${esc(date || "—")}</td><td>${esc(fleet)}</td>
+                    <td><div class="mio-shift-values">${readings.join("")}</div></td>
+                    <td><div class="mio-shift-values">${statuses.join("")}</div></td>
+                </tr>`);
+            }
+        }
+
+        $("#mio-table").html(body.length
+            ? `<table class="mio-table mio-fuel-table"><thead><tr>
+                <th>Date</th><th>Fleet Number</th>
+                <th>Shift Fuel Reading (L)</th><th>Status</th>
+                </tr></thead><tbody>${body.join("")}</tbody></table>`
+            : '<div class="mio-empty">No records found.</div>'
+        );
+    }
 
     function renderBellHoursTable(data) {
         const rows = [...(data.rows || [])].sort((a, b) => {
@@ -365,7 +972,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 const count = counts.get(date)?.size || 0;
 
                 body.push(`
-                    <tr class="mio-date-group">
+                    <tr class="mio-date-group" role="button" tabindex="0" aria-expanded="true" style="cursor:pointer">
                         <td colspan="4">
                             <span class="mio-date-chevron">⌄</span>
                             <span class="mio-date-icon">▦</span>
@@ -416,6 +1023,27 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         `);
     }
 
+    function renderFleetTotals(rows) {
+        const isFleet = oem === "BELL" && dataset === "fleet";
+        $body.find(".mio-results-heading").css("display", "flex");
+        $("#mio-table-title").toggle(!isFleet);
+        $("#mio-fleet-totals").toggle(isFleet);
+        if (!isFleet) return;
+
+        $("#mio-hours-legend").prop("hidden", true);
+        const statuses = [
+            ["Mapped", "green"],
+            ["Unmapped", "red"],
+            ["Non-reporting", "orange"]
+        ];
+        $("#mio-fleet-totals").html(statuses.map(([label, colour]) => {
+            const count = rows
+                ? rows.filter(row => row.mapping_status === label).length
+                : "—";
+            return `<span class="indicator-pill ${colour}">${label}<strong style="margin-left:8px">${count}</strong></span>`;
+        }).join(""));
+    }
+
     function renderMetrics(data) {
         const summary = data.summary || {};
         const diesel = summary.diesel_usage;
@@ -436,11 +1064,15 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
 
     function initReportFilters() {
         const definitions = [
-            {fieldname: "site", label: "Site", fieldtype: "Link", options: "Location"},
+            {
+                fieldname: "site", label: "Site", fieldtype: "MultiSelectList",
+                placeholder: "All sites",
+                get_data: txt => frappe.db.get_link_options("Location", txt)
+            },
             {fieldname: "date_from", label: "From Date", fieldtype: "Date"},
             {fieldname: "date_to", label: "To Date", fieldtype: "Date"},
             {fieldname: "shift", label: "Shift", fieldtype: "Select", options: "All\nDay\nNight", default: "All"},
-            {fieldname: "import_status", label: "Import Status", fieldtype: "Select", options: "All\nSuccess\nFailed\nStale", default: "All"},
+            {fieldname: "import_status", label: "Import Status", fieldtype: "Select", options: "All\nSuccess\nNo Fuel Reading\nFailed\nStale", default: "All"},
             {fieldname: "fleet_number", label: "Fleet Number", fieldtype: "Data"}
         ];
 
@@ -456,7 +1088,18 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                     onchange: () => {
                         const control = filterControls[name];
                         if (control) {
-                            filters[name] = control.get_value() || "";
+                            const value = control.get_value() || "";
+                            const next = ["shift", "import_status"].includes(name) && value === "All" ? "" : value;
+                            if (JSON.stringify(filters[name]) === JSON.stringify(next)) return;
+                            filters[name] = next;
+                            queueFilterRefresh();
+                            if (name === "site") {
+                                try {
+                                    window.localStorage.setItem(siteStorageKey, JSON.stringify(filters.site));
+                                } catch {
+                                    // The filter still works when browser storage is unavailable.
+                                }
+                            }
                         }
                     }
                 };
@@ -473,6 +1116,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
 
                 if (name === "fleet_number") {
                     control.$input?.attr("placeholder", "Search machine...");
+                    control.$input?.on("input", queueFilterRefresh);
                 }
             });
         });
@@ -480,7 +1124,8 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
 
     function readFilterControls() {
         Object.keys(filterControls).forEach(name => {
-            filters[name] = filterControls[name].get_value() || "";
+            const control = filterControls[name];
+            filters[name] = (name === "fleet_number" ? control.$input?.val() : control.get_value()) || "";
         });
 
         if (filters.shift === "All") filters.shift = "";
@@ -489,7 +1134,13 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         return filters;
     }
 
+    function queueFilterRefresh() {
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(applyFilters, 300);
+    }
+
     function applyFilters() {
+        clearTimeout(refreshTimer);
         readFilterControls();
 
         if (filters.date_from && filters.date_to &&
@@ -508,6 +1159,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     }
 
     function loadRecord(name) {
+        $("#mio-details-panel").prop("hidden", false);
         selected = name;
         const token = requestToken;
         $("#mio-details").html(`<div class="mio-empty">Loading record...</div>`);
@@ -582,6 +1234,52 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     }
 
     function bindEvents() {
+        $body.on("click", "#mio-table .mio-paired-reading", function(e) {
+            e.stopPropagation();
+            const name = $(this).attr("data-record");
+            $(this).closest("tr").attr("data-name", name);
+            loadRecord(name);
+        });
+
+        $body.on("click", "#mio-metrics-expand-all, #mio-metrics-collapse-all", function() {
+            const expand = this.id === "mio-metrics-expand-all";
+            $body.find(".mio-metrics-tree details").prop("open", expand);
+        });
+
+        $body.on("click", "#mio-fault-expand-all, #mio-fault-collapse-all", function() {
+            const expand = this.id === "mio-fault-expand-all";
+            $body.find(".mio-fault-tree details").prop("open", expand);
+        });
+
+        $body.on("click", "#mio-location-expand-all, #mio-location-collapse-all", function() {
+            const expand = this.id === "mio-location-expand-all";
+            $body.find(".mio-location-tree details").prop("open", expand);
+        });
+
+        $body.on("click", "#mio-table .mio-fuel-reading", function(e) {
+            e.stopPropagation();
+            const name = $(this).attr("data-record");
+            $(this).closest("tr").attr("data-name", name);
+            loadRecord(name);
+        });
+
+        $body.on("click", "#mio-close-details", function() {
+            selected = null;
+            $("#mio-details-panel").prop("hidden", true);
+            $("#mio-details").empty();
+            $("#mio-table tr.selected").removeClass("selected");
+        });
+
+        $body.on("click keydown", "#mio-table .mio-date-group", function(e) {
+            if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
+            e.preventDefault();
+            const $group = $(this);
+            const expand = $group.attr("aria-expanded") !== "true";
+            $group.attr("aria-expanded", String(expand));
+            $group.nextUntil(".mio-date-group").toggle(expand);
+            $group.find(".mio-date-chevron").text(expand ? "⌄" : "›");
+        });
+
         $body.on("click", ".mio-tab", function() {
             oem = $(this).data("oem");
             dataset = "";
@@ -601,15 +1299,6 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             loadData();
         });
 
-        $body.on("click", "#mio-refresh", applyFilters);
-
-        $body.on("click", "#mio-clear-filters", function() {
-            Object.entries(filterControls).forEach(([name, control]) => {
-                const value = ["shift", "import_status"].includes(name) ? "All" : "";
-                control.set_value(value);
-            });
-            applyFilters();
-        });
 
         $body.on("keydown", "#mio-filter-controls input", function(e) {
             if (e.key === "Enter") applyFilters();
@@ -620,20 +1309,6 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             if (!dataset) return;
             const args = new URLSearchParams({oem, dataset, filters: JSON.stringify(filters)});
             window.open("/api/method/engineering.controllers.machine_iot_api_engine.export_excel?" + args.toString(), "_blank", "noopener");
-        });
-
-        $body.on("click", "#mio-prev", function() {
-            const target = $("#mio-table").data("previous-start");
-            start = target === undefined ? Math.max(0, start - pageLength) : Number(target);
-            loadData();
-        });
-
-        $body.on("click", "#mio-next", function() {
-            const target = $("#mio-table").data("next-start");
-            start = target === undefined || target === null
-                ? start + pageLength
-                : Number(target);
-            loadData();
         });
 
         $body.on("click", "#mio-table tr[data-name]", function() {

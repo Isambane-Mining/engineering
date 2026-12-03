@@ -1,0 +1,101 @@
+{
+ "doctype": "DocType",
+ "name": "Bell Fuel Import Attempt",
+ "module": "Engineering",
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": [
+  "attempt_identity",
+  "job_identity",
+  "pulled_at",
+  "attempt_type",
+  "outcome",
+  "reason",
+  "returned_litres",
+  "returned_units",
+  "returned_timestamp",
+  "returned_measurements",
+  "legacy_reading"
+ ],
+ "fields": [
+  {
+   "fieldname": "attempt_identity",
+   "fieldtype": "Data",
+   "label": "Attempt Identity",
+   "read_only": 1,
+   "hidden": 1,
+   "length": 64,
+   "unique": 1
+  },
+  {
+   "fieldname": "job_identity",
+   "fieldtype": "Data",
+   "label": "Job Identity",
+   "read_only": 1,
+   "hidden": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "pulled_at",
+   "fieldtype": "Datetime",
+   "label": "Isambane Pull Time",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "attempt_type",
+   "fieldtype": "Select",
+   "label": "Attempt Type",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "Primary\nBackup\nManual"
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "Success\nNo Fuel Reading\nFailed"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "returned_litres",
+   "fieldtype": "Data",
+   "label": "Returned Fuel Value",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "returned_units",
+   "fieldtype": "Data",
+   "label": "Returned Units",
+   "read_only": 1
+  },
+  {
+   "fieldname": "returned_timestamp",
+   "fieldtype": "Datetime",
+   "label": "Returned Bell Measurement Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "returned_measurements",
+   "fieldtype": "Long Text",
+   "label": "All Returned Measurements",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_reading",
+   "fieldtype": "Link",
+   "label": "Historical Fuel Record",
+   "read_only": 1,
+   "options": "Bell Equipment Fuel Consumption"
+  }
+ ],
+ "permissions": []
+}
