@@ -1,6 +1,40 @@
 frappe.ui.form.on("AI Failure Classification Settings", {
     refresh(frm) {
-        frm.trigger("load_available_models");
+        frm.trigger("update_connection_fields");
+
+        if (frm.doc.connection_method !== "Native Frappe LLM") {
+            frm.trigger("load_available_models");
+        }
+    },
+
+    connection_method(frm) {
+        frm.trigger("update_connection_fields");
+
+        if (frm.doc.connection_method !== "Native Frappe LLM") {
+            frm.trigger("load_available_models");
+        }
+    },
+
+    update_connection_fields(frm) {
+        const native =
+            frm.doc.connection_method === "Native Frappe LLM";
+
+        const can_manage_connection =
+            frappe.user.has_role("System Manager");
+
+        frm.toggle_enable("connection_method", can_manage_connection);
+        frm.toggle_enable("flow_model", can_manage_connection);
+
+        frm.toggle_display("flow_model", native);
+        frm.toggle_reqd("flow_model", native);
+
+        frm.toggle_display("ollama_endpoint", !native);
+        frm.toggle_reqd("ollama_endpoint", !native);
+
+        frm.toggle_display("preferred_model", !native);
+        frm.toggle_reqd("preferred_model", !native);
+
+        frm.toggle_display("available_models", !native);
     },
 
     available_models(frm) {
@@ -8,6 +42,10 @@ frappe.ui.form.on("AI Failure Classification Settings", {
     },
 
     async load_available_models(frm) {
+        if (frm.doc.connection_method === "Native Frappe LLM") {
+            return;
+        }
+
         const allowed_roles = [
             "System Manager",
             "Engineering Manager",
