@@ -28,9 +28,6 @@ def validate_ollama_endpoint(endpoint):
 class AIFailureClassificationSettings(Document):
 
     def validate(self):
-        self.ollama_endpoint = validate_ollama_endpoint(
-            self.ollama_endpoint
-        )
         timeout = cint(self.request_timeout)
 
         if not 1 <= timeout <= 120:
@@ -40,10 +37,55 @@ class AIFailureClassificationSettings(Document):
 
         self.request_timeout = timeout
 
-        if not (self.preferred_model or "").strip():
-            frappe.throw("Preferred Model is required.")
+        connection_method = (
+            self.get("connection_method") or "Direct Ollama"
+        )
 
-        self.preferred_model = self.preferred_model.strip()
+        if connection_method not in (
+            "Direct Ollama",
+            "Native Frappe LLM",
+        ):
+            frappe.throw("Invalid AI Connection Method.")
+
+        self.connection_method = connection_method
+
+        if connection_method == "Direct Ollama":
+            self.ollama_endpoint = validate_ollama_endpoint(
+                self.ollama_endpoint
+            )
+
+            if not (self.preferred_model or "").strip():
+                frappe.throw("Preferred Model is required.")
+
+            self.preferred_model = self.preferred_model.strip()
+
+        previous = self.get_doc_before_save()
+
+        previous_method = (
+            previous.get("connection_method") or "Direct Ollama"
+            if previous else "Direct Ollama"
+        )
+
+        previous_model = (
+            previous.get("flow_model") or ""
+            if previous else ""
+        )
+
+        current_model = self.get("flow_model") or ""
+
+        native_settings_changed = (
+            connection_method != previous_method
+            or current_model != previous_model
+        )
+
+        if native_settings_changed:
+            frappe.only_for("System Manager")
+
+        if connection_method == "Native Frappe LLM":
+            if native_settings_changed:
+                validate_native_flow_model(current_model)
+            elif not current_model:
+                frappe.throw("Flow Model is required.")
 
         seen = set()
 
@@ -120,3 +162,54 @@ def get_available_models():
         TypeError,
     ):
         frappe.throw("Unable to retrieve Ollama models.")
+
+
+def validate_native_flow_model(model_name):
+    """Validate a local Flow Model without making an AI request."""
+
+    if not model_name:
+        frappe.throw("Flow Model is required.")
+
+    from frappe.flow.lib.model import (
+        model_config,
+        litellm_route,
+    )
+
+    config = model_config(model_name)
+
+    flow_model = frappe.get_doc("Flow Model", model_name)
+
+    if not flow_model.enabled:
+        frappe.throw("The selected Flow Model is disabled.")
+
+    if flow_model.embedding:
+        frappe.throw(
+            "Embedding models cannot be used for PBM classification."
+        )
+
+    if flow_model.provider != "ollama_chat":
+        frappe.throw(
+            "Only the local Ollama Chat provider is supported."
+        )
+
+    model, endpoint = litellm_route(
+        config["model"],
+        config.get("api_base"),
+    )
+
+    if not model.startswith("ollama_chat/"):
+        frappe.throw(
+            "Only local Ollama chat models are supported."
+        )
+
+    if not model.removeprefix("ollama_chat/").strip():
+        frappe.throw("Invalid Ollama model.")
+
+    validate_ollama_endpoint(endpoint)
+
+    if config.get("api_key"):
+        frappe.throw(
+            "API keys are not supported for local PBM classification."
+        )
+
+    return config

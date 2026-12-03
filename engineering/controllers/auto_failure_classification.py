@@ -34,8 +34,28 @@ def _run_classification_job(request_id, user):
             update_request(request_id, user, status="Failed")
             return
 
-        endpoint = validate_ollama_endpoint(settings.ollama_endpoint)
-        model = (settings.preferred_model or "").strip()
+        connection_method = getattr(
+            settings, "connection_method", None
+        ) or "Direct Ollama"
+
+        if connection_method not in (
+            "Direct Ollama",
+            "Native Frappe LLM",
+        ):
+            update_request(request_id, user, status="Failed")
+            return
+
+        endpoint = None
+        model = None
+
+        if connection_method == "Direct Ollama":
+            endpoint = validate_ollama_endpoint(settings.ollama_endpoint)
+            model = (settings.preferred_model or "").strip()
+
+            if not model:
+                update_request(request_id, user, status="Failed")
+                return
+
         timeout = int(settings.request_timeout)
 
         allowed = {
@@ -43,7 +63,7 @@ def _run_classification_job(request_id, user):
             for row in settings.allowed_classifications or []
         }
 
-        if not allowed or not model or not 1 <= timeout <= 120:
+        if not allowed or not 1 <= timeout <= 120:
             update_request(request_id, user, status="Failed")
             return
 
@@ -95,6 +115,76 @@ def _run_classification_job(request_id, user):
                 },
             ],
         }
+
+        if connection_method == "Native Frappe LLM":
+            from engineering.controllers.native_failure_classification import (
+                request_native_classification,
+            )
+            from engineering.controllers.failure_classification_knowledge import (
+                build_classification_messages,
+            )
+
+            if frappe.session.user != user:
+                frappe.throw("Invalid AI request identity.", frappe.PermissionError)
+
+            if not frappe.db.get_value("User", user, "enabled"):
+                frappe.throw("User account is disabled.", frappe.PermissionError)
+
+            if not (
+                frappe.has_permission(
+                    "Plant Breakdown or Maintenance", "create"
+                )
+                or frappe.has_permission(
+                    "Plant Breakdown or Maintenance", "write"
+                )
+            ):
+                frappe.throw("Not permitted", frappe.PermissionError)
+
+            flow_model = settings.get("flow_model")
+
+            if not flow_model:
+                frappe.throw("Flow Model is required.")
+
+            messages = build_classification_messages(
+                pending["reason"],
+                names,
+            )
+
+            if messages is None:
+                update_request(
+                    request_id,
+                    user,
+                    status="No Suggestion",
+                    classification=None,
+                    model=None,
+                )
+                return
+
+            result = request_native_classification(
+                model_name=flow_model,
+                messages=messages,
+                schema=schema,
+                timeout=timeout,
+            )
+
+            classification = result["classification"]
+
+            update_request(
+                request_id,
+                user,
+                status=(
+                    "Completed"
+                    if classification in names
+                    else "No Suggestion"
+                ),
+                classification=(
+                    classification
+                    if classification in names
+                    else None
+                ),
+                model=result["model"],
+            )
+            return
 
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
