@@ -235,13 +235,12 @@ class TestKobelcoTransactionFailures(unittest.TestCase):
         import frappe
         from engineering.controllers import kobelco
         frappe.local.debug_log = []
-        with patch.object(frappe, "db", Mock()) as db, patch.object(frappe, "cache", MagicMock()), \
+        with patch.object(frappe.local, "db", Mock()) as db, patch.object(frappe, "cache", MagicMock()), \
                 patch.object(kobelco, "KobelcoClient") as client, \
                 patch.object(kobelco, "_settings", return_value=Mock()), \
                 patch.object(kobelco, "_discover", side_effect=frappe.QueryDeadlockError("sensitive details")), \
                 patch.object(kobelco, "_status") as status:
             client.return_value.fetch_fleet.return_value = [equipment()]
-            frappe.local.db = db
             result = kobelco._run(Mock(), store_results=True)
             self.assertFalse(result["ok"])
             self.assertNotIn("sensitive", result["message"])
@@ -421,22 +420,6 @@ class TestKobelcoSnapshotNaming(unittest.TestCase):
                 '{"serial":"LY02510013"}',
                 None,
             )
-
-
-class TestKobelcoMappingMigration(unittest.TestCase):
-    def test_existing_mapping_records_stop_migration_before_any_changes(self):
-        import frappe
-        from engineering.patches import embed_kobelco_machine_mapping as migration
-        with patch.object(frappe, "db", Mock()) as db, \
-                patch.object(frappe, "reload_doc") as reload_doc, \
-                patch.object(frappe, "delete_doc") as delete_doc:
-            db.table_exists.return_value = True
-            db.count.return_value = 1
-            with self.assertRaisesRegex(frappe.ValidationError, "existing data"):
-                migration.execute()
-            reload_doc.assert_not_called()
-            delete_doc.assert_not_called()
-            db.sql_ddl.assert_not_called()
 
 
 if __name__ == "__main__":

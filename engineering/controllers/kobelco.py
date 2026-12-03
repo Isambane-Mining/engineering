@@ -1,4 +1,4 @@
-"""Shared manual sync and LAB-only hourly scheduling for Kobelco."""
+"""Shared manual sync and hourly scheduling for Kobelco."""
 import hashlib
 import json
 import logging
@@ -16,7 +16,7 @@ from engineering.controllers.kobelco_client import (
 
 SETTINGS = "API Kobelco Settings"
 RESULTS = "Kobelco Results"
-LAB_SITE = "juan.isambane.co.za"
+SYNC_SITES = ("juan.isambane.co.za", "isambane.co.za", "www.isambane.co.za")
 
 
 
@@ -358,14 +358,14 @@ def sync_now():
 
 
 def run_hourly_sync():
-    """Frappe hourly entry point. No remote calls or settings reads outside LAB.
+    """Frappe hourly entry point. Skip sites outside the allowlist.
 
     ScheduledJobType.execute isolates failures and records them in Scheduled Job
     Log. Persist the attempt before raising a sanitized failure, otherwise its
     rollback would erase last-sync monitoring. Do not whitelist this wrapper.
     """
-    if frappe.local.site != LAB_SITE:
-        return {"ok": True, "skipped": "not_lab"}
+    if frappe.local.site not in SYNC_SITES:
+        return {"ok": True, "skipped": "site_not_allowed"}
     attempt_timestamp = datetime.now(timezone.utc).isoformat()
     stage = "load_settings"
     try:
@@ -398,7 +398,7 @@ def sanitize_scheduled_job_log(doc, method=None):
     Details value in the same transaction with our structured diagnostics. Only
     this method's Failed records are touched; other jobs retain native behavior.
     """
-    if frappe.local.site != LAB_SITE or doc.status != "Failed":
+    if frappe.local.site not in SYNC_SITES or doc.status != "Failed":
         return
     scheduled_method = frappe.db.get_value("Scheduled Job Type", doc.scheduled_job_type, "method", cache=True)
     if scheduled_method != "engineering.controllers.kobelco.run_hourly_sync":
