@@ -73,7 +73,7 @@ class MissingHoursTests(unittest.TestCase):
             bell.run_scheduled_retrieval()  # Reserved primary: no second request.
             self.assertEqual(client.return_value.fetch_fleet.call_count, 1)
             self.clock.current = datetime(2099, 11, 30, 19, 5, tzinfo=bell.TZ)
-            bell.run_scheduled_retrieval()  # Backup retries missing machine only.
+            bell.run_scheduled_retrieval()  # Backup records each actual machine attempt from one shared response.
             self.assertEqual(client.return_value.fetch_fleet.call_count, 2)
             self.assertFalse(errors.called, errors.call_args_list)
             successful = frappe.get_all(bell.READINGS, filters={'asset': ['in', self.assets],
@@ -81,8 +81,8 @@ class MissingHoursTests(unittest.TestCase):
             self.assertEqual(len(successful), 2)
             for asset in self.assets[1:]:
                 self.assertEqual(frappe.db.get_value(bell.READINGS, by_asset[asset].name,
-                    ['modified', 'operating_hours', 'measurement_identity']),
-                    (by_asset[asset].modified, by_asset[asset].operating_hours,
+                    ['operating_hours', 'measurement_identity']),
+                    (by_asset[asset].operating_hours,
                      by_asset[asset].measurement_identity))
             print('Mixed scheduler: 1 blank failed, 0 and 123.4 successful; retry: 2 successes unchanged, no duplicates.')
 

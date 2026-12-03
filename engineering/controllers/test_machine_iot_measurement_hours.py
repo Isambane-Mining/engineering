@@ -50,6 +50,12 @@ class MeasurementHoursTests(unittest.TestCase):
         row=self.calculate(rows[:2]+rows[3:],'2026-11-29')
         self.assertEqual(row['day_hours'],6);self.assertIsNone(row['night_hours'])
 
+    def test_superseded_legacy_endpoint_does_not_conflict_with_active_meter(self):
+        base=self.endpoint('2026-11-26 06:00:00',100)
+        end=self.endpoint('2026-11-26 18:00:00',109)
+        historical=dict(end,name='historical',operating_hours=120,superseded_by=end['name'])
+        self.assertEqual(self.calculate([base,end,historical])['day_hours'],9)
+
     def test_negative_impossible_failed_and_conflicting_endpoints_are_rejected(self):
         base=self.endpoint('2026-11-26 06:00:00',100)
         for changes in ({'operating_hours':99},{'operating_hours':113},{'import_status':'Failed'}):

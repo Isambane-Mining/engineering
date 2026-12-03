@@ -6,6 +6,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+from unittest.mock import Mock
 
 import frappe
 
@@ -17,6 +18,9 @@ class MemoryReadings:
         self.rows = {}
         self.race = None
         self.schedules = []
+        self.after_commit=SimpleNamespace(add=Mock())
+        self.after_rollback=SimpleNamespace(add=Mock())
+        self.sql=Mock(return_value=[(1,)])
 
     @staticmethod
     def matches(row, filters):
@@ -45,6 +49,7 @@ class MemoryReadings:
         if doctype == 'Asset':
             return 'Klipfontein'
         assert doctype == bell.READINGS
+        filters={'name':filters} if isinstance(filters,str) else filters
         row = next((row for row in self.rows.values()
                     if self.matches(row, filters)), None)
         if row is None:
@@ -57,13 +62,25 @@ class MemoryReadings:
         return self.get_value(doctype, filters)
 
     def set_value(self, doctype, filters, values, **kwargs):
+        filters={'name':filters} if isinstance(filters,str) else filters
         for row in self.rows.values():
             if all(row.get(key) == value for key, value in filters.items()):
                 row.update(values)
 
-    def get_doc(self, values):
-        def insert(**kwargs):
-            stored = {**values, 'name': values['record_title']}
+    def get_doc(self, values, name=None, **kwargs):
+        database=self
+        data=copy.deepcopy(self.rows[name]) if name else dict(values)
+        class Doc(frappe._dict):
+            def as_dict(self):return dict(self)
+            def append(self,field,value):
+                self.setdefault(field,[]).append(frappe._dict(value))
+            def save(self,**kwargs):
+                database.rows[self.name].clear();database.rows[self.name].update(copy.deepcopy(dict(self)))
+                return self
+            def insert(self,**kwargs):return insert(self)
+        doc=Doc(data);doc.flags=frappe._dict()
+        def insert(document):
+            stored = {**document, 'name': document['record_title']}
             if self.race:
                 race, self.race = self.race, None
                 race(stored)
@@ -73,7 +90,9 @@ class MemoryReadings:
                    for row in self.rows.values()):
                 raise frappe.DuplicateEntryError('duplicate reading')
             self.rows[stored['name']] = copy.deepcopy(stored)
-        return SimpleNamespace(insert=insert)
+            document.name=stored['name']
+            return document
+        return doc
 
 
 class ScheduledIdentityTests(unittest.TestCase):

@@ -14,7 +14,9 @@ const source = path.resolve(__dirname,
         await page.setContent('<main id="toolbar"></main>');
         await page.evaluate(() => {
             window.__ = text => text;
-            window.frappe = { listview_settings: {} };
+            window.frappe = { listview_settings: {}, call: async () => ({message: (window.rows || [])
+                .filter(row => !row.duplicate_of && !row.superseded_by && row.import_status !== 'Resolved')
+                .map(row => row.name)}) };
             window.controls = [];
             window.listview = {
                 doctype: 'Bell Operating Hours Reading', start: 100, refreshes: 0,
@@ -53,6 +55,7 @@ const source = path.resolve(__dirname,
             : [{ name: 'canonical', import_status: 'Success', duplicate_of: null }, { name: 'outstanding', import_status: 'No Hours' }, { name: 'historical', import_status: 'Success', duplicate_of: 'canonical' }, { name: 'resolved attempt', import_status: 'Resolved', resolved_by: 'canonical' }];
         const original = JSON.stringify(rows);
         await page.evaluate(rows => { window.rows = rows; }, rows);
+        await page.evaluate(() => listview.refresh());
         const visible = () => page.evaluate(() => {
             const filters = listview.get_filters_for_args();
             return rows.filter(row => filters.every(f => {
@@ -62,6 +65,7 @@ const source = path.resolve(__dirname,
                 if (f[1] === 'import_status' && f[2] === '!=' && f[3] === 'Resolved') {
                     return row.import_status !== 'Resolved';
                 }
+                if (f[1] === 'name' && f[2] === 'in') return f[3].includes(row.name);
                 return true;
             })).map(row => row.name);
         });
@@ -72,7 +76,7 @@ const source = path.resolve(__dirname,
         assert.equal(await page.evaluate(() => listview.start), 0, 'toggle resets pagination');
         await toggle.uncheck();
         assert.deepEqual(await visible(), canonical);
-        assert.equal(await page.evaluate(() => listview.refreshes), 2);
+        assert.equal(await page.evaluate(() => listview.refreshes), 3);
         await page.evaluate(() => {
             listview.filters = [['Bell Operating Hours Reading', 'asset', '=', 'IS0601']];
         });

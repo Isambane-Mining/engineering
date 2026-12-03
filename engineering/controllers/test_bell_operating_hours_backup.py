@@ -72,7 +72,10 @@ class BackupTests(unittest.TestCase):
         with patch.object(bell, 'BellClient') as client:
             result = bell._pull([self.entry(True)])
         client.return_value.fetch_fleet.assert_called_once()
-        self.assertEqual(self.db.rows, before)
+        self.assertEqual(set(self.db.rows),set(before))
+        for name,old in before.items():
+            for field in ('operating_hours','source_measurement_timestamp','measurement_identity'):
+                self.assertEqual(self.db.rows[name].get(field),old.get(field))
         self.assertEqual(result['duplicate'], 1)
 
     def test_stale_backup_measurement_is_failed_not_stored_as_success(self):
@@ -101,7 +104,7 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['status'], 'Failed')
         record = next(iter(self.db.rows.values()))
         self.assertEqual(record['shift'], 'Day')
-        self.assertIn('backup', record['import_error_details'])
+        self.assertEqual(record['import_history'][-1]['attempt_type'],'Backup')
 
     def test_primary_and_backup_reservations_survive_fetch_failure(self):
         from contextlib import nullcontext
@@ -139,7 +142,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['created'], 1)
         self.assertEqual(len(self.db.rows), 2)
         for key, value in old.items():
-            self.assertEqual(self.db.rows[key], value)
+            for field in ('operating_hours','source_measurement_timestamp','measurement_identity'):
+                self.assertEqual(self.db.rows[key].get(field),value.get(field))
         self.assertEqual(self.pull(True)['duplicate'], 1)
         self.assertEqual(len(self.db.rows), 2)
 
@@ -153,7 +157,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['status'], 'Failed')
         self.assertEqual(result['created'], 0)
         for key, value in before.items():
-            self.assertEqual(self.db.rows[key], value)
+            for field in ('operating_hours','source_measurement_timestamp','measurement_identity'):
+                self.assertEqual(self.db.rows[key].get(field),value.get(field))
 
     def test_invalid_existing_meter_does_not_overwrite_or_insert_measurement(self):
         bell._store_machine(self.machine, self.mapping, self.row, self.day)
@@ -191,7 +196,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['duplicate'], 1)
         self.assertEqual(client.return_value.fetch_fleet.call_count, 1)
         for key, value in before.items():
-            self.assertEqual(self.db.rows[key], value)
+            for field in ('operating_hours','source_measurement_timestamp','measurement_identity'):
+                self.assertEqual(self.db.rows[key].get(field),value.get(field))
 
     def test_sunday_backup_and_night_midnight_rollover_use_configured_pull(self):
         self.row.day_of_week = 'Sunday'

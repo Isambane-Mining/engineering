@@ -36,7 +36,10 @@
   "duplicate_of",
   "measurement_conflict",
   "resolved_by",
-  "resolved_at"
+  "resolved_at",
+  "expected_identity",
+  "superseded_by",
+  "import_history"
  ],
  "fields": [
   {
@@ -252,6 +255,29 @@
    "fieldname": "resolved_at",
    "fieldtype": "Datetime",
    "label": "Resolved At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected_identity",
+   "fieldtype": "Data",
+   "label": "Expected Shift Identity",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "superseded_by",
+   "fieldtype": "Link",
+   "label": "Active Reading",
+   "options": "Bell Operating Hours Reading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "import_history",
+   "fieldtype": "Table",
+   "label": "Import History",
+   "options": "Bell Operating Hours Import Attempt",
    "read_only": 1
   }
  ],

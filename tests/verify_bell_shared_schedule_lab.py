@@ -12,6 +12,7 @@ import frappe
 from engineering.controllers import bell as results
 from engineering.controllers import bell_operating_hours as hours
 from engineering.controllers import bell_additional as shared
+from engineering.controllers import bell_import_history as history
 import verify_bell_missing_hours_lab as lab
 
 
@@ -36,7 +37,7 @@ class SharedScheduleTests(lab.MissingHoursTests):
         return client.return_value.fetch_fleet
 
     def daily_names(self):
-        return [results._daily_result_key(machine, mapping)
+        return [results._shift_result_context(mapping.asset, (self.row, self.endpoint.date(), 'test', None))['external_key']
                 for machine, mapping in zip(self.batch().machines, self.settings.machine_mappings)]
 
     def test_shared_scheduler_scope_and_retry(self):
@@ -81,11 +82,15 @@ class SharedScheduleTests(lab.MissingHoursTests):
 
     def test_fetch_failure_sets_both_statuses_without_claiming_results_saved(self):
         successful_sync = frappe.db.get_single_value(hours.SETTINGS, 'last_successful_sync')
+        reading_count=frappe.db.count(hours.READINGS)
+        history_count=frappe.db.count('Bell Operating Hours Import Attempt')
         with ExitStack() as stack:
             fetch = self.scheduler(stack, self.batch())
             fetch.side_effect = RuntimeError('Injected Fleet outage')
             hours.run_scheduled_retrieval()
             self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(frappe.db.count(hours.READINGS),reading_count)
+        self.assertEqual(frappe.db.count('Bell Operating Hours Import Attempt'),history_count)
         for field in ('last_sync_status', 'last_operating_hours_status'):
             self.assertEqual(frappe.db.get_single_value(hours.SETTINGS, field), 'Failed')
         self.assertEqual(frappe.db.get_single_value(hours.SETTINGS, 'last_successful_sync'), successful_sync)
@@ -103,8 +108,8 @@ class SharedScheduleTests(lab.MissingHoursTests):
 
     def test_results_failure_preserves_hours_and_other_results(self):
         original_store = results._store_result
-        def store(machine, mapping, raw_xml):
-            outcome = original_store(machine, mapping, raw_xml)
+        def store(machine, mapping, raw_xml, **kwargs):
+            outcome = original_store(machine, mapping, raw_xml, **kwargs)
             if mapping.asset == self.assets[1]:
                 raise RuntimeError('Injected after Results write')
             return outcome
@@ -122,7 +127,7 @@ class SharedScheduleTests(lab.MissingHoursTests):
             self.assertEqual(frappe.db.get_value(results.RESULTS, name, 'raw_xml'), self.batch().raw_xml)
 
     def test_hours_failure_preserves_results_and_other_hours(self):
-        original_store = hours._store_machine
+        original_store = history.record_attempt
         def store(machine, mapping, *args, **kwargs):
             outcome = original_store(machine, mapping, *args, **kwargs)
             if mapping.asset == self.assets[1]:
@@ -130,7 +135,7 @@ class SharedScheduleTests(lab.MissingHoursTests):
             return outcome
         with ExitStack() as stack:
             self.scheduler(stack, self.batch())
-            stack.enter_context(patch.object(hours, '_store_machine', side_effect=store))
+            stack.enter_context(patch.object(history, 'record_attempt', side_effect=store))
             hours.run_scheduled_retrieval()
         for name in self.daily_names():
             self.assertEqual(frappe.db.get_value(results.RESULTS, name, 'raw_xml'), self.batch().raw_xml)

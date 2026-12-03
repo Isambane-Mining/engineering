@@ -46,7 +46,7 @@ class Report:
             if dt in self.sources or not frappe.has_permission(dt,'read'):continue
             allowed=permitted_fields(dt);self.allowed[dt]=allowed;self.meta[dt]=frappe.get_meta(dt)
             fields=set(CONTEXT_FIELDS)
-            if dt=='Bell Operating Hours Reading':fields.update(('operating_hours','measurement_identity','duplicate_of','measurement_conflict'))
+            if dt=='Bell Operating Hours Reading':fields.update(('operating_hours','measurement_identity','duplicate_of','measurement_conflict','superseded_by'))
             if dt=='Bell Equipment Fuel Consumption':fields.add('record_type')
             for key,other in datasets.items():
                 if other['doctype']==dt:
@@ -54,7 +54,7 @@ class Report:
                     fields.add(TIMESTAMPS.get(oem,{}).get(key,''))
             if oem=='KOBELCO':fields.update(field+'_available' for field in list(fields))
             fields=(fields & allowed)-set().union(*(set(c['raw']) for c in datasets.values() if c['doctype']==dt))
-            filters={'duplicate_of':['is','not set'],'measurement_conflict':0} if dt=='Bell Operating Hours Reading' else {}
+            filters={'duplicate_of':['is','not set'],'measurement_conflict':0,'superseded_by':['is','not set']} if dt=='Bell Operating Hours Reading' else {}
             self.sources[dt]=frappe.get_list(dt,fields=['name',*sorted(fields)],filters=filters,order_by='modified desc, name desc',limit_page_length=0)
         self.asset_sites={}
         if frappe.has_permission('Asset','read') and 'location' in permitted_fields('Asset'):
@@ -287,7 +287,7 @@ class Report:
     def _population(self, dataset, config):
         sources=self.sources[config['doctype']]
         if self.oem=='BELL' and dataset=='hours':
-            sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict')]
+            sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict') and not r.get('superseded_by')]
         rows=[self._normalize(r,dataset,config) for r in sources]
         if dataset=='hours':rows=self._hours(rows,config)
         # Keep full history for cumulative baselines, then constrain visible population.

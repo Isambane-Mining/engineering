@@ -355,6 +355,11 @@ def _record_failed_reading(
     diagnostic = _measurement_diagnostic(machine, end, attempt_type, retrieved)
     details = message + '\nBell measurement diagnostics: ' + json.dumps(diagnostic, default=str, ensure_ascii=True)
     status = issue_status or _issue_status(error)
+    if end is not None and asset and site and frappe.db.exists(READINGS,
+            {'expected_identity': measurement_identity(site, asset, end)}):
+        from engineering.controllers.bell_import_history import record_attempt
+        return record_attempt(machine, mapping, schedule, shift_date,
+            (attempt_type or 'Manual').title(), reason=error)['name']
     if end is not None and asset and site:
         # A retry updates the outstanding issue rather than inventing another
         # reading. Existing historical attempts are never deleted or merged.
@@ -470,6 +475,10 @@ def _store_machine(machine, mapping, schedule=None, shift_date=None, manual=Fals
         return "site_changed"
 
     hours = machine.get("operating_hours")
+    if schedule and shift_date and frappe.db.exists(READINGS, {
+            'expected_identity': measurement_identity(site, asset, _shift_window(schedule, shift_date)[1])}):
+        from engineering.controllers.bell_import_history import record_attempt
+        return record_attempt(machine, mapping, schedule, shift_date, 'Manual')['outcome']
     source_time = _as_datetime(machine.get("operating_hours_timestamp"))
 
     if not _finite_meter(hours) or source_time is None:
@@ -489,6 +498,15 @@ def _store_machine(machine, mapping, schedule=None, shift_date=None, manual=Fals
     identity = measurement_identity(site, asset, source_time_display)
     if strict_endpoint and schedule and source_time_display != _shift_window(schedule, shift_date)[1]:
         raise BellError("Bell measurement does not match the expected shift boundary.")
+    if not schedule:
+        active = frappe.db.get_value(READINGS, {'expected_identity': identity},
+            ['shift', 'shift_date', 'shift_start', 'shift_end', 'scheduled_pull_time'], as_dict=True)
+        if active:
+            from frappe.utils import getdate
+            from engineering.controllers.bell_import_history import record_attempt
+            row = frappe._dict(site=site, shift=active.shift, shift_start=active.shift_start.time(),
+                shift_end=active.shift_end.time(), pull_time=active.scheduled_pull_time)
+            return record_attempt(machine, mapping, row, getdate(active.shift_date), 'Manual')['outcome']
     if _measurement_duplicate(identity, asset, site, source_time_display, hours):
         _resolve_failures(asset, site, source_time_display)
         return "duplicate"
@@ -614,12 +632,8 @@ def _pull_scheduled(settings, entries):
             seen_assets.add(asset)
             if frappe.db.get_value("Asset", asset, "location") != row.site:
                 continue
-            if _successful_endpoint(asset, row.site, endpoint):
-                counts["duplicate"] += 1
-                audit["successful"].append(asset)
-            else:
-                audit["attempted"].append(asset)
-                targets.append((mapping, entry, audit))
+            audit["attempted"].append(asset)
+            targets.append((mapping, entry, audit))
 
     snapshot = None
     error = None
@@ -648,57 +662,44 @@ def _pull_scheduled(settings, entries):
         if mapping and mapping.asset:
             machines_by_asset.setdefault(mapping.asset, []).append(machine)
 
+    from engineering.controllers.bell_import_history import record_attempt
     for mapping, entry, audit in targets:
-        row, day, _, _ = entry
+        row, day, run_key, _ = entry
         machines = machines_by_asset.get(mapping.asset, [])
         machine = machines[0] if len(machines) == 1 else {}
-        failure = error
+        failure = None
         frappe.db.savepoint("bell_scheduled_hours_row")
         try:
-            if not failure and not machines:
+            if not machines:
                 failure = "Bell Fleet response omitted the machine."
-            elif not failure and len(machines) > 1:
+            elif len(machines) > 1:
                 failure = "Bell Fleet response returned ambiguous machine records."
-            if not failure and not _finite_meter(machine.get("operating_hours")):
-                failure = "Bell response has no valid finite operating-hours meter."
-            source = _source_local(machine) if not failure else None
+            try:
+                source = _source_local(machine)
+            except (TypeError, ValueError):
+                source = None
             endpoint = _shift_window(row, day)[1]
-            if not failure and source != endpoint:
-                failure = "Bell measurement does not match the expected shift boundary."
-                # Backups process only the outstanding expected measurement. Normal
-                # primaries may also recover an older boundary under its own identity.
-                recovery = _recovery_slot(settings, row.site, source) if audit["attempt_type"] == "primary" else None
+            if source and source != endpoint and _finite_meter(machine.get('operating_hours')):
+                recovery = _recovery_slot(settings, row.site, source) if audit['attempt_type'] == 'primary' else None
                 if recovery and source < endpoint:
                     recovery_row, recovery_day = recovery
-                    recovery_outcome = _store_machine(
-                        machine, mapping, recovery_row, recovery_day, strict_endpoint=True,
-                    )
-                    audit["recovered"].append({
-                        "asset": mapping.asset, "measurement": source.isoformat(),
-                        "outcome": recovery_outcome, "shift_date": recovery_day.isoformat(),
-                        "shift": recovery_row.shift,
-                    })
-            if not failure:
-                outcome = _store_machine(machine, mapping, row, day, strict_endpoint=True)
-                counts[outcome] = counts.get(outcome, 0) + 1
-                if outcome not in ("created", "duplicate"):
-                    failure = f"Operating Hours import returned {outcome}."
-        except Exception as exc:
+                    recovered = record_attempt(machine, mapping, recovery_row, recovery_day,
+                        'Primary', run_key)
+                    audit['recovered'].append(dict(asset=mapping.asset,measurement=source.isoformat(),
+                        outcome=recovered['outcome'],shift_date=recovery_day.isoformat(),shift=recovery_row.shift))
+            attempt = record_attempt(machine, mapping, row, day, audit['attempt_type'].title(), run_key, reason=failure)
+            counts[attempt['outcome']] += 1
+            if attempt['status'] == 'Success':
+                audit['successful'].append(mapping.asset)
+            else:
+                audit['failed'].append(mapping.asset)
+                audit['still_missing'].append(mapping.asset)
+        except Exception:
             frappe.db.rollback(save_point="bell_scheduled_hours_row")
-            failure = f"Operating Hours import failed: {exc}"
-        if failure:
-            counts["missing_measurement"] += 1
-            audit["failed"].append(mapping.asset)
-            audit["still_missing"].append(mapping.asset)
-            frappe.db.savepoint("bell_scheduled_hours_failure")
-            try:
-                _record_failed_reading(machine, mapping, row, day, error=failure,
-                                       attempt_type=audit["attempt_type"])
-            except Exception:
-                frappe.db.rollback(save_point="bell_scheduled_hours_failure")
-                frappe.log_error(frappe.get_traceback(), "Bell Scheduled Hours Failure Save")
-        else:
-            audit["successful"].append(mapping.asset)
+            counts['missing_measurement'] += 1
+            audit['failed'].append(mapping.asset)
+            audit['still_missing'].append(mapping.asset)
+            frappe.log_error(frappe.get_traceback(), 'Bell Scheduled Hours Attempt Save')
 
     successful = counts["created"] + counts["duplicate"]
     failed = counts["missing_measurement"]
@@ -774,13 +775,15 @@ def _pull(schedule_entries=None, manual=False):
             continue
 
         entry = entries[0] if entries else None
-        outcome = _store_machine(
-            machine,
-            mapping,
-            schedule=entry[0] if entry else None,
-            shift_date=entry[1] if entry else None,
-            manual=manual,
-        )
+        from engineering.controllers.bell_import_history import record_attempt, job_identity
+        try:
+            source = _source_local(machine)
+        except (TypeError, ValueError):
+            source = None
+        slot = _recovery_slot(settings, site, source)
+        attempt = record_attempt(machine, mapping, slot[0] if slot else None,
+            slot[1] if slot else None, 'Manual', job_identity())
+        outcome = attempt['outcome']
         counts[outcome] = counts.get(outcome, 0) + 1
 
     issues = sum(

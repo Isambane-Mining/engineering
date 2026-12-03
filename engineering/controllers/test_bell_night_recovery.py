@@ -68,10 +68,16 @@ class NightRecoveryTests(unittest.TestCase):
         self.run_at(6,15)
         issue=next(iter(self.db.rows.values()))
         self.assertEqual(issue['shift_end'],datetime(2026,12,1,6))
+        original_name = issue['name']
         self.machine['operating_hours']=0
         self.run_at(7,16)
-        self.assertEqual(issue['import_status'],'Resolved')
-        self.assertEqual(len(self.db.rows),2)
+        self.assertEqual(len(self.db.rows), 1)
+        saved = next(iter(self.db.rows.values()))
+        self.assertEqual(saved['name'], original_name)
+        self.assertEqual(saved['import_status'], 'Success')
+        self.assertEqual(saved['operating_hours'], 0)
+        self.assertEqual(saved['source_measurement_timestamp'], datetime(2026,12,1,6))
+        self.assertEqual(len(saved['import_history']), 2)
         self.assertEqual(self.run_at(7,17)[1],0)
         self.assertEqual(self.run_at(7,50)[1],0)
         self.assertEqual(bell._sync_scheduled_results.call_count,2)
@@ -86,10 +92,13 @@ class NightRecoveryTests(unittest.TestCase):
         issue=next(r for r in self.db.rows.values() if r['import_status']=='No Hours')
         self.assertIsNone(issue['operating_hours'])
         self.assertIsNone(issue['source_measurement_timestamp'])
-        self.assertIn('2026-11-30T22:00:00.000Z',issue['import_error_details'])
-        self.assertIn('123.40',issue['import_error_details'])
-        self.assertIn('456.70',issue['import_error_details'])
-        self.assertIn('2026-12-01T04:00:00',issue['import_error_details'])
+        history = issue['import_history']
+        self.assertEqual(len(history), 2)
+        self.assertEqual(issue['shift_end'], datetime(2026,12,1,6))
+        self.assertIn('123.40', repr(history[0]))
+        self.assertIn('456.70', repr(history[1]))
+        for attempt in history:
+            self.assertIn('2026-11-30T22:00:00.000Z', repr(attempt))
         self.assertEqual(len(self.db.rows),1)
 
     def test_cooldown_does_not_consume_backup_and_late_retry_runs(self):
