@@ -117,23 +117,55 @@ def _checksum(machine):
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _store_result(machine, mapping, raw_xml):
-    key = _daily_result_key(machine, mapping)
-    existing = frappe.db.exists(RESULTS, key)
+def _shift_result_context(asset, entry):
+    from engineering.controllers.bell_operating_hours import _shift_window
+    row, day, _, _ = entry
+    if not asset or not row.site or row.shift not in ('Day', 'Night') or not day:
+        raise BellError('Scheduled Bell Results require an asset, site and known shift start date.')
+    start, end = _shift_window(row, day)
+    identity = json.dumps(['bell-shift-v1', row.site, asset, day.isoformat(), row.shift], separators=(',', ':'))
+    key = f'{asset} - {day:%d-%m-%Y} - {row.shift}'
+    if len(key) > 140:
+        raise BellError('Bell shift snapshot name exceeds 140 characters.')
+    return dict(external_key=key, shift_identity=hashlib.sha256(identity.encode()).hexdigest(),
+                site=row.site, shift_date=day, shift=row.shift, shift_start=start, shift_end=end,
+                scheduled_pull_time=row.pull_time)
 
-    # Rename the previous PIN-based record instead of duplicating it.
-    if not existing:
-        legacy_key = _machine_key(machine)
-        if frappe.db.exists(RESULTS, legacy_key):
-            frappe.rename_doc(
-                RESULTS, legacy_key, key, force=True
-            )
-            existing = key
+
+def _existing_daily_result(machine, mapping, key):
+    today = datetime.now(ZoneInfo('Africa/Johannesburg')).date().isoformat()
+    existing = frappe.db.exists(RESULTS, key)
+    if existing:
+        return existing
+    legacy = frappe.db.exists(RESULTS, _machine_key(machine))
+    if legacy:
+        record = frappe.db.get_value(RESULTS, legacy, ['fetched_at', 'shift_identity'], as_dict=True)
+        if record and not record.shift_identity and record.fetched_at and str(record.fetched_at)[:10] == today:
+            return legacy
+    # A mapping change must not rename old daily IDs or make Sync Now duplicate
+    # today's pre-mapping record. Scheduled snapshots are explicitly excluded.
+    matches = [r.name for r in frappe.get_all(RESULTS, filters={'mapping': mapping.name},
+        fields=['name', 'fetched_at', 'shift_identity'], limit_page_length=0)
+        if not r.shift_identity and r.fetched_at and str(r.fetched_at)[:10] == today]
+    if len(matches) > 1:
+        raise BellError('Multiple daily Bell Results exist for this mapping; review before syncing.')
+    return matches[0] if matches else None
+
+
+def _store_result(machine, mapping, raw_xml, shift_entry=None):
+    context = _shift_result_context(mapping.asset, shift_entry) if shift_entry else None
+    key = context['external_key'] if context else _daily_result_key(machine, mapping)
+    existing = (frappe.db.get_value(RESULTS, {'shift_identity': context['shift_identity']}, 'name')
+                or frappe.db.exists(RESULTS, key)) if context else _existing_daily_result(machine, mapping, key)
 
     doc = (
         frappe.get_doc(RESULTS, existing)
         if existing else frappe.new_doc(RESULTS)
     )
+    if existing:
+        identity = doc.get('shift_identity')
+        if (context and identity != context['shift_identity']) or (not context and identity):
+            raise BellError('Bell snapshot identity conflict; existing record was preserved.')
 
     running = machine.get("engine_running")
     engine_status = (
@@ -143,7 +175,7 @@ def _store_result(machine, mapping, raw_xml):
     )
 
     values = {
-        "external_key": key,
+        "external_key": existing or key,
         "equipment_id": machine.get("equipment_id"),
         "pin": machine.get("pin"),
         "serial_number": machine.get("serial_number"),
@@ -180,6 +212,11 @@ def _store_result(machine, mapping, raw_xml):
         "source_checksum": _checksum(machine),
     }
 
+    if context:
+        values.update(context)
+        # Keep the immutable existing ID even if its display convention changes.
+        if existing:
+            values['external_key'] = existing
     doc.update(values)
 
     if existing:
@@ -201,8 +238,8 @@ def _store_result(machine, mapping, raw_xml):
     return outcome
 
 
-def _save_scheduled_results(snapshot, settings, sites, error=None):
-    """Persist the due sites from a shared Fleet response using the daily upsert."""
+def _save_scheduled_results(snapshot, settings, sites, error=None, schedule_entries=None):
+    """Persist one snapshot per mapped machine and configured shift."""
     from engineering.controllers.bell_operating_hours import _mapping_index
 
     created = updated = failed = 0
@@ -211,6 +248,9 @@ def _save_scheduled_results(snapshot, settings, sites, error=None):
         return {"ok": False, "created": 0, "updated": 0, "failed": 0, "message": error}
 
     mappings = _mapping_index(settings)
+    entries = {}
+    for entry in schedule_entries or []:
+        entries.setdefault(entry[0].site, []).append(entry)
     candidates = {}
     for machine in snapshot.machines:
         mapping = next((mappings[value] for field in ("pin", "serial_number")
@@ -229,7 +269,10 @@ def _save_scheduled_results(snapshot, settings, sites, error=None):
         machine, mapping = machines[0]
         frappe.db.savepoint("bell_scheduled_result_row")
         try:
-            outcome = _store_result(machine, mapping, snapshot.raw_xml)
+            site = frappe.db.get_value('Asset', mapping.asset, 'location')
+            if len(entries.get(site, [])) != 1:
+                raise BellError('Scheduled Bell Results require exactly one known shift for the site.')
+            outcome = _store_result(machine, mapping, snapshot.raw_xml, shift_entry=entries[site][0])
             created += outcome == "created"
             updated += outcome == "updated"
         except Exception:

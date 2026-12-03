@@ -126,10 +126,12 @@ class TestBellResultStorage(unittest.TestCase):
 
     def test_existing_result_is_updated_not_duplicated(self):
         doc = Mock()
+        doc.get.return_value = None
 
         fake_frappe = SimpleNamespace(
             db=SimpleNamespace(exists=Mock(return_value="PIN-PIN-001"), set_value=Mock()),
             get_doc=Mock(return_value=doc),
+            get_all=Mock(return_value=[]),
             new_doc=Mock(return_value=doc),
         )
 
@@ -157,10 +159,12 @@ class TestBellResultStorage(unittest.TestCase):
 
     def test_new_result_is_inserted_once(self):
         doc = Mock()
+        doc.get.return_value = None
 
         fake_frappe = SimpleNamespace(
             db=SimpleNamespace(exists=Mock(return_value=None), set_value=Mock()),
             get_doc=Mock(return_value=doc),
+            get_all=Mock(return_value=[]),
             new_doc=Mock(return_value=doc),
         )
 

@@ -575,12 +575,12 @@ def _recovery_slot(settings, site, source_local):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _sync_scheduled_results(snapshot, settings, sites, error):
+def _sync_scheduled_results(snapshot, settings, sites, error, entries=None):
     from engineering.controllers.bell import _save_scheduled_results, _status
 
     frappe.db.savepoint("bell_scheduled_results")
     try:
-        return _save_scheduled_results(snapshot, settings, sites, error=error)
+        return _save_scheduled_results(snapshot, settings, sites, error=error, schedule_entries=entries)
     except Exception as exc:
         frappe.db.rollback(save_point="bell_scheduled_results")
         message = f"Scheduled Bell Results failed ({type(exc).__name__})."
@@ -632,7 +632,7 @@ def _pull_scheduled(settings, entries):
     except Exception as exc:
         error = f"Bell Fleet request failed: {exc}"
 
-    results = _sync_scheduled_results(snapshot, settings, {e[0].site for e in entries}, error)
+    results = _sync_scheduled_results(snapshot, settings, {e[0].site for e in entries}, error, entries)
     if error:
         # Transport/auth/Fleet errors describe this job, not individual meters.
         frappe.log_error(error, 'Bell Operating Hours Fleet Retrieval')

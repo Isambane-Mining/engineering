@@ -21,6 +21,8 @@ CONTEXT_LABELS = dict(site='Site',shift='Shift',operational_date='Operational Da
 
 
 def source_timezone(oem, dt, field, system_tz):
+    if dt == 'Bell Results' and field in ('shift_start', 'shift_end'):
+        return SAST
     if dt=='Bell Operating Hours Reading':
         if field=='fleet_snapshot_timestamp':return ZoneInfo('UTC')
         return system_tz if field in ('retrieved_at','last_import_attempt') else SAST
@@ -87,7 +89,7 @@ class Report:
             stamp=local_datetime(row.get('fetched_at') or row.get('fleet_snapshot_timestamp'))
         row['_measurement']=stamp
         scheduled=bool(row.get('scheduled_pull_time') and row.get('shift_date') and row.get('shift') in ('Day','Night'))
-        if dataset=='hours' and row.get('shift_date'):
+        if (dataset=='hours' or (dt=='Bell Results' and scheduled)) and row.get('shift_date'):
             row['operational_date']=str(row['shift_date'])[:10]
         elif dataset in ('fuel','fuel_events') and scheduled:
             row['operational_date']=str(row['shift_date'])[:10]
