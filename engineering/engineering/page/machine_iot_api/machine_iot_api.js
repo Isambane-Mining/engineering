@@ -156,11 +156,12 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             idle: 6,
             levels: 7
         };
+        const order = oem === "KOBELCO" ? {...bellOrder, loads: bellOrder.payload} : bellOrder;
         const items = (catalogue[oem] || [])
-            .filter(item => oem !== "BELL" || !["source", "fuel_events", "regeneration"].includes(item.key))
-            .sort((a, b) => oem === "BELL"
-                ? (bellOrder[a.key] ?? 99) - (bellOrder[b.key] ?? 99)
-                : 0)
+            .filter(item => (oem !== "BELL" || !["source", "fuel_events", "regeneration"].includes(item.key)) &&
+                (oem !== "KOBELCO" || item.key !== "source"))
+            .sort((a, b) => ["BELL", "KOBELCO"].includes(oem)
+                ? (order[a.key] ?? 99) - (order[b.key] ?? 99) : 0)
             .map(
             item => [item.key, item.label]
         );
@@ -190,7 +191,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         }
 
         $("#mio-note").text("").prop("hidden", true);
-        $("#mio-summary, #mio-count").toggle(oem !== "BELL");
+        $("#mio-summary, #mio-count").toggle(!["BELL", "KOBELCO"].includes(oem));
         $("#mio-count").text(items.length ? "Existing stored API records" : "Integration not yet available");
         $("#mio-table").html(`<div class="mio-empty">${items.length ? "Select a dataset." : "No stored data configured for this OEM."}</div>`);
         $("#mio-details").html(`<div class="mio-empty">Select a record to inspect its details.</div>`);
@@ -231,7 +232,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
         });
     }
 
-    function renderBellLocationTree(data) {
+    function renderBellLocationTree(data, view = {}) {
         $("#mio-hours-legend").prop("hidden", true);
         $("#mio-table-title").hide();
         $("#mio-note").text(data.note || "").prop("hidden", !data.note);
@@ -270,7 +271,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 String(a).localeCompare(String(b), undefined, {numeric: true})
             )) {
                 const rows = machines.get(machine).sort((a, b) =>
-                    String(b.location_timestamp || "").localeCompare(String(a.location_timestamp || "")) ||
+                    String(b[view.sortField || "location_timestamp"] || "").localeCompare(String(a[view.sortField || "location_timestamp"] || "")) ||
                     String(b.fetched_at || "").localeCompare(String(a.fetched_at || "")) ||
                     String(a.name).localeCompare(String(b.name))
                 );
@@ -278,18 +279,20 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 const records = rows.map(row => {
                     const gps = present(row.latitude) && present(row.longitude)
                         ? `${display(row.latitude)}, ${display(row.longitude)}` : "—";
-                    const odometer = present(row.odometer)
-                        ? `${display(row.odometer)} ${row.odometer_units || "(unit unknown)"}` : "—";
-                    const state = present(row.engine_running)
-                        ? display(row.engine_running) : "Unknown";
+                    const odometer = present(row[view.metricField || "odometer"])
+                        ? `${display(row[view.metricField || "odometer"])} ${row[view.metricUnits || "odometer_units"] || "(unit unknown)"}` : "—";
+                    const state = present(row[view.engineField || "engine_running"])
+                        ? display(row[view.engineField || "engine_running"]) : (view.missingState || "Unknown");
                     const colour = state === "Running" ? "green" : "gray";
 
                     return `<tr data-name="${esc(row.name)}">
+                        ${view.snapshots ? `<td>${kobelcoTimestamp(row.snapshot_timestamp)}</td>` : ""}
                         <td>${timestamp(row.location_timestamp)}</td>
                         <td>${esc(gps)}</td><td>${esc(odometer)}</td>
                         <td><span class="indicator-pill ${colour}">${esc(state)}</span></td>
                         <td>${timestamp(row.engine_status_timestamp)}</td>
                         <td>${timestamp(row.fetched_at)}</td>
+                        ${view.snapshots ? `<td>${kobelcoStatus(row, ["latitude", "longitude", "altitude", "engine_status"])}</td>` : ""}
                     </tr>`;
                 }).join("");
 
@@ -299,9 +302,11 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                         <span class="mio-muted">${rows.length} stored ${rows.length === 1 ? "record" : "records"}</span>
                     </summary>
                     <table class="mio-table"><thead><tr>
+                        ${view.snapshots ? "<th>Snapshot (SAST)</th>" : ""}
                         <th>GPS Timestamp (SAST)</th><th>GPS Coordinates</th>
-                        <th>Odometer</th><th>Reported Engine Status</th>
+                        <th>${esc(view.metricLabel || "Odometer")}</th><th>Reported Engine Status</th>
                         <th>Engine Timestamp (SAST)</th><th>ERP Pull (SAST)</th>
+                        ${view.snapshots ? "<th>Data Quality</th>" : ""}
                     </tr></thead><tbody>${records}</tbody></table>
                 </details>`);
             }
@@ -344,6 +349,14 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             const [date, ...time] = String(value).split(" ");
             return `${esc(date)}<br>${esc(time.join(" "))}`;
         };
+        const severityBadge = value => {
+            const label = String(value || "").trim();
+            const colour = {
+                low: "blue", medium: "yellow",
+                high: "orange", critical: "red"
+            }[label.toLowerCase()] || "gray";
+            return `<span class="indicator-pill ${colour}">${esc(label || "Not provided")}</span>`;
+        };
         const groups = [];
 
         for (const date of [...dates.keys()].sort().reverse()) {
@@ -368,7 +381,9 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 const records = rows.map(row => `<tr data-name="${esc(row.name)}">
                     <td>${timestamp(row.occurred_at)}</td>
                     <td>${esc(display(row.fault_code))}</td>
+                    <td>${severityBadge(row.severity)}</td>
                     <td>${esc(display(row.description))}</td>
+                    <td>${esc(row.fault_source || "Not provided")}</td>
                     <td>${timestamp(row.retrieved_at)}</td>
                 </tr>`).join("");
 
@@ -377,11 +392,13 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                         <span class="mio-muted">${rows.length} ${rows.length === 1 ? "fault record" : "fault records"}</span>
                     </summary>
                     <table class="mio-table"><colgroup>
-                        <col style="width:22%"><col style="width:12%">
-                        <col style="width:44%"><col style="width:22%">
+                        <col style="width:17%"><col style="width:10%">
+                        <col style="width:10%"><col style="width:36%">
+                        <col style="width:10%"><col style="width:17%">
                     </colgroup><thead><tr>
                         <th>Bell Fault Time (SAST)</th><th>Fault Code</th>
-                        <th>Fault Description</th><th>ERP Pull Time (SAST)</th>
+                        <th>Severity</th><th>Fault Description</th>
+                        <th>Controller</th><th>ERP Pull Time (SAST)</th>
                     </tr></thead><tbody>${records}</tbody></table>
                 </details>`);
             }
@@ -698,7 +715,122 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             : '<div class="mio-empty">No readings found for these filters.</div>');
     }
 
+    function kobelcoMetrics() {
+        return {
+            hours: [
+                {field: "operating_hours", time: "operating_hours_timestamp", label: "Cumulative Operating Hours", unit: "h"},
+                {field: "pto_hours", time: "pto_hours_timestamp", label: "Cumulative PTO Hours", unit: "h"}
+            ],
+            loads: [{field: "load_count", time: "load_count_timestamp", label: "Cumulative Load Count"}],
+            idle: [{field: "idle_hours", time: "idle_hours_timestamp", label: "Cumulative Idle Hours", unit: "h"}],
+            levels: [
+                {field: "fuel_remaining", time: "fuel_remaining_timestamp", label: "Fuel Remaining (%)", unit: "%"},
+                {field: "def_remaining", time: "def_remaining_timestamp", label: "DEF Remaining (%)", unit: "%"}
+            ],
+            fuel: [
+                {field: "fuel_consumption", time: "fuel_consumption_timestamp", label: "Cumulative Fuel Consumption", unitField: "fuel_units"},
+                {field: "fuel_used_last24", time: "fuel_used_last24_timestamp", label: "Fuel Used — Last 24 Hours", unitField: "fuel_used_last24_units"}
+            ]
+        }[dataset];
+    }
+
+    function kobelcoTimestamp(value) {
+        if (!value) return "—";
+        const [date, time] = String(value).split(" ");
+        return `<span title="${esc(value)}">${esc(date)}<br><strong>${esc(time || "")}</strong></span>`;
+    }
+
+    function kobelcoReading(row, metric) {
+        const value = row[metric.field];
+        if (value === null || value === undefined || value === "") return "—";
+        const unit = metric.unitField ? row[metric.unitField] || "(unit unknown)" : metric.unit || "";
+        return esc(`${display(value)} ${unit}`.trim());
+    }
+
+    function kobelcoStatus(row, fields) {
+        const quality = row.data_quality || "OK";
+        const available = fields.filter(field => row[field] !== null && row[field] !== undefined && row[field] !== "").length;
+        const status = row.source_time_warning ? "Timestamp warning" : quality.includes("Conflicting") ? "Check reading"
+            : quality.includes("Stale") ? "Stale"
+            : quality.includes("Future") || /Missing .*timestamp/.test(quality) ? "Check timestamp"
+            : !available ? "No reading" : available < fields.length ? "Partial reading" : "Recorded";
+        return `<span title="${esc(quality)}" class="indicator-pill ${status === "Recorded" ? "green" : "orange"}">${esc(status)}</span>`;
+    }
+
+    function kobelcoHourlyTable(rows, metrics) {
+        return `<table class="mio-table mio-kobelco-snapshots"><thead><tr>
+            <th>Snapshot (SAST)</th>${metrics.map(metric => `<th>${esc(metric.label)}</th><th>OEM Measurement Time (SAST)</th>`).join("")}
+            <th>ERP Pull (SAST)</th><th>Status</th></tr></thead><tbody>
+            ${rows.map(row => `<tr data-name="${esc(row.name)}"><td>${kobelcoTimestamp(row.snapshot_timestamp)}</td>
+                ${metrics.map(metric => `<td>${kobelcoReading(row, metric)}</td><td>${kobelcoTimestamp(row[metric.time])}</td>`).join("")}
+                <td>${kobelcoTimestamp(row.fetched_at)}</td><td>${kobelcoStatus(row, metrics.map(metric => metric.field))}</td>
+            </tr>`).join("")}</tbody></table>`;
+    }
+
+    function renderKobelcoDailyTable(data) {
+        const metrics = kobelcoMetrics();
+        const dates = new Map();
+        for (const row of data.rows || []) {
+            const date = row.operational_date || "";
+            if (!dates.has(date)) dates.set(date, new Map());
+            const machines = dates.get(date);
+            const key = row.fleet_number && row.fleet_number !== "Unmapped" ? row.fleet_number : row.name;
+            if (!machines.has(key)) machines.set(key, []);
+            machines.get(key).push(row);
+        }
+        const body = [];
+        let group = 0;
+        const columns = metrics.length + 3;
+        for (const date of [...dates.keys()].sort().reverse()) {
+            const machines = dates.get(date);
+            const label = /^\d{4}-\d{2}-\d{2}$/.test(date)
+                ? new Date(...date.split("-").map((value, index) => Number(value) - (index === 1 ? 1 : 0)))
+                    .toLocaleDateString("en-ZA", {day: "numeric", month: "long", year: "numeric"})
+                : "Unclassified date";
+            body.push(`<tr class="mio-date-group" role="button" tabindex="0" aria-expanded="true"><td colspan="${columns}">
+                <span class="mio-date-chevron">⌄</span>${dataset === "hours" ? '<span class="mio-date-icon">▦</span>' : ""}<strong>${esc(label)}</strong>
+                <span class="mio-group-count">${machines.size} ${machines.size === 1 ? "machine" : "machines"}</span></td></tr>`);
+            let stripe = 0;
+            for (const key of [...machines.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))) {
+                const rows = machines.get(key).sort((a, b) =>
+                    String(b.snapshot_timestamp || "").localeCompare(String(a.snapshot_timestamp || "")) ||
+                    String(b.fetched_at || "").localeCompare(String(a.fetched_at || "")) ||
+                    String(b.name).localeCompare(String(a.name)));
+                const row = rows[0];
+                group += 1;
+                body.push(`<tr data-name="${esc(row.name)}" data-kobelco-daily="${group}" tabindex="0" role="button"
+                    aria-expanded="false" class="mio-kobelco-daily-row ${stripe++ % 2 ? "mio-kobelco-striped" : ""}">
+                    <td>${esc(date || "—")}</td><td><span class="mio-kobelco-chevron">›</span>${esc(row.fleet_number || "Unmapped")}</td>
+                    ${metrics.map(metric => `<td title="${esc(row[metric.time] || "No source timestamp")}">${kobelcoReading(row, metric)}</td>`).join("")}
+                    <td>${kobelcoStatus(row, metrics.map(metric => metric.field))}</td></tr>`);
+                body.push(`<tr class="mio-kobelco-hourly" hidden><td colspan="${columns}">
+                    ${kobelcoHourlyTable(rows, metrics)}</td></tr>`);
+            }
+        }
+        $("#mio-hours-legend").prop("hidden", true);
+        $("#mio-table-title").hide();
+        $("#mio-note").text(data.note || "").prop("hidden", !data.note);
+        $("#mio-table").html(body.length
+            ? `<div class="mio-inspection-actions"><button class="btn btn-default btn-sm" id="mio-metrics-expand-all">Expand All</button>
+                <button class="btn btn-default btn-sm" id="mio-metrics-collapse-all">Collapse All</button></div>
+                <table class="mio-table mio-paired-table mio-kobelco-daily"><thead><tr><th>Date</th><th>Fleet Number</th>
+                    ${metrics.map(metric => `<th>${esc(metric.label)}</th>`).join("")}<th>${dataset === "hours" || dataset === "fuel" ? "Status" : "Data Quality"}</th>
+                </tr></thead><tbody>${body.join("")}</tbody></table>`
+            : '<div class="mio-empty">No readings found for these filters.</div>');
+    }
+
     function renderTable(data) {
+        if (oem === "KOBELCO" && ["hours", "location", "loads", "idle", "levels", "fuel"].includes(dataset)) {
+            renderFleetTotals(data.rows);
+            if (dataset === "location") {
+                renderBellLocationTree(data, {metricField: "altitude", metricUnits: "altitude_units",
+                    metricLabel: "Altitude", engineField: "engine_status", sortField: "snapshot_timestamp",
+                    missingState: "—", snapshots: true});
+            } else {
+                renderKobelcoDailyTable(data);
+            }
+            return;
+        }
         if (oem === "BELL" && ["payload", "idle", "levels"].includes(dataset)) {
             renderBellPairedTable(data);
             return;
@@ -738,7 +870,7 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
                 const stateClass = value === "Failed" ? "mio-shift-failed" : "mio-shift-missing";
                 return `<span class="mio-shift-badge ${stateClass}">${esc(value)}</span>`;
             }
-            if (oem === "BELL" && dataset === "fleet" && field.fieldname === "mapping_status") {
+            if (["BELL", "KOBELCO"].includes(oem) && dataset === "fleet" && field.fieldname === "mapping_status") {
                 const colour = {"Mapped": "green", "Unmapped": "red", "Non-reporting": "orange"}[value];
                 if (colour) return `<span class="indicator-pill ${colour}">${esc(value)}</span>`;
             }
@@ -1024,18 +1156,15 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     }
 
     function renderFleetTotals(rows) {
-        const isFleet = oem === "BELL" && dataset === "fleet";
-        $body.find(".mio-results-heading").css("display", "flex");
+        const isFleet = ["BELL", "KOBELCO"].includes(oem) && dataset === "fleet";
+        $body.find(".mio-results-heading").css("display", oem === "KOBELCO" && !isFleet ? "none" : "flex");
         $("#mio-table-title").toggle(!isFleet);
         $("#mio-fleet-totals").toggle(isFleet);
         if (!isFleet) return;
 
         $("#mio-hours-legend").prop("hidden", true);
-        const statuses = [
-            ["Mapped", "green"],
-            ["Unmapped", "red"],
-            ["Non-reporting", "orange"]
-        ];
+        const statuses = [["Mapped", "green"], ["Unmapped", "red"]];
+        if (oem === "BELL") statuses.push(["Non-reporting", "orange"]);
         $("#mio-fleet-totals").html(statuses.map(([label, colour]) => {
             const count = rows
                 ? rows.filter(row => row.mapping_status === label).length
@@ -1234,6 +1363,25 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
     }
 
     function bindEvents() {
+        $body.on("click keydown", "#mio-table [data-kobelco-daily]", function(e) {
+            if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const $row = $(this);
+            const expand = $row.attr("aria-expanded") !== "true";
+            $row.attr("aria-expanded", String(expand));
+            $row.find(".mio-kobelco-chevron").text(expand ? "⌄" : "›");
+            $row.next(".mio-kobelco-hourly").prop("hidden", !expand).toggle(expand);
+        });
+        $body.on("click", "#mio-metrics-expand-all, #mio-metrics-collapse-all", function() {
+            if (oem !== "KOBELCO") return;
+            const expand = this.id === "mio-metrics-expand-all";
+            $("#mio-table .mio-date-group").attr("aria-expanded", String(expand));
+            $("#mio-table .mio-date-chevron").text(expand ? "⌄" : "›");
+            $("#mio-table [data-kobelco-daily]").toggle(expand).attr("aria-expanded", String(expand));
+            $("#mio-table .mio-kobelco-chevron").text(expand ? "⌄" : "›");
+            $("#mio-table .mio-kobelco-hourly").prop("hidden", !expand).toggle(expand);
+        });
         $body.on("click", "#mio-table .mio-paired-reading", function(e) {
             e.stopPropagation();
             const name = $(this).attr("data-record");
@@ -1277,6 +1425,11 @@ frappe.pages["machine-iot-api"].on_page_load = function (wrapper) {
             const expand = $group.attr("aria-expanded") !== "true";
             $group.attr("aria-expanded", String(expand));
             $group.nextUntil(".mio-date-group").toggle(expand);
+            if (oem === "KOBELCO") {
+                $group.nextUntil(".mio-date-group").filter(".mio-kobelco-hourly").each(function() {
+                    $(this).toggle(expand && $(this).prev().attr("aria-expanded") === "true");
+                });
+            }
             $group.find(".mio-date-chevron").text(expand ? "⌄" : "›");
         });
 

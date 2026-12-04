@@ -11,7 +11,8 @@ from engineering.controllers.machine_iot_report import classify_shift, filter_ro
 TIMESTAMPS = {
     'BELL':dict(payload='payload_timestamp',levels='fuel_remaining_timestamp',regeneration='active_regeneration_hours_timestamp',idle='idle_hours_timestamp',fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
                 location='location_timestamp',faults='occurred_at',source='fleet_snapshot_timestamp',fuel_events='measurement_timestamp'),
-    'KOBELCO':dict(fleet='snapshot_timestamp',hours='operating_hours_timestamp',fuel='fuel_used_last24_timestamp',location='location_timestamp',source='snapshot_timestamp'),
+    # Snapshot dates organize history; each metric keeps its own OEM timestamp.
+    'KOBELCO':dict.fromkeys(('fleet','hours','fuel','location','loads','idle','levels','source'),'snapshot_timestamp'),
     'MPI':dict(fleet='position_timestamp',location='position_timestamp',activity='position_timestamp'),
 }
 CONTEXT_FIELDS = {'asset','site','shift','shift_date','shift_start','shift_end','scheduled_pull_time',
@@ -52,7 +53,9 @@ class Report:
                 if other['doctype']==dt:
                     fields.update('asset' if f=='fleet_number' else f for f in other['fields'])
                     fields.add(TIMESTAMPS.get(oem,{}).get(key,''))
-            if oem=='KOBELCO':fields.update(field+'_available' for field in list(fields))
+            if oem=='KOBELCO':
+                fields.update(('mapping','serial_number','snapshot_timestamp','snapshot_time_basis','source_time_warning'))
+                fields.update(field+'_available' for field in list(fields))
             fields=(fields & allowed)-set().union(*(set(c['raw']) for c in datasets.values() if c['doctype']==dt))
             filters={'duplicate_of':['is','not set'],'measurement_conflict':0,'superseded_by':['is','not set']} if dt=='Bell Operating Hours Reading' else {}
             if dt=='Bell Equipment Fuel Consumption':filters={'superseded_by':['is','not set']}
@@ -96,6 +99,8 @@ class Report:
         if not stamp and dataset in ('fleet','source'):
             stamp=local_datetime(row.get('fetched_at') or row.get('fleet_snapshot_timestamp'))
         row['_measurement']=stamp
+        if self.oem=='KOBELCO':
+            row['mapping_status']=row.get('mapping_status') or ('Mapped' if row.get('asset') else 'Unmapped')
         scheduled=bool(row.get('scheduled_pull_time') and row.get('shift_date') and row.get('shift') in ('Day','Night'))
         if (dataset=='hours' or (dt=='Bell Results' and scheduled)) and row.get('shift_date'):
             row['operational_date']=str(row['shift_date'])[:10]
@@ -103,9 +108,9 @@ class Report:
             row['operational_date']=str(row['shift_date'])[:10]
         else:row['operational_date']=stamp.date().isoformat() if stamp else None
         if row.get('shift') not in ('Day','Night') or (dataset in ('fuel','fuel_events') and not scheduled):
-            shift,day=classify_shift(stamp,row.get('site'),self.schedules,completed=dataset=='hours')
+            shift,day=classify_shift(stamp,row.get('site'),self.schedules,completed=dataset=='hours' and self.oem!='KOBELCO')
             row['shift']=shift
-            if dataset=='hours' and not source.get('shift_date'):row['operational_date']=day
+            if dataset=='hours' and self.oem!='KOBELCO' and not source.get('shift_date'):row['operational_date']=day
         if dt=='Bell Equipment Fuel Consumption' and row.get('period_unverified'):
             row['shift']=None
             row['operational_date']=stamp.date().isoformat() if stamp else None
@@ -119,6 +124,24 @@ class Report:
         if bell_hours and stamp and row.get('shift_end') and stamp<row['shift_end']:
             row['stale']=True
         issues=[]
+        if self.oem=='KOBELCO' and row.get('source_time_warning'):issues.append(row['source_time_warning'])
+        if self.oem=='KOBELCO':
+            metric_fields={
+                'hours':('operating_hours','pto_hours'), 'loads':('load_count',),
+                'idle':('idle_hours',), 'levels':('fuel_remaining','def_remaining'),
+                'fuel':('fuel_consumption','fuel_used_last24'),
+                'location':('latitude','longitude','engine_status'),
+            }.get(dataset,())
+            for metric in metric_fields:
+                if row.get(metric) in (None,''):continue
+                time_field='location_timestamp' if metric in ('latitude','longitude') else metric+'_timestamp'
+                measured=row.get(time_field)
+                label=metric.replace('_',' ')
+                if not measured:issues.append(f'Missing {label} timestamp')
+                elif measured>self.now:issues.append(f'Future {label} timestamp')
+                elif self.now-measured>timedelta(hours=24):
+                    row['stale']=True
+                    issues.append(f'Stale {label} measurement (>24 hours)')
         if bell_hours and row.get('pull_quality'):issues.append(row['pull_quality'])
         if row['import_status']=='Failed':issues.append('Failed import')
         if row['import_status']=='No Fuel Reading':issues.append('No Fuel Reading')
@@ -303,7 +326,7 @@ class Report:
             sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict') and not r.get('superseded_by')]
         if config['doctype']=='Bell Equipment Fuel Consumption':sources=[r for r in sources if not r.get('superseded_by')]
         rows=[self._normalize(r,dataset,config) for r in sources]
-        if dataset=='hours':rows=self._hours(rows,config)
+        if dataset=='hours' and self.oem!='KOBELCO':rows=self._hours(rows,config)
         # Keep full history for cumulative baselines, then constrain visible population.
         rows=filter_rows(rows,self.filters,include_status=False)
         if self.oem=='BELL' and dataset=='fuel':
@@ -359,7 +382,17 @@ class Report:
                 row['diesel_used_24h']=selected.get('fuel_consumed')
                 messages=[row.get('data_quality'),selected.get('data_quality')]
                 row['data_quality']='; '.join(dict.fromkeys(message for message in messages if message and message!='OK')) or 'OK'
-        return filter_rows(rows,self.filters)
+        rows=filter_rows(rows,self.filters)
+        if self.oem=='KOBELCO':
+            rows.sort(key=lambda row:(row.get('snapshot_timestamp') or datetime.min,
+                                      row.get('fetched_at') or datetime.min,row['name']),reverse=True)
+            if dataset=='fleet':
+                latest={}
+                for row in rows:
+                    key=('asset',row['asset']) if row.get('asset') else ('unmapped',row.get('mapping') or row.get('serial_number') or row['name'])
+                    latest.setdefault(key,row)
+                rows=list(latest.values())
+        return rows
 
     def response(self, dataset, start=0, page_length=25):
         rows=self.populations.get(dataset,[])
@@ -376,10 +409,11 @@ class Report:
                 ]
             else:
                 permitted=self.allowed.get(config['doctype'],set())
-                derived={'day_hours','night_hours','total_hours','difference','data_quality','fleet_number','model'} if dataset=='hours' else set()
-                metric_fields=['day_hours','night_hours','total_hours','difference'] if dataset=='hours' else []
+                derived={'day_hours','night_hours','total_hours','difference','data_quality','fleet_number','model'} if dataset=='hours' and self.oem!='KOBELCO' else set()
+                metric_fields=['day_hours','night_hours','total_hours','difference'] if dataset=='hours' and self.oem!='KOBELCO' else []
                 for field in [*config['fields'],*metric_fields,*PUBLIC_CONTEXT]:
                     if field not in columns and (field in PUBLIC_CONTEXT or field in derived or ('asset' if field=='fleet_number' else field) in permitted):columns.append(field)
+                if self.oem=='KOBELCO' and dataset=='fleet':columns=[field for field in ('fleet_number','model','mapping_status','site') if field in columns]
         # Hours are per shift/date so global shift and status filters never mix their values.
         public=[]
         for row in rows:

@@ -91,6 +91,20 @@ def _links(root):
     return result
 
 
+def _diagnostic_fault_fields(data):
+    severity = str(data.get("CodeSeverity") or "").strip()
+    canonical = {
+        "low": "Low", "medium": "Medium",
+        "high": "High", "critical": "Critical",
+    }
+    return {
+        "fault_code": str(data.get("CodeIdentifier") or "").strip(),
+        "description": data.get("CodeDescription") or "",
+        "severity": canonical.get(severity.casefold(), severity),
+        "fault_source": str(data.get("CodeSource") or "").strip(),
+    }
+
+
 def _fetch_events(settings, token, pin, metric, event_tag, start, end, allow_empty_404=False):
     base = settings.fleet_url.rstrip("/")
     url = (
@@ -465,7 +479,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                 if kind == "fault_codes":
                     events = _fetch_events(
                         settings, token, mapping.pin,
-                        "CautionCodes", "CautionDescription",
+                        "DiagnosticTroubleCode", "FaultCode",
                         start, end,
                         allow_empty_404=bool(successful_at),
                     )
@@ -485,7 +499,8 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                         raw_xml.encode("utf-8")
                     ).hexdigest()
 
-                    code = (data.get("Identifier") or "").strip()
+                    fault_fields = _diagnostic_fault_fields(data)
+                    code = fault_fields["fault_code"]
                     if not code:
                         raise BellAdditionalError(
                             "Fault without an identifier."
@@ -515,8 +530,7 @@ def _run(kind, scheduled=False, site_filter=None, schedule_entries=None):
                         "record_title": record_title,
                         "record_type": "Fault Event",
                         **_import_fields("Success", "", now),
-                        "fault_code": code,
-                        "description": data.get("Description") or "",
+                        **fault_fields,
                         "occurred_at": timestamp,
                         "retrieved_at": now.replace(tzinfo=None),
                         "query_start": machine_start.replace(tzinfo=None),

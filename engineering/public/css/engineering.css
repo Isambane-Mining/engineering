@@ -3505,6 +3505,17 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     vertical-align: middle;
 }
 
+/* Kobelco drill-down uses the existing Bell table and date-band styles. */
+.mio-inspection-actions {display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px;}
+.mio-kobelco-daily > tbody > tr[data-kobelco-daily] {background:var(--card-bg);}
+.mio-kobelco-daily > tbody > tr.mio-kobelco-striped {background:var(--control-bg);}
+.mio-kobelco-daily > tbody > tr[data-kobelco-daily]:hover {background:var(--mio-tint);}
+.mio-kobelco-chevron {display:inline-block;min-width:16px;}
+.mio-kobelco-hourly[hidden] {display:none !important;}
+.mio-kobelco-hourly > td {padding:0;max-width:none;overflow:visible;}
+.mio-kobelco-snapshots {table-layout:fixed;white-space:normal;min-width:720px;}
+.mio-kobelco-snapshots td {max-width:none;overflow-wrap:anywhere;}
+
 /* Bell fault inspection tree */
 .mio-shell .mio-fault-tree .mio-table {
     table-layout: fixed;
