@@ -235,7 +235,7 @@ class TestKobelcoTransactionFailures(unittest.TestCase):
         import frappe
         from engineering.controllers import kobelco
         frappe.local.debug_log = []
-        with patch.object(frappe.local, "db", Mock()) as db, patch.object(frappe, "cache", MagicMock()), \
+        with patch.object(frappe.local, "db", Mock(), create=True) as db, patch.object(frappe, "cache", MagicMock()), \
                 patch.object(kobelco, "KobelcoClient") as client, \
                 patch.object(kobelco, "_settings", return_value=Mock()), \
                 patch.object(kobelco, "_discover", side_effect=frappe.QueryDeadlockError("sensitive details")), \

@@ -14,11 +14,6 @@ class TestKobelcoScheduler(unittest.TestCase):
 
     def setUp(self):
         _integration.TestKobelcoIntegration.setUp(self)
-        # Exercise the site-restricted wrapper on the isolated connection. Do not rename
-        # frappe.local.site: that would reuse live site Redis keys and caches.
-        gate = patch.object(self.api, "SYNC_SITES", (frappe.local.site,))
-        gate.start()
-        self.addCleanup(gate.stop)
 
     def scheduled(self):
         # Workers commit at their transaction boundary; keep tests rollback-only.
@@ -34,11 +29,11 @@ class TestKobelcoScheduler(unittest.TestCase):
                                 'frequency': 'Hourly', 'last_execution': '2026-11-20 10:15:00'})
         self.assertEqual(str(job.get_next_execution()), '2026-11-20 11:00:00')
 
-    def test_unlisted_site_guard_precedes_settings_or_http(self):
-        for site in ('example.test', None):
-            with self.subTest(site=site), patch.object(frappe.local, 'site', site), \
-                    patch.object(frappe.db, 'get_single_value', side_effect=AssertionError('settings read outside allowed sites')):
-                self.assertEqual(self.scheduled()['skipped'], 'site_not_allowed')
+    def test_enabled_isolated_site_dispatches_without_hostname_allowlist(self):
+        with patch.object(frappe.db, "get_single_value", return_value=1), \
+                patch.object(self.api, "sync_now", return_value={"ok": True}) as sync:
+            self.assertTrue(self.scheduled()["ok"])
+        sync.assert_called_once()
         self.get.assert_not_called()
 
     def test_disabled_does_not_sync_or_change_last_attempt(self):
