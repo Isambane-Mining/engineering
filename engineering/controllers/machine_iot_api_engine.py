@@ -111,7 +111,7 @@ DATASETS = {
             "doctype": "Bell Equipment Fault Codes",
             "label": "Fault Codes & Events",
             "fields": [
-                "fleet_number", "model", "fault_code",
+                "fleet_number", "model", "fault_code", "severity", "fault_source",
                 "description", "occurred_at", "retrieved_at",
             ],
             "search": ["fleet_number"],
@@ -138,55 +138,87 @@ DATASETS = {
     "KOBELCO": {
         "fleet": {
             "doctype": "Kobelco Results",
-            "label": "Machine & Fleet",
-            "fields": ["fleet_number", "model", "mapping_status"],
+            "label": "Fleet",
+            "fields": [
+                "fleet_number", "model", "mapping_status",
+                "site",
+            ],
             "search": ["fleet_number"],
-            "raw": [],
+            "raw": ["raw_json", "raw_response"],
         },
         "hours": {
             "doctype": "Kobelco Results",
             "label": "Operating Hours",
             "fields": [
-                "fleet_number", "model", "operating_hours",
-                "operating_hours_timestamp", "idle_hours",
-                "idle_hours_timestamp", "pto_hours",
-                "pto_hours_timestamp", "snapshot_timestamp", "fetched_at",
+                "fleet_number", "operating_hours", "operating_hours_timestamp",
+                "pto_hours", "pto_hours_timestamp", "snapshot_timestamp",
+                "fetched_at", "source_time_warning",
             ],
             "search": ["fleet_number"],
-            "raw": [],
-        },
-        "fuel": {
-            "doctype": "Kobelco Results",
-            "label": "Fuel & Fluids",
-            "fields": [
-                "fleet_number", "model", "fuel_consumption", "fuel_units",
-                "fuel_consumption_timestamp", "fuel_used_last24",
-                "fuel_used_last24_units", "fuel_used_last24_timestamp",
-                "fuel_remaining", "fuel_remaining_timestamp",
-                "def_remaining", "def_remaining_timestamp",
-                "fuel_tank_capacity", "fuel_tank_capacity_units",
-            ],
-            "search": ["fleet_number"],
-            "raw": [],
+            "raw": ["raw_json", "raw_response"],
         },
         "location": {
             "doctype": "Kobelco Results",
             "label": "Location & Movement",
             "fields": [
-                "fleet_number", "model", "latitude", "longitude",
+                "fleet_number", "latitude", "longitude",
                 "location_timestamp", "altitude", "altitude_units",
-                "engine_status", "engine_status_timestamp",
+                "engine_status", "engine_status_timestamp", "snapshot_timestamp",
+                "fetched_at", "source_time_warning",
             ],
             "search": ["fleet_number"],
-            "raw": [],
+            "raw": ["raw_json", "raw_response"],
+        },
+        "loads": {
+            "doctype": "Kobelco Results",
+            "label": "Payload & Loads",
+            "fields": [
+                "fleet_number", "load_count", "load_count_timestamp",
+                "snapshot_timestamp", "fetched_at", "source_time_warning",
+            ],
+            "search": ["fleet_number"],
+            "raw": ["raw_json", "raw_response"],
+        },
+        "idle": {
+            "doctype": "Kobelco Results",
+            "label": "Idling Time",
+            "fields": [
+                "fleet_number", "idle_hours", "idle_hours_timestamp",
+                "snapshot_timestamp", "fetched_at", "source_time_warning",
+            ],
+            "search": ["fleet_number"],
+            "raw": ["raw_json", "raw_response"],
+        },
+        "levels": {
+            "doctype": "Kobelco Results",
+            "label": "Fuel & DEF Levels",
+            "fields": [
+                "fleet_number", "fuel_remaining", "fuel_remaining_timestamp",
+                "def_remaining", "def_remaining_timestamp", "snapshot_timestamp",
+                "fetched_at", "source_time_warning",
+            ],
+            "search": ["fleet_number"],
+            "raw": ["raw_json", "raw_response"],
+        },
+        "fuel": {
+            "doctype": "Kobelco Results",
+            "label": "Fuel Usage",
+            "fields": [
+                "fleet_number", "fuel_consumption", "fuel_units",
+                "fuel_consumption_timestamp", "fuel_used_last24", "fuel_used_last24_units",
+                "fuel_used_last24_timestamp", "snapshot_timestamp", "fetched_at",
+                "source_time_warning",
+            ],
+            "search": ["fleet_number"],
+            "raw": ["raw_json", "raw_response"],
         },
         "source": {
             "doctype": "Kobelco Results",
             "label": "API Source Data",
             "fields": [
-                "fleet_number", "model", "snapshot_timestamp",
-                "fleet_snapshot_timestamp", "fetched_at", "fleet_version",
-                "snapshot_time_basis", "source_time_warning",
+                "fleet_number", "model", "fleet_snapshot_timestamp",
+                "fleet_version", "snapshot_time_basis", "snapshot_timestamp",
+                "fetched_at", "source_time_warning",
             ],
             "search": ["fleet_number"],
             "raw": ["raw_json", "raw_response"],
@@ -369,6 +401,11 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
             reading = row.get("fuel_consumed")
             row["shift_fuel"] = f"{shift}: {reading if reading is not None else '—'}"
     labels = dict(CONTEXT_LABELS, **BELL_LABELS)
+    if oem == "KOBELCO":
+        labels.update(operating_hours="Cumulative Operating Hours", pto_hours="Cumulative PTO Hours",
+                      idle_hours="Cumulative Idle Hours", fuel_consumption="Cumulative Fuel Consumption",
+                      fuel_used_last24="Fuel Used — Last 24 Hours", snapshot_timestamp="Snapshot (SAST)",
+                      fetched_at="ERP Pull (SAST)")
     if oem == "BELL" and dataset == "fuel":
         labels.update(operational_date="Date", fuel_status="Status",
                       shift_fuel="Shift Fuel Reading (L)")
@@ -429,8 +466,26 @@ def build_export(oem, dataset, filters=None, search=""):
             cells.append(cell)
         target.append(cells)
     fields = result["fields"]
+    export_rows = result["rows"]
+    if result['oem']=='KOBELCO' and dataset in ('hours','fuel','loads','idle','levels'):
+        # The compact daily row and its hourly drill-down share the same filtered
+        # source population. Keep each metric from the same latest snapshot.
+        hourly = workbook.create_sheet('Hourly Snapshots')
+        append(hourly, [f['label'] for f in fields])
+        latest = {}
+        for row in sorted(export_rows, key=lambda r:(r.get('snapshot_timestamp') or '',
+                          r.get('fetched_at') or '',r['name']), reverse=True):
+            fleet = row.get('fleet_number')
+            key = (row.get('operational_date'), fleet if fleet and fleet!='Unmapped' else row['name'])
+            latest.setdefault(key,row)
+        for row in export_rows:
+            append(hourly,[row.get(f['fieldname']) for f in fields])
+        import re
+        export_rows = sorted(latest.values(),key=lambda r:[int(v) if v.isdigit() else v.casefold()
+                             for v in re.split(r'(\d+)',str(r.get('fleet_number') or ''))])
+        export_rows.sort(key=lambda r:r.get('operational_date') or '',reverse=True)
     append(sheet, [f["label"] for f in fields])
-    for row in result["rows"]:
+    for row in export_rows:
         append(sheet, [row.get(f["fieldname"]) for f in fields])
         if result['oem']=='BELL' and result['dataset']=='hours':
             from openpyxl.styles import Font, PatternFill
@@ -495,6 +550,11 @@ def get_record(oem, dataset, name, filters=None):
         frappe.throw("Record not found or you do not have permission to view it.")
 
     record = rows[0]
+    if oem.upper() == "KOBELCO" and (record.get("telemetry_version") or 0) >= 2:
+        for field, value in list(record.items()):
+            if field.endswith("_available") and value in (0, "0", False):
+                if field[:-10] in record:
+                    record[field[:-10]] = None
     raw_fields = [field for field in config["raw"] if field in permitted]
     raw = {field: record.get(field) for field in raw_fields}
 

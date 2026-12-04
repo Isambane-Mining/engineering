@@ -126,8 +126,12 @@ class GlobalReportMatrixTests(unittest.TestCase):
                     self.assertEqual(result['doctype'], config['doctype'])
                     self.assertTrue(result['rows'])
                     self.assertEqual({row['fleet_number'] for row in result['rows']}, {'IS1'})
-                    date_field='shift_date' if oem=='BELL' and dataset=='hours' else 'operational_date'
-                    self.assertEqual({row[date_field] for row in result['rows']}, {'2026-11-25'})
+                    if oem=='KOBELCO' and dataset=='fleet':
+                        self.assertEqual([f['fieldname'] for f in result['fields']],
+                                         ['fleet_number','model','mapping_status','site'])
+                    else:
+                        date_field='shift_date' if oem=='BELL' and dataset=='hours' else 'operational_date'
+                        self.assertEqual({row[date_field] for row in result['rows']}, {'2026-11-25'})
                     if not(oem=='BELL' and dataset=='hours'):
                         self.assertEqual({row['site'] for row in result['rows']}, {'Mine'})
                     self.assertNotIn('raw_xml', result['rows'][0])
@@ -264,21 +268,19 @@ class GlobalReportMatrixTests(unittest.TestCase):
                 self.assertIsNone(result['summary']['diesel_usage'])
                 self.assertEqual(result['comparison'], [])
 
-    def test_kobelco_completed_night_uses_previous_operational_date(self):
+    def test_kobelco_hours_show_snapshot_calendar_date_without_invented_shift_hours(self):
         template = self.sources['Kobelco Results'][0]
         self.sources['Kobelco Results'] = [
-            {**template, 'name': 'baseline', 'operating_hours': 100,
-             'operating_hours_timestamp': '2026-11-25 04:00:00', 'fetched_at': '2026-11-25 04:05:00'},
-            {**template, 'name': 'day', 'operating_hours': 110,
-             'operating_hours_timestamp': '2026-11-25 16:00:00', 'fetched_at': '2026-11-25 16:05:00'},
-            {**template, 'name': 'night', 'operating_hours': 118,
-             'operating_hours_timestamp': '2026-11-26 04:00:00', 'fetched_at': '2026-11-26 04:05:00'},
+            {**template, 'name': 'night', 'snapshot_timestamp': '2026-11-25 22:00:00',
+             'operating_hours': 118, 'operating_hours_timestamp': '2026-11-25 21:00:00',
+             'fetched_at': '2026-11-25 22:05:00'},
         ]
-        result = self.report('KOBELCO', 'hours', date_from='2026-11-25', date_to='2026-11-25', shift='Night')
+        result = self.report('KOBELCO', 'hours', date_from='2026-11-26', date_to='2026-11-26', shift='Night')
         self.assertEqual([row['name'] for row in result['rows']], ['night'])
-        self.assertEqual(result['rows'][0]['operational_date'], '2026-11-25')
-        self.assertEqual(result['rows'][0]['night_hours'], 8)
-        self.assertEqual(result['summary']['night_hours'], 8)
+        self.assertEqual(result['rows'][0]['operational_date'], '2026-11-26')
+        self.assertEqual(result['rows'][0]['operating_hours'], 118)
+        self.assertNotIn('night_hours', result['rows'][0])
+        self.assertIsNone(result['summary']['night_hours'])
 
     def test_kobelco_fuel_keeps_remaining_and_def_rows_without_rolling_value(self):
         template = self.sources['Kobelco Results'][0]
@@ -291,7 +293,8 @@ class GlobalReportMatrixTests(unittest.TestCase):
         ]
         result = self.report('KOBELCO', 'fuel')
         self.assertEqual({row['name'] for row in result['rows']}, {'old', 'latest-valid', 'remaining-only'})
-        remaining = next(row for row in result['rows'] if row['name'] == 'remaining-only')
+        levels = self.report('KOBELCO', 'levels')
+        remaining = next(row for row in levels['rows'] if row['name'] == 'remaining-only')
         self.assertEqual((remaining['fuel_remaining'], remaining['def_remaining']), (72, 31))
         self.assertEqual(result['summary']['diesel_usage'], {'litre': 9})
         self.assertEqual(self.report('KOBELCO', 'fuel', import_status='Success')['rows'], [])
@@ -349,7 +352,8 @@ class GlobalReportMatrixTests(unittest.TestCase):
             self.assertTrue(any('Conflicting duplicate' in row['data_quality'] for row in result['rows']))
             self.assertIsNone(self.report('KOBELCO', 'fleet')['summary']['diesel_usage'])
         workbook = load_workbook(BytesIO(engine.build_export('KOBELCO', 'fuel')), data_only=True)
-        self.assertEqual(workbook['Records'].max_row, 3)
+        self.assertEqual(workbook['Records'].max_row, 2)
+        self.assertEqual(workbook['Hourly Snapshots'].max_row, 3)
         self.assertIsNone(dict(workbook['Summary'].values)['diesel_usage'])
 
     def test_kobelco_availability_flags_distinguish_missing_from_true_zero(self):

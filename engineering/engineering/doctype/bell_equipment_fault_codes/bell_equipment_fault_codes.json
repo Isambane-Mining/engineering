@@ -17,6 +17,8 @@
   "model",
   "fault_section",
   "fault_code",
+  "severity",
+  "fault_source",
   "description",
   "fault_timing_section",
   "occurred_at",
@@ -105,6 +107,21 @@
    "fieldname": "fault_code",
    "fieldtype": "Data",
    "label": "Fault Code"
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Data",
+   "label": "Severity",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "Severity supplied by Bell; blank means not provided."
+  },
+  {
+   "fieldname": "fault_source",
+   "fieldtype": "Data",
+   "label": "Fault Source / Controller",
+   "read_only": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "description",
