@@ -63,7 +63,7 @@ def source_records():
                             ('get_preuse_map', preuse), ('get_pbm_map', pbm)]:
             stack.enter_context(patch.object(engine, name, return_value=copy.deepcopy(value)))
         stack.enter_context(patch.object(engine, 'get_shift_planned_downtime',
-            side_effect=lambda location, date, shift: downtime[(str(date), shift)]))
+            side_effect=lambda location, date, shift, cache=None: downtime[(str(date), shift)]))
         stack.enter_context(patch.object(frappe, 'get_all', return_value=[]))
         yield asset
 
