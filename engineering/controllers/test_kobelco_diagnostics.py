@@ -75,8 +75,7 @@ class TestKobelcoDiagnostics(unittest.TestCase):
             # that boundary simulated so this test remains one rollback-only unit.
             if kwargs.get('save_point'):
                 return rollback(*args, **kwargs)
-        with patch.object(self.api, 'SYNC_SITES', (frappe.local.site,)), \
-                patch.object(self.api, '_discover', side_effect=RuntimeError(SECRET)), \
+        with patch.object(self.api, '_discover', side_effect=RuntimeError(SECRET)), \
                 patch.object(frappe.db, 'commit'), \
                 patch.object(frappe.db, 'rollback', side_effect=rollback_savepoint_only):
             job.execute()
@@ -92,8 +91,7 @@ class TestKobelcoDiagnostics(unittest.TestCase):
             self.assertNotIn(token, log.details + log.debug_log)
 
     def test_worker_diagnostic_payload_has_no_original_exception_context(self):
-        with patch.object(self.api, 'SYNC_SITES', (frappe.local.site,)), \
-                patch.object(self.api, 'sync_now', side_effect=RuntimeError(SECRET)), \
+        with patch.object(self.api, 'sync_now', side_effect=RuntimeError(SECRET)), \
                 patch.object(frappe.db, 'rollback'), patch.object(frappe.db, 'commit'):
             with self.assertRaises(self.api.KobelcoError) as caught:
                 self.api.run_hourly_sync()
@@ -128,7 +126,6 @@ class TestKobelcoIsolation(unittest.TestCase):
         fake_db.rollback.side_effect = RuntimeError(SECRET)
         fake_db.close.side_effect = RuntimeError(SECRET)
         with patch.object(frappe.local, 'db', fake_db), \
-                patch.object(kobelco, 'SYNC_SITES', (frappe.local.site,)), \
                 patch.object(kobelco, 'sync_now', side_effect=RuntimeError(SECRET)), \
                 patch.object(frappe, 'logger', side_effect=RuntimeError(SECRET)):
             with self.assertRaises(kobelco.KobelcoError) as caught:
@@ -180,15 +177,16 @@ class TestKobelcoIsolation(unittest.TestCase):
     def test_native_log_filter_does_not_change_other_jobs(self):
         from engineering.controllers import kobelco
         doc = Mock(status='Failed', scheduled_job_type='unrelated-job', details='original traceback')
-        with patch.object(kobelco, 'SYNC_SITES', (frappe.local.site,)), \
-                patch.object(frappe.db, 'get_value', return_value='frappe.email.queue.flush'), \
+        with patch.object(frappe.db, 'get_value', return_value='frappe.email.queue.flush'), \
                 patch.object(frappe.db, 'set_value', side_effect=AssertionError('Unrelated log changed')):
             kobelco.sanitize_scheduled_job_log(doc)
         self.assertEqual(doc.details, 'original traceback')
 
-    def test_actual_site_guard_skips_the_isolated_test_site(self):
+    def test_disabled_isolated_site_skips_without_sync(self):
         from engineering.controllers import kobelco
         from engineering.tests.kobelco_test_support import require_isolated_site
         require_isolated_site()
-        with patch.object(frappe.db, 'get_single_value', side_effect=AssertionError('Settings must not be read')):
-            self.assertEqual(kobelco.run_hourly_sync()['skipped'], 'site_not_allowed')
+        with patch.object(frappe.db, "get_single_value", return_value=0), \
+                patch.object(kobelco, "sync_now") as sync:
+            self.assertEqual(kobelco.run_hourly_sync()["skipped"], "disabled")
+        sync.assert_not_called()
