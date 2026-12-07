@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [jorrie, juan, kosie, cornet, eben, marco]
+        branch: [jorrie, juan, kosie, cornet, eben, marco, rico]
     steps:
       - name: Checkout repo
         uses: actions/checkout@v5
