@@ -626,6 +626,7 @@ def run_engineering_legals_sharepoint_sync(docname: str):
             {
                 "attached_to_doctype": doc.doctype,
                 "attached_to_name": doc.name,
+                "file_url": doc.attach_paper,
                 "is_folder": 0,
             },
             ["name"],
@@ -638,10 +639,6 @@ def run_engineering_legals_sharepoint_sync(docname: str):
             return
 
         file_doc = frappe.get_doc("File", file_row.name)
-
-        if getattr(file_doc, "file_url", None) and doc.attach_paper != file_doc.file_url:
-            doc.db_set("attach_paper", file_doc.file_url, update_modified=False)
-            doc.reload()
 
         upload_engineering_legals_to_sharepoint(doc, source_file_doc=file_doc)
         _mark_sharepoint_sync_success(docname)
