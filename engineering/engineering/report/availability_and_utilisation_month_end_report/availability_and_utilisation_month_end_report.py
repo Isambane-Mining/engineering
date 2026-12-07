@@ -3007,6 +3007,46 @@ def _month_end_direct_rows(filters):
             f"{category} - Swing/Spare Machines",
         )
 
+        # MONTH_END_OVERALL_PRIORITY_V1
+        # Actual Overall is calculated first and remains the
+        # preferred value when it is the highest.
+        #
+        # Only the Overall Total displayed percentages change.
+        # Do not modify underlying hours, downtime, or the
+        # Production and Swing/Spare summary rows.
+        for percentage_field in (
+            "avail_percent",
+            "util_percent",
+        ):
+            actual_overall = overall_row.get(
+                percentage_field
+            )
+
+            candidates = [
+                actual_overall,
+            ]
+
+            if production_machine_rows:
+                candidates.append(
+                    production_row.get(percentage_field)
+                )
+
+            if spare_machine_rows:
+                candidates.append(
+                    spare_row.get(percentage_field)
+                )
+
+            available_values = [
+                value
+                for value in candidates
+                if value is not None
+            ]
+
+            if available_values:
+                overall_row[percentage_field] = max(
+                    available_values
+                )
+
         output.append(overall_row)
 
         if production_machine_rows:
@@ -3207,6 +3247,7 @@ def get_month_end_pbm_reason_details_by_type(
     filters,
     asset_names,
     downtime_type,
+    include_classification=False,
 ):
     """
     Return Month End PBM detail rows for one downtime type.
@@ -3369,7 +3410,7 @@ def get_month_end_pbm_reason_details_by_type(
             downtime_type,
             breakdown_start_datetime,
             resolved_datetime,
-            breakdown_reason
+            breakdown_reason{" , name AS pbm_name, failure_classification" if include_classification else ""}
 
         FROM `tabPlant Breakdown or Maintenance`
 
@@ -3605,6 +3646,12 @@ def get_month_end_pbm_reason_details_by_type(
                         row.get(
                             "downtime_type"
                         ),
+                    **({
+                        "pbm_name": row.get("pbm_name"),
+                        "failure_classification":
+                            row.get("failure_classification"),
+                    } if include_classification else {}),
+
                 })
 
 

@@ -88,6 +88,90 @@ window.au_month_end_update_target_legend = function() {
 
 frappe.query_reports["Availability and Utilisation Month End Report"] = {
 	onload: function() {
+                // MONTH END DOWNLOAD V1
+                if (
+                    frappe.session.user === "Administrator" ||
+                    (frappe.user_roles || []).some(role => [
+                        "System Manager",
+                        "Production Manager",
+                        "Engineering Manager",
+                        "Production User",
+                        "Engineering User"
+                    ].includes(role))
+                ) {
+                    frappe.query_report.page.add_inner_button(
+                        __("Download Enhanced Excel"),
+                        function() {
+                            const filters =
+                                frappe.query_report.get_filter_values();
+
+                            if (!filters || !filters.location) {
+                                frappe.msgprint(
+                                    __("Please select a Production Site")
+                                );
+                                return;
+                            }
+
+                            const url =
+                                "/api/method/engineering.engineering.report." +
+                                "availability_and_utilisation_month_end_report." +
+                                "month_end_excel.download_enhanced_excel";
+
+                            frappe.prompt([
+                                {
+                                    fieldname: "below_target",
+                                    label: __("Below Availability (%)"),
+                                    fieldtype: "Float",
+                                    default: 81,
+                                    reqd: 1
+                                },
+                                {
+                                    fieldname: "daily_target",
+                                    label: __("Daily Availability Target (%)"),
+                                    fieldtype: "Float",
+                                    default: 100,
+                                    reqd: 1
+                                },
+                                {
+                                    fieldname: "delay_limit",
+                                    label: __("Top Delays"),
+                                    fieldtype: "Int",
+                                    default: 5,
+                                    reqd: 1
+                                },
+                                {
+                                    fieldname: "classification_limit",
+                                    label: __("Top Machines per Classification"),
+                                    fieldtype: "Int",
+                                    default: 5,
+                                    reqd: 1
+                                }
+                            ], function(values) {
+                                const params = {
+                                    filters: JSON.stringify(filters),
+                                    options: JSON.stringify(values)
+                                };
+
+                                if (
+                                    frappe.utils &&
+                                    typeof frappe.utils.open_url_post === "function"
+                                ) {
+                                    frappe.utils.open_url_post(url, params);
+                                } else if (
+                                    typeof open_url_post === "function"
+                                ) {
+                                    open_url_post(url, params);
+                                } else {
+                                    frappe.msgprint(
+                                        __("Download helper unavailable")
+                                    );
+                                }
+                            }, __("Excel Export Settings"), __("Download Excel"));
+
+                        }
+                    );
+                }
+
 		setTimeout(
 			window.au_month_end_update_target_legend,
 			0
