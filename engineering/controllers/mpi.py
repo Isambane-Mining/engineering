@@ -1,4 +1,4 @@
-"""Manual MPI fleet activity import. No scheduler hooks and no raw payload storage."""
+"""MPI fleet activity import with manual and hourly scheduling."""
 
 import base64
 import json
@@ -245,12 +245,22 @@ def sync_now():
     validate_configuration(settings.endpoint, settings.node)
     if not settings.username:
         frappe.throw("Save an MPI username and API password before syncing.")
+    _enqueue_sync()
+    return {"queued": True}
+
+
+def run_hourly_sync():
+    """Queue a fleet sync when MPI is enabled on the current site."""
+    if not frappe.db.get_single_value(SETTINGS, "enabled"):
+        return
+    _enqueue_sync()
+
+
+def _enqueue_sync():
     frappe.enqueue(
         "engineering.controllers.mpi.run_sync", queue="long", timeout=JOB_TIMEOUT,
         job_id=JOB_ID, deduplicate=True, enqueue_after_commit=True,
     )
-    return {"queued": True}
-
 
 @frappe.whitelist(methods=["POST"])
 def fetch_fleet():
@@ -409,7 +419,7 @@ def _upsert(vehicle, status):
 
 
 def run_sync():
-    """Queued manual job. Exceptions and remote payloads are never sent to error logs."""
+    """Queued fleet sync job. Exceptions and remote payloads are never sent to error logs."""
     lock = frappe.cache.lock(f"{frappe.local.site}:mpi-fleet-sync", timeout=JOB_TIMEOUT + 60, blocking_timeout=1)
     if not lock.acquire(blocking=True):
         return {"skipped": True}
@@ -445,7 +455,7 @@ def run_sync():
                                 error = str(failure)
                             except Exception:
                                 frappe.db.rollback()
-                                error = "Could not save vehicle activity; review the mapping and result on LAB."
+                                error = "Could not save vehicle activity; review the mapping and result."
                         if error:
                             errors.append(f"IMEI {vehicle['imei']}: {error}")
             if errors:
@@ -456,7 +466,7 @@ def run_sync():
             return {"succeeded": succeeded, "failed": len(errors), "vehicles": len(vehicles)}
         except Exception as error:
             frappe.db.rollback()
-            message = str(error) if isinstance(error, MPIError) else "MPI sync failed internally; check configuration and retry on LAB."
+            message = str(error) if isinstance(error, MPIError) else "MPI sync failed internally; check configuration and retry."
             _sync_state(last_error=message, **_endpoint_outcomes(client))
             return {"failed": True}
     finally:

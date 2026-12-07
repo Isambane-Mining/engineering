@@ -106,6 +106,7 @@ scheduler_events = {
         "engineering.controllers.importer.run_scheduled_wearcheck_sync",
         "engineering.controllers.fleet_card_import.recover_stalled_imports",
         "engineering.controllers.kobelco.run_hourly_sync",
+        "engineering.controllers.mpi.run_hourly_sync",
     ],
     "daily": [
         # Engineering Legals monthly SharePoint folders
