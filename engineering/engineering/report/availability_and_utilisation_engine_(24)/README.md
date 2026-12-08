@@ -10,31 +10,37 @@ controller; no separate calculation module or duplicate DocType is required.
 
 There are two Formula options: Industry Formula and Isambane Formula.
 Use of Availability is an additional Industry column, not a standalone formula.
-Its own available-hours denominator is MAX(24 − raw breakdown − raw planned maintenance, MIN(working hours, 24)), calculated independently for each machine/day. Industry's
-separate Utilisation column continues to divide working hours by the 24-hour base.
-
-Ratios above 1 are preserved and flagged in amber. Daily anomalies propagate to
-machine and total rows even when aggregation hides an inconsistent day. Zero
-denominators display a neutral dash for Use of Availability. Totals divide summed
-working hours by the sum of the daily Use of Availability denominators; they never average daily ratios. No separate Use of Availability target is
-invented.
+Industry calculates each scheduled shift independently (12 h for 2x12Hour,
+8 h for 3x8Hour). Raw `working_hours` remain visible and are never written back
+to Pre-Use records. `effective_working_hours = MIN(working_hours, shift_hours)`
+is used for both working-hours numerators.
 
 ## Industry Formula
 
-Each dated production-planning day has a fixed 24-hour base (06:00–06:00).
-Availability available hours = max(24 − raw breakdown − raw maintenance, 0).
-Availability ratio = availability available hours / 24.
-Use of Availability available hours = max(24 − raw breakdown − raw maintenance, min(working hours, 24)). Calculate this MAX/MIN per machine/day before aggregation.
-Use of Availability ratio = working hours / its own available hours.
-Utilisation available hours = 24; utilisation ratio = recorded working hours / 24.
+Availability available hours = Shift Hours − raw breakdown − raw maintenance.
+Net Availability = Availability Available Hours / Shift Hours; downtime logic is unchanged.
+Use of Availability available hours = MAX(Availability Available Hours,
+MIN(Working Hours, Shift Hours)).
+Use of Availability = effective working hours / its own available hours.
+Utilisation = effective working hours / Shift Hours.
 
-Raw PBM duration is clipped to the reporting day, without startup/fatigue
-exclusions or merging away overlaps between raw records. Non-cancelled PBM,
-exclude_from_au and existing asset/report filters remain applicable. Working hours
-use recorded nonnegative Pre-Use meter differences with the existing last-reading
-per machine/shift selection; no legacy 18-hour integrity threshold is used here.
-Neither the new configuration DocType nor a holiday calendar is read by this path.
-Reference targets are availability 0.85 and utilisation 0.75.
+Calculate caps and denominators per shift, then sum them for weighted category,
+date, machine and bottom totals. Two 12-hour shifts contribute at most 24 effective
+working hours per machine/day. Totals divide summed effective hours by summed
+denominators, never average percentages or reapply MAX/MIN after aggregation.
+Zero denominators display a neutral dash.
+
+Recorded hours above the scheduled shift duration set `working_hours_anomaly` and
+both affected percentage warning flags. These propagate to every ancestor and the
+bottom total even when aggregation hides the anomaly. Working Hours and affected
+Use of Availability/Utilisation cells show ⚠ with a tooltip containing the raw
+recorded hours, capped calculation hours and the per-shift cap explanation.
+For 33,163 recorded hours on a 12-hour shift, the display retains 33,163 h,
+calculation hours are 12 h and both affected ratios are 100%.
+
+Raw PBM selection, clipping and overlaps, filters and last-reading-per-shift
+selection remain unchanged. No source records or original Engine formulas are
+modified. Reference targets remain availability 0.85 and utilisation 0.75.
 
 ## Isambane Formula
 
@@ -55,7 +61,7 @@ uses the original Engine's percentage multiplier (0.85 or 1.0), including its
 change. Reference targets remain 0.85 for both metrics, independently of the basis.
 
 Industry shows twelve relevant columns, including both separate utilisation denominators; Isambane retains ten. The base column is Required Hours (h)
-for Isambane and Total Hours (24h) for Industry. Industry places Use of Availability directly after Utilisation;
+for Isambane and Shift Hours (h) for Industry. Industry places Use of Availability before Utilisation;
 Isambane shows Utilisation Available Hours in its calculation section. Site, row numbers, Safety
 Meeting, Fatigue and Tramming columns are omitted; Site remains a report filter
 and internal grouping key.
@@ -86,21 +92,17 @@ showing category rows. The first Asset column carries category/date/fleet/shift
 labels; Site remains internal. Fleet labels shared by different sites retain
 separate internal identities. Working Hours sits beside raw downtime inputs.
 
-Industry's atomic calculation remains one 24-hour machine/day. Day/Night (or the
-configured three-shift system) children show raw work and raw PBM clipped to the
-original clock windows. They are source detail, as in the original Industry tree:
-calculated hours/ratios and daily base are dashes on those children. The machine/day
-row immediately above them displays the actual daily calculation. Never assign a
-second 24-hour base or invent a shift percentage. Industry searches select complete
-machine-days and show all their source shifts together.
+Industry shift children are atomic calculations with raw work, raw PBM clipped
+to each clock window, scheduled shift hours, capped calculation hours and ratios.
+Parents sum those shifts exactly once. The tree structure and expand/collapse
+behaviour are unchanged.
 
 Isambane shift children show the actual original Engine hours and basis-scaled
 percentages. Parent and bottom summaries use original integrity-valid source
 shifts once, including original Sunday handling. Integrity-excluded shifts remain
 visible with an explanatory tooltip and are not counted in summaries.
 
-Column matching acts on atomic machine-days (Industry) or source shifts
-(Isambane), with searchable fleet/category/date context. `get_filtered_tree`
+Column matching acts on atomic source shifts for both formulas, with searchable fleet/category/date context. `get_filtered_tree`
 rebuilds just their ancestors and weighted subtotals. The filter updates the tree body while retaining the existing header/input DOM,
 caret, keyboard focus, column widths and open/closed branch state. Editing keys
 stay in search inputs, and unrelated branches are not automatically expanded.
@@ -133,9 +135,16 @@ established startup/fatigue overlap exclusions.
 
 ## Minimal verification
 
-For optional later checks from the Engineering app directory, run the focused calculation examples:
+From the Engineering app directory, run the focused calculation tests:
 
-    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:tests ../../env/bin/python -B -m unittest test_au24_engine.Engine24Tests
+    PYTHONDONTWRITEBYTECODE=1 ../../env/bin/python -B -m unittest discover -s tests -p test_au24_engine.py -v
+    PYTHONDONTWRITEBYTECODE=1 ../../env/bin/python -B tests/run_au_meter_hours_tests.py
+    node --test tests/test_au24_report.cjs tests/test_au_month_end_formatter.cjs
+    node --check 'engineering/engineering/report/availability_and_utilisation_engine_(24)/availability_and_utilisation_engine_(24).js'
+
+The focused tests cover 33,163 h raw / 12 h effective, scheduled 8 h caps,
+Day/Night caps, normal readings, weighted hierarchy totals, source preservation,
+and unchanged original Engine Isambane results at both percentage bases.
 
 From bench sites, one read-only LAB report call (default Isambane):
 

@@ -8,7 +8,8 @@ const filename = path.join(__dirname, '../engineering/engineering/report/availab
 function load() {
     const state = { calls: [], dialogs: [], styles: [] };
     const context = {
-        __: text => text,
+        window: { addEventListener() {} },
+        __: (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]),
         frappe: {
             query_reports: {},
             datetime: { get_today: () => '2026-03-31', month_start: () => '2026-03-01' },
@@ -27,42 +28,42 @@ function load() {
     return { state, settings: context.frappe.query_reports['Availability and Utilisation Engine (24)'] };
 }
 
-test('seven filters, Isambane default, explicit Run Report, no summaries', () => {
+test('current filters, Isambane default, explicit Run Report, no summaries', () => {
     const { settings, state } = load();
-    assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Company', 'Asset Ownership', 'Formula']);
-    assert.equal(settings.filters.at(-1).default, 'Isambane Formula');
+    assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Company', 'Asset Ownership', 'Machine Filter', 'Formula', 'Isambane Calculation Basis']);
+    assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Isambane Formula');
     const buttons = [];
     let runs = 0;
-    const report = { page: { main: { addClass() {} }, set_primary_action: (label, fn) => buttons.push({ label, fn }), add_inner_button: (label, fn) => buttons.push({ label, fn }) }, refresh: () => runs++ };
+    const report = { get_filter_value: () => 'Isambane Formula', get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action: (label, fn) => buttons.push({ label, fn }), add_inner_button: (label, fn) => buttons.push({ label, fn }) }, refresh: () => runs++ };
     settings.onload(report);
     assert.equal(buttons[0].label, 'Run Report');
     buttons[0].fn();
     assert.equal(runs, 1);
-    assert.equal(buttons[1].label, 'View Site Startup & Fatigue Configuration');
-    assert.equal(state.calls.length, 0);
+    assert.equal(buttons[1].label, 'View Startup & Fatigue Configuration');
+    assert.equal(state.calls.length, 1);
+    assert.ok(state.calls[0].method.endsWith('.get_formula_targets'));
     assert.equal(settings.report_summary, undefined);
     assert.equal(state.dialogs.length, 0);
-    assert.ok(state.styles[0].includes('body[data-route="query-report/Availability and Utilisation Engine (24)"]'));
-    assert.ok(!/^\s*\.au24-report/m.test(state.styles[0]), 'all styles must be scoped to this report route');
+    assert.equal(state.styles.length, 0, 'presentation uses the existing stylesheet');
 });
 
 test('configuration only in dialog, selected sites passed, all four types and escaping', async () => {
     const { settings, state } = load();
     const buttons = [];
     state.rows = ['Weekday', 'Saturday', 'Sunday', 'Holiday'].map(day_type => ({ site: '<script>', day_type, configured: false }));
-    const report = { get_filter_value: () => ['Uitgevallen'], page: { main: { addClass() {} }, set_primary_action() {}, add_inner_button: (label, fn) => buttons.push(fn) } };
+    const report = { get_filter_value: () => ['Uitgevallen'], get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action() {}, add_inner_button: (label, fn) => buttons.push(fn) } };
     settings.onload(report);
     await buttons[0]();
-    assert.deepEqual(Array.from(state.calls[0].args.sites), ['Uitgevallen']);
+    assert.deepEqual(Array.from(state.calls[1].args.sites), ['Uitgevallen']);
     const dialog = state.dialogs[0];
     assert.equal(dialog.shown, true);
     for (const day of ['Weekday', 'Saturday', 'Sunday', 'Holiday']) assert.ok(dialog.html.includes(day));
-    assert.ok(dialog.html.includes('Not configured'));
+    assert.ok(dialog.html.includes('Read-only view'));
     assert.ok(dialog.html.includes('&lt;script&gt;'));
     assert.ok(!dialog.html.includes('<script>'));
     report.get_filter_value = () => [];
     await buttons[0]();
-    assert.equal(state.calls[1].args.sites.length, 0);
+    assert.equal(state.calls[2].args.sites.length, 0);
 });
 
 test('percent column tints, dashes and bottom total formatting', () => {
@@ -76,13 +77,46 @@ test('percent column tints, dashes and bottom total formatting', () => {
     assert.ok(format(.875, 'availability_percent').includes('87.5'));
     assert.ok(format(.75, 'utilisation_percent').includes('75'));
     const total = settings.formatter('Total / Average', null, { fieldname: 'asset' }, { is_total_row: true }, v => v);
-    assert.ok(total.includes('<strong>'));
+    assert.ok(total.includes('<strong class='));
 });
 
 test('one rank column and bottom totals cannot be moved by local sorting/filtering', () => {
     const { settings } = load();
     const options = settings.get_datatable_options({ columns: [{ id: 'index' }, { id: 'asset' }] });
     assert.equal(options.serialNoColumn, false);
-    assert.equal(options.inlineFilters, false);
+    assert.equal(options.inlineFilters, true);
+    assert.equal(typeof options.filterRows, 'function');
     assert.ok(options.columns.every(c => c.sortable === false && c.dropdown === false));
+});
+
+
+test('working-hours anomalies warn on raw cells and both capped percentages at every level', () => {
+    const { settings } = load();
+    for (const indent of [0, 1, 2, 3]) {
+        const data = { formula: 'Industry Formula', indent, working_hours: 33163,
+            effective_working_hours: 12, working_hours_anomaly: true,
+            use_of_availability_inconsistent: true, utilisation_inconsistent: true };
+        for (const fieldname of ['working_hours', 'use_of_availability_percent', 'utilisation_percent']) {
+            const html = settings.formatter(fieldname === 'working_hours' ? 33163 : 1,
+                null, { fieldname }, data, String);
+            assert.ok(html.includes('⚠'));
+            assert.ok(html.includes('Recorded Working Hours: 33163 h'));
+            assert.ok(html.includes('Calculation Working Hours: 12 h'));
+            assert.ok(html.includes('capped at scheduled Shift Hours per shift'));
+        }
+        const availability = settings.formatter(.75, null, { fieldname: 'availability_percent' }, data, String);
+        assert.ok(!availability.includes('⚠'));
+    }
+});
+
+test('normal and Isambane cells retain their values without anomaly warnings', () => {
+    const { settings } = load();
+    for (const formula of ['Industry Formula', 'Isambane Formula']) {
+        const data = { formula, working_hours: 9, effective_working_hours: 9 };
+        const raw = settings.formatter(9, null, { fieldname: 'working_hours' }, data, String);
+        assert.equal(raw, '9');
+        const percent = settings.formatter(.75, null, { fieldname: 'utilisation_percent' }, data, String);
+        assert.ok(percent.includes('75'));
+        assert.ok(!percent.includes('⚠'));
+    }
 });

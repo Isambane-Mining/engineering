@@ -31,23 +31,20 @@ DATASETS = {
             "search": ["fleet_number"],
             "raw": [],
         },
-        "payload": {
-            "doctype": "Bell Results",
-            "label": "Payload & Loads",
-            "fields": [
-                "fleet_number",
-                "fetched_at",
-                "payload",
-                "payload_timestamp",
-                "payload_units",
-                "load_count",
-                "load_count_timestamp"
-            ],
-            "search": [
-                "fleet_number"
-            ],
-            "raw": []
-        },
+        "payload": {'doctype': 'Bell Results',
+         'label': 'Payload',
+         'fields': ['fleet_number',
+                    'fetched_at',
+                    'payload',
+                    'payload_timestamp',
+                    'payload_units'],
+         'search': ['fleet_number'],
+         'raw': []},
+        "loads": {'doctype': 'Bell Results',
+         'label': 'Loads',
+         'fields': ['fleet_number', 'fetched_at', 'load_count', 'load_count_timestamp'],
+         'search': ['fleet_number'],
+         'raw': []},
         "levels": {
             "doctype": "Bell Results",
             "label": "Fuel & DEF Levels",
@@ -227,8 +224,8 @@ DATASETS = {
     "MPI": {
         "fleet": {
             "doctype": "MPI Results",
-            "label": "Machine & Fleet",
-            "fields": ["fleet_number", "vehicle_name", "model", "active"],
+            "label": "Fleet",
+            "fields": ["fleet_number", "model", "mapping_status"],
             "search": ["fleet_number"],
             "raw": [],
         },
@@ -237,8 +234,7 @@ DATASETS = {
             "label": "Location & Movement",
             "fields": [
                 "fleet_number", "latitude", "longitude", "speed",
-                "direction", "moving", "parking_duration", "zone",
-                "position_timestamp",
+                "direction", "zone", "position_timestamp", "modified",
             ],
             "search": ["fleet_number"],
             "raw": [],
@@ -248,7 +244,7 @@ DATASETS = {
             "label": "Vehicle Activity",
             "fields": [
                 "fleet_number", "current_mileage", "initial_mileage",
-                "position_timestamp", "active",
+                "movement_duration", "parking_time", "position_timestamp", "active", "modified",
             ],
             "search": ["fleet_number"],
             "raw": [],
@@ -367,12 +363,16 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
     result = report.response(dataset, start, page_length)
     if oem == "BELL" and dataset == "fleet":
         rows = _bell_fleet_inventory(report, selected)
+        summary = dict(result.get("summary") or {})
+        summary["machines_reporting"] = sum(
+            row["mapping_status"] == "Mapped" for row in rows
+        )
         result.update(
             label="Fleet", rows=rows, total=len(rows), start=0,
             columns=["fleet_number", "model", "mapping_status", "site"],
             has_more=False, has_previous=False, previous_start=0, next_start=None,
-            summary={"machines_reporting": sum(row["mapping_status"] == "Mapped" for row in rows)},
-            comparison=[],
+            summary=summary,
+            comparison=result.get('comparison', []),
         )
     if oem == "BELL" and dataset == "fuel":
         result["columns"] = ["operational_date", "fleet_number", "shift_fuel", "fuel_status"]
@@ -406,6 +406,11 @@ def _report(oem, dataset, filters=None, search="", start=0, page_length=25):
                       idle_hours="Cumulative Idle Hours", fuel_consumption="Cumulative Fuel Consumption",
                       fuel_used_last24="Fuel Used — Last 24 Hours", snapshot_timestamp="Snapshot (SAST)",
                       fetched_at="ERP Pull (SAST)")
+    if oem == "MPI":
+        labels.update(position_timestamp="MPI Position Time (SAST)", modified="ERP Record Updated (SAST)",
+                      position_status="Position Status", movement_duration="Movement Duration", parking_time="Parking Duration",
+                      speed="Speed (API units)", current_mileage="Current Mileage (API units)",
+                      initial_mileage="Initial Mileage (API units)")
     if oem == "BELL" and dataset == "fuel":
         labels.update(operational_date="Date", fuel_status="Status",
                       shift_fuel="Shift Fuel Reading (L)")
@@ -539,6 +544,9 @@ def get_record(oem, dataset, name, filters=None):
     permitted = _permitted_fields(doctype)
 
     fields = ["name"] + sorted(permitted)
+    if oem.upper() == "MPI":
+        from engineering.controllers.machine_iot_reporting import MPI_FIELDS
+        fields = ['name', 'modified', *sorted(permitted & MPI_FIELDS)]
     rows = frappe.get_list(
         doctype,
         filters={"name": name},
@@ -550,6 +558,14 @@ def get_record(oem, dataset, name, filters=None):
         frappe.throw("Record not found or you do not have permission to view it.")
 
     record = rows[0]
+    if oem.upper() == "MPI":
+        from engineering.controllers.machine_iot_reporting import mpi_values
+        record = mpi_values(record)
+        record.pop('null_fields', None)
+        # Durations replace the raw seconds in this read-only presentation.
+        record.pop('moving', None)
+        record.pop('parking_duration', None)
+        record['modified'] = sast_display(record.get('modified'), ZoneInfo(frappe.utils.get_system_timezone()))
     if oem.upper() == "KOBELCO" and (record.get("telemetry_version") or 0) >= 2:
         for field, value in list(record.items()):
             if field.endswith("_available") and value in (0, "0", False):

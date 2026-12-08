@@ -1,13 +1,10 @@
-"""Confirmed formula checks plus configuration metadata contracts.
-
-For the requested minimal check, run just Engine24Tests (two examples).
-"""
+"""AU24 shift caps, weighted totals, source preservation and Isambane regressions."""
 import importlib
 import json
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 MODULE = 'engineering.engineering.report.availability_and_utilisation_engine_(24).availability_and_utilisation_engine_(24)'
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +83,7 @@ class Engine24Tests(unittest.TestCase):
             breakdown=0,
             planned_maintenance=0,
         )
-        self.assertGreater(overrun["utilisation_percent"], 1)
+        self.assertEqual(overrun["utilisation_percent"], 1)
         self.assertTrue(overrun["utilisation_inconsistent"])
         self.assertTrue(overrun["use_of_availability_inconsistent"])
 
@@ -99,7 +96,7 @@ class Engine24Tests(unittest.TestCase):
         self.assertAlmostEqual(overdrawn["availability_percent"], -1 / 12)
         self.assertIsNone(overdrawn["use_of_availability_percent"])
 
-    def test_industry_use_availability_hours_equal_availability_hours(self):
+    def test_industry_use_availability_denominator_has_working_hours_floor(self):
         c = importlib.import_module(MODULE)
 
         result = c.calculate_shift(
@@ -109,14 +106,110 @@ class Engine24Tests(unittest.TestCase):
         )
 
         self.assertEqual(result["availability_available"], 9)
-        self.assertEqual(result["use_of_availability_available"], 9)
-        self.assertAlmostEqual(result["use_of_availability_percent"], 11 / 9)
-        self.assertTrue(result["use_of_availability_inconsistent"])
+        self.assertEqual(result["use_of_availability_available"], 11)
+        self.assertEqual(result["use_of_availability_percent"], 1)
+        self.assertFalse(result["use_of_availability_inconsistent"])
 
         total = c.total_row([result])
         self.assertEqual(total["availability_available"], 9)
-        self.assertEqual(total["use_of_availability_available"], 9)
-        self.assertAlmostEqual(total["use_of_availability_percent"], 11 / 9)
+        self.assertEqual(total["use_of_availability_available"], 11)
+        self.assertEqual(total["use_of_availability_percent"], 1)
+
+    def test_extreme_recorded_hours_are_preserved_but_calculations_are_capped(self):
+        c = importlib.import_module(MODULE)
+        row = c.calculate_shift(working=33163, breakdown=2, planned_maintenance=1)
+        self.assertEqual(row['working_hours'], 33163)
+        self.assertEqual(row['effective_working_hours'], 12)
+        self.assertEqual(row['availability_available'], 9)
+        self.assertEqual(row['availability_percent'], .75)
+        self.assertEqual(row['use_of_availability_available'], 12)
+        self.assertEqual(row['use_of_availability_percent'], 1)
+        self.assertEqual(row['utilisation_percent'], 1)
+        self.assertTrue(row['working_hours_anomaly'])
+
+    def test_capped_day_night_and_weighted_tree_totals_propagate_anomalies(self):
+        c = importlib.import_module(MODULE)
+        atoms = []
+        for day, shift, work, bd in [('2026-12-01', 'Day', 33163, 3),
+                                     ('2026-12-01', 'Night', 20, 0),
+                                     ('2026-12-02', 'Day', 6, 2)]:
+            row = c.calculate_shift(working=work, breakdown=bd)
+            row.update(asset_type='ADT', site='LAB', fleet_number='IS01',
+                       shift_date=day, shift=shift, is_atomic=True)
+            atoms.append(row)
+        daily = c.total_row(atoms[:2])
+        self.assertEqual(daily['working_hours'], 33183)
+        self.assertEqual(daily['effective_working_hours'], 24)
+        tree = c.build_report_tree(atoms)
+        for row in tree:
+            if not row.get('is_atomic') and (row.get('shift_date') != '2026-12-02'):
+                self.assertTrue(row['working_hours_anomaly'])
+                self.assertTrue(row['use_of_availability_inconsistent'])
+                self.assertTrue(row['utilisation_inconsistent'])
+        total = tree[-1]
+        self.assertEqual(total['effective_working_hours'], 30)
+        self.assertEqual(total['working_hours'], 33189)
+        self.assertEqual(total['use_of_availability_available'], 34)
+        self.assertAlmostEqual(total['use_of_availability_percent'], 30 / 34)
+        self.assertAlmostEqual(total['utilisation_percent'], 30 / 36)
+        normal = atoms[-1]
+        self.assertEqual(normal['effective_working_hours'], 6)
+        self.assertFalse(normal['working_hours_anomaly'])
+        self.assertEqual(normal['use_of_availability_percent'], .6)
+
+    def test_scheduled_eight_hour_shift_caps_at_eight(self):
+        c = importlib.import_module(MODULE)
+        row = c.calculate_shift(working=10, shift_hours=8)
+        self.assertEqual(row['effective_working_hours'], 8)
+        self.assertEqual(row['total_hours'], 8)
+        self.assertEqual(row['utilisation_percent'], 1)
+
+    def test_source_meter_readings_remain_unchanged(self):
+        import copy
+        import frappe
+        c = importlib.import_module(MODULE)
+        f = frappe._dict(from_date=date(2026, 12, 1), to_date=date(2026, 12, 1),
+                         formula='Industry Formula')
+        asset = frappe._dict(name='IS01', asset_name='IS01', location='LAB', asset_category='ADT')
+        preuse = {('LAB', '2026-12-01', 'Day', 'IS01'):
+                  dict(eng_hrs_start=100, eng_hrs_end=33263)}
+        original = copy.deepcopy(preuse)
+        with patch.object(c, '_', side_effect=lambda text: text), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 8)):
+            tree, warnings = c.build_rows(f, [asset],
+                {('LAB', '2026-12-01'): dict(shift_system='2x12Hour')}, preuse, [])
+        self.assertEqual(preuse, original)
+        self.assertEqual(tree[-1]['working_hours'], 33163)
+        self.assertEqual(tree[-1]['effective_working_hours'], 12)
+        self.assertTrue(warnings)
+
+    def test_isambane_weighted_tree_and_basis_remain_original_engine_results(self):
+        c = importlib.import_module(MODULE)
+        engine = c.sources
+        shifts = []
+        for shift, work in [('Day', 11), ('Night', 7)]:
+            row = dict(required_hours=12, work_hours=work, pbm_total_downtime=1,
+                       breakdown_hours=1, planned_maintenance_hours=0,
+                       asset_category='ADT', asset_name='IS01', location='LAB',
+                       shift_date='2026-12-01', shift=shift, indent=3)
+            engine.calculate_availability_values(row)
+            row['availability_percentage'] = row['availability_available_hours'] / 12 * 100
+            row['utilisation_percentage'] = work / row['utilisation_available_hours'] * 100
+            shifts.append(row)
+        for basis, multiplier in [('100% A & U', 1), ('85% A & U', .85)]:
+            atoms = []
+            for source in shifts:
+                row = dict(source)
+                engine.apply_au_percentage_basis([row], basis)
+                atom = c.engine_values(row)
+                atom.update(engine_shift=row, asset_type='ADT', fleet_number='IS01',
+                            site='LAB', shift_date='2026-12-01', shift=row['shift'], is_atomic=True)
+                atoms.append(atom)
+            total = c.build_report_tree(atoms, 'Isambane Formula', basis)[-1]
+            self.assertEqual(total['working_hours'], 18)
+            self.assertEqual(total['availability_available'], 22)
+            self.assertAlmostEqual(total['availability_percent'], round(22 / 24 * 100 * multiplier, 3) / 100)
+            self.assertAlmostEqual(total['utilisation_percent'], round(18 / 22 * 100 * multiplier, 3) / 100)
 
     def test_isambane_original_engine_formula_and_ratios(self):
         c = importlib.import_module(MODULE)

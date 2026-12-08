@@ -12,10 +12,10 @@
     const formula_details = {
         'Industry Formula': {
             availability: 'Available = 12 − Raw Breakdown − Raw Planned Maintenance\nAvailability = Available Hours / 12',
-            utilisation: 'Use of Availability Available Hours = 12 − Raw Breakdown − Raw Planned Maintenance\nUse of Availability = Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = 12 hours per shift\nUtilisation = Working Hours / 12',
-            variables: 'Shift Hours = 12 hours per scheduled shift. Raw Breakdown and Raw Planned Maintenance = recorded downtime hours, including startup/fatigue overlap. Working Hours = valid recorded working hours.',
+            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = 12 hours per shift\nUtilisation = Calculation Working Hours / Shift Hours',
+            variables: 'Shift Hours = 12 hours per scheduled shift. Raw Breakdown and Raw Planned Maintenance = recorded downtime hours, including startup/fatigue overlap. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
             example: 'One 12-hour shift: breakdown 2 h, planned maintenance 1 h, working 9 h. Available = 9 h; availability = 9 / 12 = 75%. Use of Availability available = 9 h; Use of Availability = 9 / 9 = 100%. Utilisation = 9 / 12 = 75%.',
-            rules: 'No startup, fatigue, safety meeting or tramming out deductions. No Site Specific Startup and Fatigue lookup or old 18-hour threshold. Raw downtime is used without startup/fatigue overlap exclusions. Calculate each 12-hour shift separately. Use of Availability Available Hours equals Availability Available Hours for that shift; sum shift denominators for weighted period/parent/bottom results.',
+            rules: 'No startup, fatigue, safety meeting or tramming out deductions. No Site Specific Startup and Fatigue lookup or old 18-hour threshold. Raw downtime is used without startup/fatigue overlap exclusions. Calculate each scheduled shift separately (12 h for 2x12Hour). Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
         },
         'Isambane Formula': {
             availability: 'Remaining Required Hours = MAX(Required Hours − PBM Total Downtime, 0)\nAvailability Available Hours = MAX(Working Hours, Remaining Required Hours)\nAvailability = Availability Available Hours / Required Hours',
@@ -150,13 +150,13 @@
                 ], 'availability')}
 
                 ${card('Use of Availability', [
-                    'Use of Availability Available Hours = Availability Available Hours',
-                    'Use of Availability % = Working Hours / Use of Availability Available Hours'
+                    'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))',
+                    'Use of Availability % = Calculation Working Hours / Use of Availability Available Hours'
                 ], 'utilisation')}
 
                 ${card('Utilisation', [
                     'Utilisation Available Hours = 12 hours per shift',
-                    'Utilisation % = Working Hours / 12'
+                    'Utilisation % = Calculation Working Hours / Shift Hours'
                 ], 'utilisation')}
 
                 <section class="au24-isambane-example">
@@ -420,12 +420,12 @@
             ],
             use_of_availability_available: [
                 'Use of Availability Available Hours (h)', 'use',
-                '12 − Raw Breakdowns − Raw Planned Maintenance',
+                'MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))',
                 null
             ],
             use_of_availability_percent: [
                 'Use of Availability (%)', 'use',
-                'Working Hours ÷ Use of Availability Available Hours',
+                'Calculation Working Hours ÷ Use of Availability Available Hours',
                 null
             ],
             utilisation_available: [
@@ -435,7 +435,7 @@
             ],
             utilisation_percent: [
                 'Utilisation (%)', 'utilisation',
-                'Working Hours ÷ 12',
+                'Calculation Working Hours ÷ Shift Hours',
                 'Working Hours ÷ Utilisation Available Hours'
             ]
         };
@@ -724,12 +724,16 @@
                 if (is_ratio) {
                     const kind = column.fieldname === 'availability_percent' ? 'availability' : column.fieldname === 'use_of_availability_percent' ? 'use' : 'utilisation';
                     const flag = column.fieldname === 'use_of_availability_percent' ? 'use_of_availability_inconsistent' : 'utilisation_inconsistent';
-                    const flagged = false;
-                    const warning = kind !== 'availability' && data?.performance_warning || __('Result exceeds 100%. Actual ratio is not capped.');
+                    const flagged = kind !== 'availability' && Boolean(data?.[flag]);
+                    const warning = __('Recorded Working Hours: {0} h. Calculation Working Hours: {1} h. Calculation hours are capped at scheduled Shift Hours per shift; totals sum capped shift hours.', [data?.working_hours, data?.effective_working_hours]);
                     const title = flagged ? ` title="${escape(warning)}"` : '';
                     const progress = Math.min(100, Math.max(0, Number(value) * 100));
                     rendered = `<span class="au24-percent au24-${kind}${flagged ? ' au24-inconsistent' : ''}"${title}>${rendered}${flagged ? ` <span role="img" aria-label="${escape(__('Data warning'))}">⚠</span>` : ''}<span class="au24-track" aria-hidden="true"><span class="au24-fill" style="width:${progress}%"></span></span></span>`;
                 }
+            }
+            if (column.fieldname === 'working_hours' && data?.working_hours_anomaly) {
+                const warning = __('Recorded Working Hours: {0} h. Calculation Working Hours: {1} h. Calculation hours are capped at scheduled Shift Hours per shift; totals sum capped shift hours.', [data.working_hours, data.effective_working_hours]);
+                rendered = `<span class="au24-inconsistent" title="${escape(warning)}">${rendered} <span role="img" aria-label="${escape(__('Data warning'))}">⚠</span></span>`;
             }
             if (['availability_available', 'utilisation_available', 'use_of_availability_available'].includes(column.fieldname) && value != null) {
                 const kind = column.fieldname === 'availability_available' ? 'availability' : column.fieldname === 'use_of_availability_available' ? 'use' : 'utilisation';

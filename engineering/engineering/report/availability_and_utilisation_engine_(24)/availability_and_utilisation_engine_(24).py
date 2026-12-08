@@ -219,6 +219,7 @@ def build_rows(f, assets, days, preuse, pbm):
                         working=working,
                         breakdown=breakdown,
                         planned_maintenance=maintenance,
+                        shift_hours=(end - start).total_seconds() / 3600,
                     )
 
                     row.update(
@@ -232,8 +233,8 @@ def build_rows(f, assets, days, preuse, pbm):
 
                     if row.get("use_of_availability_inconsistent") or row.get("utilisation_inconsistent"):
                         warning = _(
-                            "{0} / {1} / {2}: recorded Working Hours exceed a shift utilisation denominator. "
-                            "Ratios are not capped."
+                            "{0} / {1} / {2}: recorded Working Hours exceed scheduled Shift Hours. "
+                            "Recorded hours are preserved; calculation hours are capped per shift."
                         ).format(asset.location, asset.asset_name, shift)
                         row["performance_warning"] = warning
                         warnings.add(warning)
@@ -419,7 +420,7 @@ def execute(filters=None):
     f = validate_filters(filters)
     if f.formula == 'Industry Formula':
         rows, warnings = build_rows(f, *read_sources(f))
-        notes = [_('Industry: every scheduled shift uses a fixed 12-hour calculation base; availability deducts raw breakdown and raw maintenance, including startup/fatigue overlaps. Use of Availability Available Hours = Availability Available Hours (12 - Breakdown - Planned Maintenance), calculated per shift before summing. Use of Availability = summed Working Hours / summed Use of Availability Available Hours. Utilisation = Working Hours / Shift Hours. No startup, fatigue, safety or tramming deduction. Ratios above 1 are preserved and flagged.')]
+        notes = [_('Industry: every scheduled shift uses its scheduled duration (12 hours for 2x12Hour); availability deducts raw breakdown and raw maintenance, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Shift Hours. No startup, fatigue, safety or tramming deduction. Recorded Working Hours are preserved for display; effective Working Hours are capped at each scheduled shift duration. Anomalies propagate to all totals.')]
     else:
         rows, warnings = build_isambane_rows(f)
         notes = [_('Isambane: original Engine Required Hours, PBM startup/fatigue exclusions, Pre-Use status/integrity rules and Sunday handling. MAX/MIN formulas run per shift before summing. Safety, Fatigue and Tramming columns are not separate deductions.')]
@@ -504,7 +505,7 @@ WINDOWS = ('safety_meeting', 'fatigue', 'tramming_out')
 HOUR_FIELDS = ('total_hours', 'breakdown_hours', 'planned_maintenance_hours',
                'safety_meeting_hours', 'fatigue_hours', 'tramming_out_hours',
                'availability_available', 'utilisation_available', 'working_hours',
-               'use_of_availability_available')
+               'use_of_availability_available', 'effective_working_hours')
 
 
 def merge(intervals):
@@ -555,15 +556,17 @@ def ratio(numerator, denominator):
 INDUSTRY_SHIFT_HOURS = 12.0
 
 
-def calculate_shift(working=0, breakdown=0, planned_maintenance=0):
-    """Industry calculation using a fixed 12-hour shift."""
-    shift_hours = INDUSTRY_SHIFT_HOURS
+def calculate_shift(working=0, breakdown=0, planned_maintenance=0,
+                    shift_hours=INDUSTRY_SHIFT_HOURS):
+    """Preserve recorded hours; cap Industry calculation hours per scheduled shift."""
+    shift_hours = float(shift_hours)
     working = float(working)
+    effective_working = min(working, shift_hours)
     breakdown = float(breakdown)
     planned_maintenance = float(planned_maintenance)
 
     available = shift_hours - breakdown - planned_maintenance
-    use_available = available
+    use_available = max(available, effective_working)
 
     result = dict.fromkeys(HOUR_FIELDS, 0.0)
     result.update(
@@ -571,6 +574,8 @@ def calculate_shift(working=0, breakdown=0, planned_maintenance=0):
         breakdown_hours=breakdown,
         planned_maintenance_hours=planned_maintenance,
         working_hours=working,
+        effective_working_hours=effective_working,
+        working_hours_anomaly=working > shift_hours,
         availability_available=available,
         utilisation_available=shift_hours,
         use_of_availability_available=use_available,
@@ -578,14 +583,14 @@ def calculate_shift(working=0, breakdown=0, planned_maintenance=0):
     )
 
     result["availability_percent"] = ratio(available, shift_hours)
-    result["use_of_availability_percent"] = ratio(working, use_available)
-    result["utilisation_percent"] = ratio(working, shift_hours)
+    result["use_of_availability_percent"] = ratio(effective_working, use_available)
+    result["utilisation_percent"] = ratio(effective_working, shift_hours)
 
     result["use_of_availability_inconsistent"] = (
-        working > use_available
+        result["working_hours_anomaly"]
     )
     result["utilisation_inconsistent"] = (
-        working > shift_hours
+        result["working_hours_anomaly"]
     )
 
     return result
@@ -595,16 +600,19 @@ def total_row(rows, formula='Industry Formula', isambane_basis='100% A & U'):
     result = {'asset': 'Total / Average', 'is_total_row': True,
               'formula': formula, 'isambane_basis': isambane_basis}
     for field in HOUR_FIELDS:
+        if formula != 'Industry Formula' and field == 'effective_working_hours':
+            continue
         values = [row.get(field) for row in rows]
         result[field] = None if any(v is None for v in values) else sum(values)
     result['availability_percent'] = ratio(result['availability_available'], result['total_hours'])
     result['utilisation_percent'] = ratio(result['working_hours'], result['utilisation_available'])
     if formula == 'Industry Formula':
-        result['use_of_availability_percent'] = ratio(result['working_hours'], result['use_of_availability_available'])
-        for field in ('use_of_availability_inconsistent', 'utilisation_inconsistent'):
+        result['utilisation_percent'] = ratio(result['effective_working_hours'], result['utilisation_available'])
+        result['use_of_availability_percent'] = ratio(result['effective_working_hours'], result['use_of_availability_available'])
+        for field in ('working_hours_anomaly', 'use_of_availability_inconsistent', 'utilisation_inconsistent'):
             result[field] = any(row.get(field) for row in rows)
         if result['use_of_availability_inconsistent'] or result['utilisation_inconsistent']:
-            result['performance_warning'] = 'Contains shift Working Hours exceeding a utilisation denominator; actual ratios are not capped.'
+            result['performance_warning'] = 'Contains recorded Working Hours above scheduled Shift Hours; calculation hours are capped per shift.'
     else:
         percentages = dict(availability_percentage=None if result['availability_percent'] is None else result['availability_percent'] * 100,
                            utilisation_percentage=None if result['utilisation_percent'] is None else result['utilisation_percent'] * 100)

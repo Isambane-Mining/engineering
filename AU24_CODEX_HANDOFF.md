@@ -1,3 +1,58 @@
+# Working-hours anomaly/cap fix — 8 December 2026 (current checkpoint)
+
+This checkpoint supersedes earlier formula/status statements below; those are historical.
+Branch: `juan`. LAB checkout only. Unrelated dirty changes preserved. No commit,
+push, deployment, database write, production change or service restart performed.
+
+## Implementation
+- Industry preserves raw `working_hours`; `effective_working_hours` caps each
+  shift at its scheduled timing duration (12 h for 2x12Hour, 8 h for 3x8Hour).
+- Both working-hours ratio numerators use effective hours. Use of Availability
+  denominator is MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)).
+  Caps/denominators run per shift; all weighted totals sum those results.
+- Day + Night contribute at most 24 effective hours per machine/day. Net
+  Availability and raw downtime handling remain unchanged.
+- `working_hours_anomaly`, `use_of_availability_inconsistent` and
+  `utilisation_inconsistent` propagate to machine/date/category/bottom totals.
+- Raw Working Hours and affected percentages show warning indicators with raw
+  and effective hours in tooltips, even when a parent ratio is below 100%.
+- Existing layout, colours, filters, tree structure and endpoints retained.
+  Isambane path and original Engine unchanged; no Pre-Use records modified.
+- Report README/formula help corrected. Old JS test harness expectations refreshed
+  for the existing nine filters, inline filtering and external stylesheet.
+
+## Exact files changed
+1. `engineering/engineering/report/availability_and_utilisation_engine_(24)/availability_and_utilisation_engine_(24).py`
+2. `engineering/engineering/report/availability_and_utilisation_engine_(24)/availability_and_utilisation_engine_(24).js`
+3. `engineering/engineering/report/availability_and_utilisation_engine_(24)/README.md`
+4. `tests/test_au24_engine.py`
+5. `tests/test_au24_report.cjs`
+6. `AU24_CODEX_HANDOFF.md`
+
+## Verification
+From the Engineering app root:
+- `PYTHONDONTWRITEBYTECODE=1 ../../env/bin/python -B -m unittest discover -s tests -p test_au24_engine.py -v`: **12 passed**.
+  Covers 33,163 raw / 12 effective, both ratios, Day/Night 24 h cap, weighted
+  tree totals/flags, normal readings, 8 h shifts, source preservation and original
+  Isambane weighted results at both 100% and 85% bases.
+- `PYTHONDONTWRITEBYTECODE=1 ../../env/bin/python -B tests/run_au_meter_hours_tests.py`: **16 passed**
+  (original Engine, month end, daily/weekly downstream and style regressions).
+- `node --test tests/test_au24_report.cjs tests/test_au_month_end_formatter.cjs`: **7 passed**.
+- Canonical report JS `node --check`: **passed**. Report/test Python compile: **passed**.
+- AST comparison to HEAD: Isambane builder/mapping, tree builder, source readers
+  and filtered endpoints unchanged. Original Engine diff empty.
+- Initial tests reproduced the missing cap/MAX-MIN floor. Stale JS harness
+  expectations and its missing window stub were corrected; final runs are green.
+
+## Runtime limitation / next step
+No live browser acceptance or running-worker freshness check was performed for
+this change. Existing preloaded LAB web workers may still execute the prior
+controller until an approved reload. Do not restart services without separate
+approval. Source and database-free integration/formatter verification are complete.
+No schema changes or migrations are required.
+
+---
+
 > **Current status — final formula/visual refinements complete:** corrected daily Industry MAX/MIN denominator, 12-column layout, Day/Night colours and concise popups implemented and verified on actual LAB after explicit user-approved LAB-only reload. See **Final formula/visual acceptance** at the end. Earlier checkpoints are historical.
 
 # AU24 implementation checkpoint — 18 November 2026
