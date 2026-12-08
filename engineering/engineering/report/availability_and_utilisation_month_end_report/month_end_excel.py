@@ -940,6 +940,7 @@ def normalize_export_options(options=None):
 
     defaults = {
         "below_target": 81,
+        "below_utilization_target": 80,
         "daily_target": 100,
         "delay_limit": 5,
         "classification_limit": 5,
@@ -1214,6 +1215,9 @@ def format_month_end_workbook(workbook):
 
     apply_machine_scope_colours(workbook)
     format_main_summary_headings(workbook.worksheets[0])
+    append_utilization_sheet(workbook)
+    apply_excel_au_formulas(workbook)
+    append_working_delay_references(workbook)
     return workbook
 
 
@@ -1571,4 +1575,497 @@ def extend_native_workbook(
 
         main.cell(number, 1).value = title
 
+
+
+    workbook._utilization_export = (
+        normalize_export_options(options),
+        list(data.result)
+    )
     return workbook
+
+
+# BELOW UTILIZATION EXPORT V2
+
+def append_utilization_sheet(workbook):
+    from copy import copy
+    from decimal import Decimal
+    from openpyxl.styles import PatternFill
+
+    options, rows = workbook._utilization_export
+    target = options["below_utilization_target"]
+
+    main = workbook.worksheets[0]
+
+    headers = {
+        c.value: c.column for c in main[1]
+    }
+
+    columns = [
+        ("Asset Name", "Asset Name", 18),
+        ("Util (%)", "Utilization (%)", 20),
+        ("Work Hrs", "Work Hrs", 16),
+        ("Avail Hrs", "Available Hours (Capped)", 25),
+        ("Avail (%)", "Availability (%)", 18),
+        ("Breakdown Reason", "Breakdown Reason", 24),
+        ("Planned Maintenance Reason",
+         "Planned Maintenance Reason", 28),
+        ("Machine Scope", "Machine Scope", 22),
+    ]
+
+    sheet = workbook.create_sheet(
+        f"Below {target:g}% Utilization"
+    )
+
+    sheet["A1"] = sheet.title
+    sheet["A1"]._style = copy(
+        workbook.worksheets[1]["A1"]._style
+    )
+
+    sheet.merge_cells("A1:H1")
+    sheet.row_dimensions[1].height = 30
+
+    for col, (old, new, width) in enumerate(columns, 1):
+        cell = sheet.cell(3, col, new)
+        cell._style = copy(main.cell(1, headers[old])._style)
+        sheet.column_dimensions[cell.column_letter].width = width
+
+    sheet.row_dimensions[3].height = 36
+
+    selected = []
+
+    for row_number, row in enumerate(rows, 2):
+        scope = main.cell(
+            row_number, headers["Machine Scope"]
+        ).value
+
+        if scope not in ("Production", "Swing/Spare"):
+            continue
+
+        value = row.get("util_percent")
+
+        if value is None or value == "":
+            continue
+
+        value = Decimal(str(value))
+
+        if not value.is_finite():
+            raise ValueError("Invalid utilization")
+
+        if value < Decimal(str(target)):
+            selected.append((scope, value, row_number))
+
+    selected.sort(key=lambda item: (
+        item[0] != "Production", item[1], item[2]
+    ))
+
+    for number, (_, _, source_row) in enumerate(selected, 4):
+
+        for col, (old, new, width) in enumerate(columns, 1):
+            original = main.cell(source_row, headers[old])
+            cell = sheet.cell(number, col)
+
+            cell.value = original.value
+            cell.data_type = original.data_type
+            cell._style = copy(original._style)
+
+            if original.hyperlink:
+                cell.hyperlink = copy(original.hyperlink)
+
+        cell = sheet.cell(number, 2)
+        cell.fill = PatternFill("solid", fgColor="FCE8E6")
+
+        font = copy(cell.font)
+        font.bold = True
+        font.color = "A61C1C"
+        cell.font = font
+
+        sheet.row_dimensions[number].height = 24
+
+    sheet.freeze_panes = "B4"
+    sheet.sheet_view.showGridLines = False
+    sheet.page_setup.orientation = "landscape"
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = "1:3"
+
+    workbook.move_sheet(
+        sheet, offset=2 - workbook.index(sheet)
+    )
+
+    # Rename only the requested main report headings.
+    for old, new in (
+        ("Avail Hrs", "Available Hours (Capped)"),
+        ("Avail Hrs Above 100", "Available Hrs (Not Capped)")
+    ):
+        cell = main.cell(1, headers[old])
+        cell.value = new
+        main.column_dimensions[cell.column_letter].width = 24
+
+    main.row_dimensions[1].height = 36
+
+
+# EXCEL DIRECT HOURS FORMULAS V2
+
+
+def apply_excel_au_formulas(workbook):
+    apply_excel_summary_hours(workbook)
+    from openpyxl.utils import get_column_letter
+
+    main = workbook.worksheets[0]
+
+    _, rows = workbook._utilization_export
+
+    headers = {c.value: c.column for c in main[1]}
+
+    required = get_column_letter(headers["Req Hrs"])
+    work = get_column_letter(headers["Work Hrs"])
+
+    capped = get_column_letter(
+        headers["Available Hours (Capped)"]
+    )
+
+    uncapped = get_column_letter(
+        headers["Available Hrs (Not Capped)"]
+    )
+
+    for number, row in enumerate(rows, 2):
+
+        if not (
+            row.get("asset_name")
+            or row.get("is_scope_total")
+        ):
+            continue
+
+        availability = main.cell(
+            number, headers["Avail (%)"]
+        )
+
+        utilization = main.cell(
+            number, headers["Util (%)"]
+        )
+
+        availability.value = (
+            f"=IFERROR({uncapped}{number}/"
+            f"{required}{number}*100,0)"
+        )
+
+        utilization.value = (
+            f"=IFERROR({work}{number}/"
+            f"{capped}{number}*100,0)"
+        )
+
+        availability.number_format = '0.00"%"'
+        utilization.number_format = '0.00"%"'
+
+    workbook.calculation.calcMode = "auto"
+    workbook.calculation.fullCalcOnLoad = True
+    workbook.calculation.forceFullCalc = True
+
+
+# EXCEL SUMMARY HOURS FORMULAS V1
+
+def apply_excel_summary_hours(workbook):
+    from openpyxl.utils import get_column_letter
+
+    main = workbook.worksheets[0]
+    _, rows = workbook._utilization_export
+
+    headers = {c.value: c.column for c in main[1]}
+
+    fields = (
+        "Req Hrs",
+        "Work Hrs",
+        "Available Hours (Capped)",
+        "Available Hrs (Not Capped)",
+        "Mechanical Downtime",
+    )
+
+    groups = {}
+
+    for number, row in enumerate(rows, 2):
+
+        category = row.get("asset_category")
+
+        group = groups.setdefault(category, {
+            "Production": [],
+            "Swing/Spare": [],
+            "totals": {},
+        })
+
+        if row.get("is_scope_total"):
+            scope = row.get("summary_scope")
+
+            if scope in group["totals"]:
+                raise ValueError("Duplicate summary scope")
+
+            group["totals"][scope] = number
+
+        elif row.get("asset_name"):
+
+            scope = main.cell(
+                number, headers["Machine Scope"]
+            ).value
+
+            if scope not in ("Production", "Swing/Spare"):
+                raise ValueError("Unknown machine scope")
+
+            group[scope].append(number)
+
+    def ranges(numbers, letter):
+        if not numbers:
+            return ""
+
+        result = []
+        start = end = numbers[0]
+
+        for number in numbers[1:]:
+            if number == end + 1:
+                end = number
+            else:
+                result.append(
+                    f"{letter}{start}:{letter}{end}"
+                    if start != end else f"{letter}{start}"
+                )
+                start = end = number
+
+        result.append(
+            f"{letter}{start}:{letter}{end}"
+            if start != end else f"{letter}{start}"
+        )
+
+        return ",".join(result)
+
+    for group in groups.values():
+
+        totals = group["totals"]
+
+        for heading in fields:
+
+            column = headers[heading]
+            letter = get_column_letter(column)
+
+            for scope, machine_scope in (
+                ("production", "Production"),
+                ("spare", "Swing/Spare"),
+            ):
+                if scope not in totals:
+                    continue
+
+                references = ranges(
+                    group[machine_scope], letter
+                )
+
+                main.cell(
+                    totals[scope], column
+                ).value = (
+                    f"=SUM({references})"
+                    if references else "=0"
+                )
+
+            if "overall" in totals:
+
+                references = []
+
+                for scope, machine_scope in (
+                    ("production", "Production"),
+                    ("spare", "Swing/Spare"),
+                ):
+                    if scope in totals:
+                        references.append(
+                            f"{letter}{totals[scope]}"
+                        )
+                    elif group[machine_scope]:
+                        references.append(
+                            ranges(
+                                group[machine_scope],
+                                letter
+                            )
+                        )
+
+                main.cell(
+                    totals["overall"], column
+                ).value = (
+                    "=SUM(" + ",".join(references) + ")"
+                    if references else "=0"
+                )
+
+
+# WORKING DELAY VIEW LINKS V2
+
+def append_working_delay_references(workbook):
+    from openpyxl.styles import (
+        Font, Alignment, Border, Side, PatternFill
+    )
+
+    main = workbook.worksheets[0]
+    refs = workbook["View References"]
+
+    _, rows = workbook._utilization_export
+
+    headers = {c.value: c.column for c in main[1]}
+
+    delay_col = headers["Other Delay Reason"]
+    asset_col = headers["Asset Name"]
+    scope_col = headers["Machine Scope"]
+
+    ref_row = refs.max_row + 3
+
+    side = Side(style="thin", color="B4C6E7")
+
+    border = Border(
+        left=side, right=side,
+        top=side, bottom=side
+    )
+
+    for number, row in enumerate(rows, 2):
+
+        asset = row.get("asset_name")
+
+        if not asset or row.get("is_scope_total"):
+            continue
+
+        asset = asset.strip()
+
+        assert str(
+            main.cell(number, asset_col).value or ""
+        ).strip() == asset
+
+        scope = main.cell(number, scope_col).value
+
+        assert scope in ("Production", "Swing/Spare")
+
+        original = main.cell(number, delay_col)
+        text = str(original.value or "").strip()
+
+        entries = []
+
+        for detail in (
+            row.get("other_delay_reason_details") or []
+        ):
+            reason = str(
+                detail.get("reason") or ""
+            ).strip()
+
+            if reason:
+                entries.append((
+                    detail.get("date") or "",
+                    reason
+                ))
+
+        combined = "\n".join(
+            reason for _, reason in entries
+        )
+
+        if text and " ".join(text.split()) != " ".join(
+            combined.split()
+        ):
+            entries.append(("", text))
+
+        if not entries:
+            continue
+
+        _excel_text(
+            refs.cell(ref_row, 1),
+            f"{asset} - {scope} - Working Delay Reasons"
+        )
+
+        refs.merge_cells(
+            start_row=ref_row,
+            start_column=1,
+            end_row=ref_row,
+            end_column=7
+        )
+
+        title = refs.cell(ref_row, 1)
+
+        title.font = Font(
+            bold=True, size=14, color="FFFFFF"
+        )
+
+        title.fill = PatternFill(
+            "solid", fgColor="203864"
+        )
+
+        title.alignment = Alignment(vertical="center")
+
+        refs.row_dimensions[ref_row].height = 28
+
+        _excel_link(
+            refs.cell(ref_row + 1, 1),
+            main,
+            f"A{number}",
+            "Back to Report"
+        )
+
+        _excel_link(original, refs, f"A{ref_row}")
+
+        header = ref_row + 3
+
+        _excel_header(
+            refs, header,
+            ["Date", "Fleet Number", "Working Delay Reason"]
+        )
+
+        refs.merge_cells(
+            start_row=header,
+            start_column=3,
+            end_row=header,
+            end_column=7
+        )
+
+        current = ref_row + 4
+
+        for date, reason in entries:
+
+            _excel_text(
+                refs.cell(current, 1),
+                str(date)[:10]
+            )
+
+            _excel_text(
+                refs.cell(current, 2), asset
+            )
+
+            _excel_text(
+                refs.cell(current, 3), reason
+            )
+
+            refs.merge_cells(
+                start_row=current,
+                start_column=3,
+                end_row=current,
+                end_column=7
+            )
+
+            for col in range(1, 8):
+
+                cell = refs.cell(current, col)
+                cell.border = border
+
+                cell.fill = PatternFill(
+                    "solid",
+                    fgColor=(
+                        "F0F4FA"
+                        if current % 2 == 0
+                        else "FFFFFF"
+                    )
+                )
+
+                cell.alignment = Alignment(
+                    vertical="top",
+                    wrap_text=True
+                )
+
+            line_count = sum(
+                max(1, (len(line) + 119) // 120)
+                for line in reason.splitlines()
+            )
+
+            refs.row_dimensions[current].height = min(
+                400, max(25, line_count * 16 + 8)
+            )
+
+            current += 1
+
+        ref_row = current + 3

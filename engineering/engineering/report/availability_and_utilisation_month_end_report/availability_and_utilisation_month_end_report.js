@@ -126,6 +126,13 @@ frappe.query_reports["Availability and Utilisation Month End Report"] = {
                                     reqd: 1
                                 },
                                 {
+                                    fieldname: "below_utilization_target",
+                                    label: __("Below Utilization (%)"),
+                                    fieldtype: "Float",
+                                    default: 80,
+                                    reqd: 1
+                                },
+                                {
                                     fieldname: "daily_target",
                                     label: __("Daily Availability Target (%)"),
                                     fieldtype: "Float",
