@@ -5012,16 +5012,6 @@ import frappe
 @frappe.whitelist(methods=["POST"])
 def download_enhanced_excel(filters, options=None):
     from io import BytesIO
-    from frappe.utils import cint
-
-    # Enable only after site-specific security acceptance.
-    if not cint(frappe.conf.get(
-        "au_month_end_enhanced_excel_enabled", 0
-    )):
-        frappe.throw(
-            "Enhanced Excel export is not enabled for this site",
-            frappe.PermissionError,
-        )
 
     if isinstance(filters, str):
         filters = frappe.parse_json(filters)
