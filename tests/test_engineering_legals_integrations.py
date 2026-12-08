@@ -55,6 +55,15 @@ class TestCaptureIntegrations(TestCase):
                 EngineeringLegals.validate(doc)
 
     def test_direct_supplier_own_historical_legal_keeps_stored_expiry(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         before = SimpleNamespace(**values(expiry_date="2026-07-31"))
         doc = SimpleNamespace(
             **values(expiry_date="2099-01-01"), get_doc_before_save=lambda: before
@@ -91,6 +100,15 @@ class TestCaptureIntegrations(TestCase):
     def test_import_insert_attachment_save_keeps_server_expiry_and_duplicate_contract(
         self,
     ):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         data = {
             "site": "Gwab",
             "sections": "PDS",
@@ -150,6 +168,15 @@ class TestCaptureIntegrations(TestCase):
             )
 
     def test_draft_rejects_posted_expiry_and_uses_configured_rules(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         doc = SimpleNamespace(
             **values(expiry_date="2099-01-01"),
             portal_user="supplier@example.invalid",
@@ -267,6 +294,15 @@ class TestCaptureIntegrations(TestCase):
             supplier_list.send_engineering_legals()
 
     def test_unrelated_save_has_no_queue_or_notification_side_effect(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         old = SimpleNamespace(**values(expiry_date="2026-07-31"))
         doc = SimpleNamespace(
             **values(expiry_date="2026-07-31"),

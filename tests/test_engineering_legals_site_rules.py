@@ -82,6 +82,15 @@ class TestSiteRules(TestCase):
             )
 
     def test_controller_preserves_historical_expiry_and_hsec_contract(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         from engineering.engineering.doctype.engineering_legals.engineering_legals import (
             EngineeringLegals,
         )

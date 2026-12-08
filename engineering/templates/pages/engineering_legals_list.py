@@ -147,6 +147,15 @@ def send_engineering_legals():
             source_file = frappe.get_doc("File", source_name)
             source_file.check_permission("read")
 
+            if (
+                not source_file.is_private
+                or source_file.file_url != draft.attach_paper
+                or not (source_file.file_url or "").startswith("/private/files/")
+            ):
+                frappe.throw(
+                    _("Engineering Legals requires a private attachment.")
+                )
+
             if source_file.is_remote_file or not source_file.exists_on_disk():
                 frappe.throw(
                     _("The supplier attachment is not an available local file.")
@@ -179,6 +188,14 @@ def send_engineering_legals():
             if not frappe.db.exists("File", filters):
                 frappe.throw(
                     _("Engineering Legals attachment linkage could not be verified.")
+                )
+
+        if source_file:
+            private_filters = dict(filters, is_private=1)
+
+            if not frappe.db.exists("File", private_filters):
+                frappe.throw(
+                    _("Private Engineering Legals attachment linkage could not be verified.")
                 )
 
         draft.db_set("sent_to_erp", 1)

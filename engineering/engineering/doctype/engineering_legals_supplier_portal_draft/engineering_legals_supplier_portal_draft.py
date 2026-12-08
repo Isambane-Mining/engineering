@@ -18,6 +18,20 @@ class EngineeringLegalssupplierPortalDraft(Document):
             if before and before.sent_to_erp:
                 raise frappe.PermissionError("Sent supplier drafts cannot be edited.")
         authorize_capture(self)
+
+        from engineering.controllers.engineering_legals_attachments import (
+            validate_private_attachment,
+        )
+
+        validate_private_attachment(self)
         result = calculate(self)
         for field in ("expiry_date", "start_date", "vehicle_type", "lifting_type", "brake_wear_type"):
             setattr(self, field, result[field])
+
+
+    def on_update(self):
+        from engineering.controllers.engineering_legals_attachments import (
+            ensure_private_attachment_linkage,
+        )
+
+        ensure_private_attachment_linkage(self)

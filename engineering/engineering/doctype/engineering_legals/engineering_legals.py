@@ -96,6 +96,11 @@ class EngineeringLegals(Document):
     """Controller for Engineering Legals DocType."""
 
     def on_update(self):
+        from engineering.controllers.engineering_legals_attachments import (
+            ensure_private_attachment_linkage,
+        )
+
+        ensure_private_attachment_linkage(self)
         sync_engineering_legals_from_doc(self, "on_update")
 
     def validate(self):
@@ -107,6 +112,11 @@ class EngineeringLegals(Document):
             if before:
                 # Reassigning another supplier's record to an owned asset must not grant access.
                 authorize_capture(before)
+        from engineering.controllers.engineering_legals_attachments import (
+            validate_private_attachment,
+        )
+
+        validate_private_attachment(self)
         apply_document_rules(self)
         section = (self.sections or "").strip()
 
@@ -216,14 +226,45 @@ def move_engineering_legal_file_to_folder(doc: Document):
             raise
 
 
-def _safe_sharepoint_status_update(docname: str, values: dict):
+class SharePointVersionChanged(Exception):
+    """The synchronization job no longer represents the current document."""
+
+
+def _sharepoint_version(doc):
+    from frappe.utils import get_datetime
+
+    return (
+        get_datetime(doc.modified) if doc.modified else None,
+        doc.attach_paper,
+    )
+
+
+def _assert_sharepoint_version(docname, expected_version):
+    current = frappe.db.get_value(
+        "Engineering Legals",
+        docname,
+        ["modified", "attach_paper"],
+        as_dict=True,
+        for_update=True,
+    )
+
+    if not current or _sharepoint_version(current) != expected_version:
+        raise SharePointVersionChanged(docname)
+
+
+def _safe_sharepoint_status_update(
+    docname, values, expected_version
+):
     for attempt in range(3):
         try:
+            _assert_sharepoint_version(
+                docname, expected_version
+            )
+
             frappe.db.sql(
                 """
                 UPDATE `tabEngineering Legals`
-                SET
-                    sharepoint_synced = %s,
+                SET sharepoint_synced = %s,
                     sharepoint_synced_at = %s,
                     sharepoint_sync_error = %s
                 WHERE name = %s
@@ -235,10 +276,17 @@ def _safe_sharepoint_status_update(docname: str, values: dict):
                     docname,
                 ),
             )
+
             frappe.db.commit()
             return
+
+        except SharePointVersionChanged:
+            frappe.db.rollback()
+            raise
+
         except Exception:
             frappe.db.rollback()
+
             if attempt < 2:
                 time.sleep(0.5)
                 continue
@@ -247,9 +295,12 @@ def _safe_sharepoint_status_update(docname: str, values: dict):
                 title="Engineering Legals SharePoint status update failed",
                 message=frappe.get_traceback(),
             )
+            raise
 
 
-def _mark_sharepoint_sync_success(docname: str):
+def _mark_sharepoint_sync_success(
+    docname, expected_version
+):
     _safe_sharepoint_status_update(
         docname,
         {
@@ -257,17 +308,23 @@ def _mark_sharepoint_sync_success(docname: str):
             "sharepoint_synced_at": now(),
             "sharepoint_sync_error": None,
         },
+        expected_version,
     )
 
 
-def _mark_sharepoint_sync_failure(docname: str, error_message: str):
+def _mark_sharepoint_sync_failure(
+    docname, expected_version, error_message
+):
     _safe_sharepoint_status_update(
         docname,
         {
             "sharepoint_synced": 0,
             "sharepoint_synced_at": None,
-            "sharepoint_sync_error": (error_message or "")[:1400],
+            "sharepoint_sync_error": (
+                error_message or ""
+            )[:1400],
         },
+        expected_version,
     )
 
 
@@ -607,7 +664,65 @@ def sync_engineering_legals_from_doc(doc, method=None):
         )
 
 
-def run_engineering_legals_sharepoint_sync(docname: str):
+def _queue_sharepoint_concurrency_retry(docname, lock_attempt=0):
+    frappe.enqueue(
+        "engineering.engineering.doctype.engineering_legals."
+        "engineering_legals.run_engineering_legals_sharepoint_sync",
+        queue="short",
+        timeout=300,
+        enqueue_after_commit=False,
+        docname=docname,
+        lock_attempt=lock_attempt,
+    )
+
+
+def run_engineering_legals_sharepoint_sync(
+    docname: str, lock_attempt: int = 0
+):
+    if not docname:
+        return
+
+    cache = frappe.cache
+
+    key = cache.make_key(
+        f"engineering-legals-sharepoint:{docname}"
+    )
+
+    lock = cache.lock(
+        key,
+        timeout=600,
+        blocking_timeout=30,
+    )
+
+    if not lock.acquire():
+        if lock_attempt >= 20:
+            raise RuntimeError(
+                "Engineering Legals SharePoint lock retry limit reached."
+            )
+
+        _queue_sharepoint_concurrency_retry(
+            docname, lock_attempt + 1
+        )
+        return
+
+    retry_latest = False
+
+    try:
+        _run_engineering_legals_sharepoint_sync(docname)
+
+    except SharePointVersionChanged:
+        frappe.db.rollback()
+        retry_latest = True
+
+    finally:
+        lock.release()
+
+    if retry_latest:
+        _queue_sharepoint_concurrency_retry(docname)
+
+
+def _run_engineering_legals_sharepoint_sync(docname: str):
+    expected_version = None
     try:
         if not docname:
             return
@@ -616,9 +731,10 @@ def run_engineering_legals_sharepoint_sync(docname: str):
             return
 
         doc = frappe.get_doc("Engineering Legals", docname)
+        expected_version = _sharepoint_version(doc)
 
         if not getattr(doc, "attach_paper", None):
-            _mark_sharepoint_sync_failure(docname, "Attach Paper is empty.")
+            _mark_sharepoint_sync_failure(docname, expected_version, "Attach Paper is empty.")
             return
 
         file_row = frappe.get_value(
@@ -635,13 +751,136 @@ def run_engineering_legals_sharepoint_sync(docname: str):
         )
 
         if not file_row:
-            _mark_sharepoint_sync_failure(docname, "No File row found for attached document.")
-            return
+            # Preserve the original attachment recovery workaround,
+            # but never replace an existing attachment blindly.
+            candidates = frappe.get_all(
+                "File",
+                filters={
+                    "attached_to_doctype": doc.doctype,
+                    "attached_to_name": doc.name,
+                    "is_folder": 0,
+                },
+                fields=["name", "file_url", "attached_to_field"],
+                order_by="creation desc",
+            )
+
+            candidates = [
+                row for row in candidates
+                if row.file_url
+                and row.attached_to_field in (None, "", "attach_paper")
+            ]
+
+            if not candidates:
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "No File row found for attached document.",
+                )
+                return
+
+            if len({row.file_url for row in candidates}) != 1:
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "Conflicting attachment references require review.",
+                )
+                return
+
+            if frappe.db.exists(
+                "File",
+                {"file_url": doc.attach_paper, "is_folder": 0},
+            ):
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "Existing attachment has no matching File linkage.",
+                )
+                return
+
+            # Do not overwrite an existing physical attachment
+            # simply because its File metadata is missing.
+            from pathlib import Path
+            from urllib.parse import unquote
+
+            requested_url = unquote(doc.attach_paper)
+
+            if requested_url.startswith("/private/files/"):
+                root = Path(
+                    frappe.get_site_path("private", "files")
+                ).resolve()
+                relative = requested_url[len("/private/files/"):]
+            elif requested_url.startswith("/files/"):
+                root = Path(
+                    frappe.get_site_path("public", "files")
+                ).resolve()
+                relative = requested_url[len("/files/"):]
+            else:
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "Unsupported attachment URL requires review.",
+                )
+                return
+
+            requested_path = (root / relative).resolve()
+
+            if not requested_path.is_relative_to(root):
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "Invalid attachment path.",
+                )
+                return
+
+            try:
+                requested_path.stat()
+            except FileNotFoundError:
+                pass
+            else:
+                _mark_sharepoint_sync_failure(
+                    docname, expected_version,
+                    "Original physical attachment exists without linkage.",
+                )
+                return
+
+            file_row = candidates[0]
 
         file_doc = frappe.get_doc("File", file_row.name)
 
+        if (
+            not file_doc.is_private
+            or not (file_doc.file_url or "").startswith("/private/files/")
+        ):
+            _mark_sharepoint_sync_failure(
+                docname, expected_version,
+                "Engineering Legals requires a private attachment.",
+            )
+            return
+
+        if file_doc.is_remote_file or not file_doc.exists_on_disk():
+            _mark_sharepoint_sync_failure(
+                docname, expected_version,
+                "The physical attachment is unavailable.",
+            )
+            return
+
+        # Retain the original DocType recovery functionality
+        # only after validating the replacement attachment.
+        # Lock briefly and verify the version before any recovery.
+        _assert_sharepoint_version(docname, expected_version)
+
+        if doc.attach_paper != file_doc.file_url:
+            frappe.db.set_value(
+                "Engineering Legals",
+                docname,
+                "attach_paper",
+                file_doc.file_url,
+                update_modified=False,
+            )
+
+            doc.attach_paper = file_doc.file_url
+            expected_version = _sharepoint_version(doc)
+
+        # Release the database row lock before external network requests.
+        frappe.db.commit()
+
         upload_engineering_legals_to_sharepoint(doc, source_file_doc=file_doc)
-        _mark_sharepoint_sync_success(docname)
+        _mark_sharepoint_sync_success(docname, expected_version)
         record_sharepoint_status(f"Engineering Legals {docname}")
 
         try:
@@ -652,8 +891,17 @@ def run_engineering_legals_sharepoint_sync(docname: str):
                 message=frappe.get_traceback(),
             )
 
+    except SharePointVersionChanged:
+        frappe.db.rollback()
+        raise
+
     except Exception as e:
-        _mark_sharepoint_sync_failure(docname, frappe.get_traceback())
+        frappe.db.rollback()
+
+        if expected_version is None:
+            raise
+
+        _mark_sharepoint_sync_failure(docname, expected_version, frappe.get_traceback())
         record_sharepoint_status(f"Engineering Legals {docname}", error=str(e) or type(e).__name__)
         frappe.log_error(
             title="Engineering Legals background SharePoint sync failed",

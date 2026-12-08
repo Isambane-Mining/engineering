@@ -30,6 +30,7 @@ class TestSupplierTransfer(unittest.TestCase):
 
         self.file = MagicMock()
         self.file.file_url = self.draft.attach_paper
+        self.file.is_private = 1
         self.file.is_remote_file = False
         self.file.exists_on_disk.return_value = True
         self.file.create_attachment_copy.return_value = self.file
@@ -79,7 +80,7 @@ class TestSupplierTransfer(unittest.TestCase):
         self.db.get_value.side_effect = [
             0, "TEST-FILE"
         ]
-        self.db.exists.side_effect = [False, True]
+        self.db.exists.side_effect = [False, True, True]
 
         result = self.execute_transfer()
 
@@ -102,6 +103,42 @@ class TestSupplierTransfer(unittest.TestCase):
             self.db.get_value.call_args_list[0]
             .kwargs["for_update"]
         )
+
+    def test_public_source_rejected(self):
+        self.file.is_private = 0
+        self.db.get_value.side_effect = [0, "TEST-FILE"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.execute_transfer()
+
+        self.erp.insert.assert_not_called()
+        self.file.create_attachment_copy.assert_not_called()
+        self.draft.db_set.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_public_url_rejected(self):
+        self.draft.attach_paper = "/files/public.pdf"
+        self.file.file_url = self.draft.attach_paper
+        self.db.get_value.side_effect = [0, "TEST-FILE"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.execute_transfer()
+
+        self.erp.insert.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_destination_privacy_required(self):
+        self.db.get_value.side_effect = [0, "TEST-FILE"]
+        self.db.exists.side_effect = [False, True, False]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.execute_transfer()
+
+        filters = self.db.exists.call_args.args[1]
+        self.assertEqual(filters["is_private"], 1)
+
+        self.draft.db_set.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def test_existing_linkage_not_duplicated(self):
         self.db.get_value.side_effect = [
