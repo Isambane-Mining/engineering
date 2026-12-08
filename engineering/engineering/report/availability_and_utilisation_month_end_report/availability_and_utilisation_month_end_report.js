@@ -115,7 +115,7 @@ frappe.query_reports["Availability and Utilisation Month End Report"] = {
                             const url =
                                 "/api/method/engineering.engineering.report." +
                                 "availability_and_utilisation_month_end_report." +
-                                "month_end_excel.download_enhanced_excel";
+                                "availability_and_utilisation_month_end_report.download_enhanced_excel";
 
                             frappe.prompt([
                                 {
