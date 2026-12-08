@@ -42,7 +42,22 @@ Stop on any failed validation or unexpected migration state.
 Shared-hash plans must be refreshed when related attachment
 groups change.
 
-Bulk execution requires further implementation and acceptance.
+Independent native bulk execution is supported.
+
+Use a fresh approved batch manifest, distinct content hashes,
+non-overlapping attachment references, verified database backup
+and exact physical attachment backups.
+
+Perform consolidated reference preflight during isolated
+maintenance and revalidate each group immediately before execution.
+
+Each group commits independently. Stop on the first failure.
+Previously committed groups remain committed.
+
+Reconcile execution journals and actual physical and database
+state before preparing any replacement batch.
+
+Shared-hash and isolated migrations require separate planning.
 
 ## Recovery
 

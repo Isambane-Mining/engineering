@@ -97,6 +97,19 @@ def execute_one(
             "Migration plan has changed. Fresh approval required."
         )
 
+
+    return _execute_prepared(
+        mode, url, expected_site, approved_digest,
+        backup_reference, journal_dir, prepared,
+    )
+
+
+def _execute_prepared(
+    mode, url, expected_site, approved_digest,
+    backup_reference, journal_dir, prepared,
+):
+    _require_administrator()
+
     plan = prepared["plan"]
 
     directory = Path(journal_dir).resolve(strict=True)
@@ -204,3 +217,310 @@ def execute_one(
                 })
 
             raise
+
+
+
+
+def _validate_native_batch(batch, expected_site, approved_digest):
+
+    payload = dict(batch)
+    supplied_digest = payload.pop("batch_digest", None)
+
+    calculated = hashlib.sha256(json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode()).hexdigest()
+
+    if not (
+        calculated == supplied_digest == approved_digest
+    ):
+        frappe.throw("Batch approval digest mismatch.")
+
+    if (
+        batch.get("pull_request") != 180
+        or batch.get("site") != expected_site
+        or batch.get("approved") is not False
+        or batch.get("execution_enabled") is not False
+    ):
+        frappe.throw("Invalid batch approval manifest.")
+
+    entries = batch.get("entries", [])
+
+    if not entries:
+        frappe.throw("Empty migration batch.")
+
+    hashes = set()
+    urls = set()
+    references = set()
+    files = set()
+
+    for row in entries:
+
+        if row.get("mode") != "native":
+            frappe.throw("Native migration groups only.")
+
+        plan = row["plan"]
+
+        if plan["site"] != expected_site:
+            frappe.throw("Attachment site mismatch.")
+
+        if _plan_digest("native", plan) != row["approval_digest"]:
+            frappe.throw("Individual approval digest mismatch.")
+
+        content_hash = plan["content_hash"].lower()
+
+        if content_hash in hashes:
+            frappe.throw("Repeated content hash.")
+
+        hashes.add(content_hash)
+
+        for url in (plan["url"], plan["private_url"]):
+
+            normalized = preflight._normalize_url(url)
+
+            if not normalized or normalized in urls:
+                frappe.throw("Overlapping attachment URLs.")
+
+            urls.add(normalized)
+
+        for ref in plan["references"]:
+
+            identity = (ref["doctype"], ref["name"])
+
+            if identity in references:
+                frappe.throw("Overlapping document references.")
+
+            references.add(identity)
+
+        for file in plan["files"]:
+
+            if file["name"] in files:
+                frappe.throw("Overlapping File records.")
+
+            files.add(file["name"])
+
+    return entries
+
+
+def _fresh_native_plan(row):
+
+    fresh = privacy.preview_public_attachment(
+        row["plan"]["url"]
+    )
+
+    if _plan_digest("native", fresh) != row["approval_digest"]:
+        frappe.throw("Attachment plan changed.")
+
+    return fresh
+
+
+def _file_sha256(path):
+
+    digest = hashlib.sha256()
+
+    with path.open("rb") as stream:
+        for block in iter(
+            lambda: stream.read(1024 * 1024), b""
+        ):
+            digest.update(block)
+
+    return digest.hexdigest()
+
+
+def execute_native_batch(
+    batch,
+    expected_site,
+    approved_digest,
+    database_backup,
+    attachment_backups,
+    journal_dir,
+    references_verified=False,
+    maintenance_confirmed=False,
+):
+    """Execute independent native migrations in isolated maintenance.
+
+    Each group commits separately. Stop on the first failure.
+    Never retry an uncertain execution without reconciliation.
+    """
+
+    _require_administrator()
+
+    if (
+        frappe.local.site != expected_site
+        or references_verified is not True
+        or maintenance_confirmed is not True
+        or not frappe.conf.get("maintenance_mode")
+    ):
+        frappe.throw("Isolated maintenance approval required.")
+
+    database = Path(database_backup)
+
+    if (
+        not database.is_file()
+        or database.is_symlink()
+        or database.stat().st_size == 0
+    ):
+        frappe.throw("Database backup unavailable.")
+
+    entries = _validate_native_batch(
+        batch, expected_site, approved_digest
+    )
+
+    expected_urls = {
+        row["plan"]["url"] for row in entries
+    }
+
+    if set(attachment_backups) != expected_urls:
+        frappe.throw("Attachment backup inventory mismatch.")
+
+    frappe.db.rollback()
+
+    fresh_plans = [
+        _fresh_native_plan(row) for row in entries
+    ]
+
+    scan = preflight.scan_migration_references(fresh_plans)
+
+    if (
+        scan["scan_errors"]
+        or scan["unexpected_references"]
+    ):
+        frappe.throw("Consolidated reference preflight failed.")
+
+    # Verify every attachment backup before the first write.
+
+    for plan in fresh_plans:
+
+        item = attachment_backups[plan["url"]]
+        backup = Path(item["backup"])
+
+        if (
+            not backup.is_file()
+            or backup.is_symlink()
+            or backup.stat().st_size != plan["size"]
+            or _file_sha256(backup) != plan["sha256"]
+        ):
+            frappe.throw("Attachment backup integrity failed.")
+
+    frappe.db.rollback()
+
+    results = []
+
+    for index, row in enumerate(entries, start=1):
+
+        # Refresh after each independently committed group.
+
+        frappe.db.rollback()
+
+        plan = _fresh_native_plan(row)
+
+        item = attachment_backups[plan["url"]]
+
+        source, destination, private_url = privacy._paths(
+            plan["url"]
+        )
+
+        if (
+            source.stat().st_ino != item["inode"]
+            or source.stat().st_dev != item["device"]
+            or destination.exists()
+        ):
+            frappe.throw("Physical attachment state changed.")
+
+        prepared = {
+            "site": expected_site,
+            "mode": "native",
+            "plan": plan,
+            "approval_digest": row["approval_digest"],
+            "approved": False,
+        }
+
+        result = _execute_prepared(
+            mode="native",
+            url=plan["url"],
+            expected_site=expected_site,
+            approved_digest=row["approval_digest"],
+            backup_reference=(
+                str(database) + " | " + item["backup"]
+            ),
+            journal_dir=journal_dir,
+            prepared=prepared,
+        )
+
+        if (
+            source.exists()
+            or not destination.is_file()
+            or destination.stat().st_ino != item["inode"]
+            or destination.stat().st_dev != item["device"]
+            or destination.stat().st_size != plan["size"]
+            or _file_sha256(destination) != plan["sha256"]
+        ):
+            frappe.throw("Committed physical verification failed.")
+
+        for ref in plan["references"]:
+
+            value = frappe.db.get_value(
+                ref["doctype"],
+                ref["name"],
+                "attach_paper",
+            )
+
+            if value != private_url:
+                frappe.throw("Committed document reference mismatch.")
+
+        for original in plan["files"]:
+
+            current = frappe.db.get_value(
+                "File",
+                original["name"],
+                [
+                    "file_url",
+                    "is_private",
+                    "attached_to_doctype",
+                    "attached_to_name",
+                    "attached_to_field",
+                    "content_hash",
+                    "file_size",
+                ],
+                as_dict=True,
+            )
+
+            if not current or (
+                current.file_url != private_url
+                or int(current.is_private or 0) != 1
+                or current.attached_to_doctype
+                    != original["attached_to_doctype"]
+                or current.attached_to_name
+                    != original["attached_to_name"]
+                or current.attached_to_field != "attach_paper"
+                or current.content_hash != plan["content_hash"]
+                or int(current.file_size or 0) != plan["size"]
+            ):
+                frappe.throw("Committed File metadata mismatch.")
+
+        if frappe.db.exists(
+            "File", {"file_url": plan["url"]}
+        ):
+            frappe.throw("Old public File metadata remains.")
+
+        if frappe.db.count(
+            "File", {"file_url": private_url}
+        ) != len(plan["files"]):
+            frappe.throw("Private File record count mismatch.")
+
+        results.append({
+            "plan": plan,
+            "result": result,
+        })
+
+        if index % 100 == 0 or index == len(entries):
+            print(
+                f"Groups committed and verified: {index}/{len(entries)}",
+                flush=True,
+            )
+
+    frappe.db.rollback()
+
+    return results
