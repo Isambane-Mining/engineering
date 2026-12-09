@@ -45,6 +45,8 @@ def get_context(context):
     if frappe.request.method == "POST":
         _handle_post(context)
 
+    context.legals_csrf_token = frappe.sessions.get_csrf_token()
+
     context.sections_options = _get_sections_options()
     context.asset_options = _get_asset_options()
     context.site_options = supplier_sites()

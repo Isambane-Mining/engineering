@@ -154,8 +154,9 @@ of embedded links, external consumers or custom code.
 
 ### Outstanding acceptance and production controls
 
-- Normal browser-session form submission requires separate
-  acceptance; the completed HTTPS workflow checks used API tokens.
+- Normal authenticated session form submission has passed
+  server-side HTTPS acceptance. Interactive browser JavaScript
+  execution remains outside the automated acceptance scope.
 - The original first-time transfer HTTP response was not retained.
   The committed ERP record and File linkages were reconciled instead.
 - Actual SharePoint delivery requires verification against an
@@ -169,3 +170,22 @@ of embedded links, external consumers or custom code.
 - Production migration is not automatically executed by deployment.
 - Synthetic acceptance fixtures must be cleaned up after the
   outstanding acceptance checks have been completed.
+
+## Supplier portal CSRF acceptance
+
+- Initialize the CSRF token using Frappe's native session API.
+- Render the generated token in the existing Supplier portal form.
+- Preserve authentication, role restrictions and CSRF enforcement.
+- No Frappe core modifications or security bypasses are required.
+- All 168 Python regression tests passed, including five new
+  targeted CSRF regression tests.
+- Authenticated HTTPS acceptance verified the rendered token
+  against the native hashed Frappe session.
+- An invalid token returned HTTP 400 with the entire draft unchanged.
+- The equivalent valid form submission returned HTTP 301 and
+  committed the expected draft values.
+- Private attachment linkage and physical PDF integrity were preserved.
+- All 18 final session acceptance checks passed.
+- Temporary accounts were disabled and API credentials revoked.
+- Interactive browser JavaScript and actual SharePoint delivery
+  remain separate acceptance requirements.
