@@ -26,11 +26,18 @@ class GlobalReportMatrixTests(unittest.TestCase):
         self.system_timezone = 'Africa/Johannesburg'
         self.now = datetime(2026, 11, 26, 8)
         self.root = Path(engine.__file__).resolve().parents[1] / 'engineering' / 'doctype'
-        self.assets = [dict(name='IS1', location='Mine'), dict(name='IS2', location='Other')]
+        self.assets = [dict(name='IS1', location='Mine', item_code='Bell B40E'), dict(name='IS2', location='Other', item_code='Other')]
 
         self.sources['Bell Results'] = [self.row('Bell Results', name='bell-fleet', asset='IS1', model='B40E',
             fleet_snapshot_timestamp='2026-11-25 10:00:00', fetched_at='2026-11-25 12:05:00',
-            location_timestamp='2026-11-25 10:00:00', latitude=-25.1, longitude=29.2)]
+            location_timestamp='2026-11-25 10:00:00', latitude=-25.1, longitude=29.2,
+            payload=42, payload_units='tonnes', payload_timestamp='2026-11-25 10:00:00',
+            load_count=5, load_count_timestamp='2026-11-25 10:00:00',
+            fuel_remaining=75, fuel_remaining_timestamp='2026-11-25 10:00:00',
+            def_remaining=55, def_remaining_timestamp='2026-11-25 10:00:00',
+            active_regeneration_hours=0,
+            active_regeneration_hours_timestamp='2026-11-25 10:00:00',
+            idle_hours=3, idle_hours_timestamp='2026-11-25 10:00:00')]
         self.sources['Bell Operating Hours Reading'] = [
             self.row('Bell Operating Hours Reading', **reading('2026-11-24', 'Night', 100,
                 shift_end='2026-11-25 06:00:00', source_measurement_timestamp='2026-11-25 06:00:00',
@@ -63,7 +70,13 @@ class GlobalReportMatrixTests(unittest.TestCase):
                 kwargs['now'] = owner.now
                 super().__init__(*args, **kwargs)
 
-        patches = [patch.object(frappe, 'get_meta', side_effect=self.meta),
+        settings = frappe._dict(
+            machine_mappings=[frappe._dict(asset='IS1', model='B40E')]
+        )
+        settings.check_permission = lambda permission: None
+
+        patches = [patch.object(frappe, 'get_doc', return_value=settings),
+                   patch.object(frappe, 'get_meta', side_effect=self.meta),
                    patch.object(frappe, 'has_permission', return_value=True),
                    patch.object(frappe, 'get_list', side_effect=self.get_list),
                    patch.object(frappe, 'get_all', side_effect=self.get_all),
@@ -94,7 +107,7 @@ class GlobalReportMatrixTests(unittest.TestCase):
     def get_list(self, doctype, **kwargs):
         fields = kwargs['fields']
         self.assertTrue(fields and '*' not in fields, 'Report must request explicit fields')
-        allowed = {field.fieldname for field in self.meta(doctype).fields} | {'name'}
+        allowed = {field.fieldname for field in self.meta(doctype).fields} | {'name', 'modified'}
         self.assertFalse(set(fields) - allowed, f'Non-schema query fields for {doctype}')
         self.queries.append((doctype, copy.deepcopy(kwargs)))
         rows = self.assets if doctype == 'Asset' else self.sources[doctype]
@@ -102,11 +115,13 @@ class GlobalReportMatrixTests(unittest.TestCase):
         for key, value in filters.items():
             if value==['is','not set']:
                 rows=[row for row in rows if not row.get(key)]
+            elif isinstance(value, list) and len(value) == 2 and value[0] == 'in':
+                rows=[row for row in rows if row.get(key) in value[1]]
             else:
                 self.assertIsInstance(value, (str, int), 'Add explicit fake support before using complex SQL filters')
                 rows = [row for row in rows if row.get(key,0 if key=='measurement_conflict' else None) == value]
         # Returning only requested fields is essential: fixture-wide dictionaries hide missing inputs.
-        return [{field: row.get(field) for field in fields} for row in rows]
+        return [frappe._dict({field: row.get(field) for field in fields}) for row in rows]
 
     def get_all(self, doctype, **kwargs):
         self.assertEqual(doctype, 'Bell Operating Hours Schedule')
@@ -126,17 +141,17 @@ class GlobalReportMatrixTests(unittest.TestCase):
                     self.assertEqual(result['doctype'], config['doctype'])
                     self.assertTrue(result['rows'])
                     self.assertEqual({row['fleet_number'] for row in result['rows']}, {'IS1'})
-                    if oem=='KOBELCO' and dataset=='fleet':
+                    if oem in ('BELL','KOBELCO','MPI') and dataset=='fleet':
                         self.assertEqual([f['fieldname'] for f in result['fields']],
                                          ['fleet_number','model','mapping_status','site'])
                     else:
                         date_field='shift_date' if oem=='BELL' and dataset=='hours' else 'operational_date'
                         self.assertEqual({row[date_field] for row in result['rows']}, {'2026-11-25'})
-                    if not(oem=='BELL' and dataset=='hours'):
+                    if not(oem=='BELL' and dataset in ('hours', 'fleet')):
                         self.assertEqual({row['site'] for row in result['rows']}, {'Mine'})
                     self.assertNotIn('raw_xml', result['rows'][0])
                     count += 1
-        self.assertEqual(count, 15)
+        self.assertEqual(count, sum(len(datasets) for datasets in engine.DATASETS.values()))
 
     def test_each_individual_filter_and_combination_eliminates_every_dataset(self):
         filters = [dict(date_from='2027-01-01'), dict(date_to='2020-01-01'), dict(site='Missing'),
@@ -148,6 +163,14 @@ class GlobalReportMatrixTests(unittest.TestCase):
                 for selected in filters:
                     with self.subTest(oem=oem, dataset=dataset, filters=selected):
                         result = self.report(oem, dataset, **selected)
+                        if oem=='BELL' and dataset=='fleet' and set(selected).issubset(
+                            {'date_from', 'date_to', 'import_status'}
+                        ):
+                            self.assertEqual(len(result['rows']), 1)
+                            continue
+                        if oem=='MPI' and selected==dict(import_status='Failed'):
+                            self.assertEqual(len(result['rows']),1)
+                            continue
                         self.assertEqual(result['rows'], [])
                         self.assertEqual(result['summary']['machines_reporting'], 0)
                         self.assertIsNone(result['summary']['total_hours'])
@@ -243,7 +266,7 @@ class GlobalReportMatrixTests(unittest.TestCase):
         self.assertEqual(len(stale['rows']), 1)
         self.assertEqual(stale['summary']['machines_reporting'], 0)
         self.assertEqual(stale['summary']['stale_measurements'], 1)
-        self.assertEqual(self.report('MPI', 'location', import_status='Success')['rows'], [])
+        self.assertEqual(self.report('MPI', 'location', import_status='Success')['rows'], stale['rows'])
 
     def test_sunday_gap_and_ambiguous_schedule_remain_inspectable_but_not_shift_filtered(self):
         self.sources['MPI Results'][0]['position_timestamp'] = '2026-11-22 15:00:00'
@@ -253,10 +276,10 @@ class GlobalReportMatrixTests(unittest.TestCase):
                 self.schedule_rows += copy.deepcopy(self.schedule_rows)
             result = self.report('MPI', 'location')
             self.assertEqual(len(result['rows']), 1)
-            self.assertIsNone(result['rows'][0]['shift'])
-            self.assertIn('Unknown shift', result['rows'][0]['data_quality'])
+            self.assertNotIn('shift', result['rows'][0])
+            self.assertNotIn('Unknown shift', result['rows'][0]['data_quality'])
             for shift in ('Day', 'Night'):
-                self.assertEqual(self.report('MPI', 'location', shift=shift)['rows'], [])
+                self.assertEqual(self.report('MPI', 'location', shift=shift)['rows'], result['rows'])
 
     def test_unavailable_oems_have_no_source_rows_or_invented_metrics(self):
         for oem in ('CTRACK', 'CAT', 'VOLVO'):

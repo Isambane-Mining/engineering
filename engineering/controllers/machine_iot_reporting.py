@@ -1,5 +1,6 @@
 """Permission-aware report population shared by UI and XLSX; no writes."""
 from datetime import datetime, timedelta
+import json
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -9,7 +10,7 @@ from engineering.controllers.machine_iot_bell import (
 from engineering.controllers.machine_iot_report import classify_shift, filter_rows, summarize
 
 TIMESTAMPS = {
-    'BELL':dict(payload='payload_timestamp',levels='fuel_remaining_timestamp',regeneration='active_regeneration_hours_timestamp',idle='idle_hours_timestamp',fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
+    'BELL':dict(payload='payload_timestamp',loads='load_count_timestamp',levels='fuel_remaining_timestamp',regeneration='active_regeneration_hours_timestamp',idle='idle_hours_timestamp',fleet='fleet_snapshot_timestamp',hours='source_measurement_timestamp',fuel='measurement_timestamp',
                 location='location_timestamp',faults='occurred_at',source='fleet_snapshot_timestamp',fuel_events='measurement_timestamp'),
     # Snapshot dates organize history; each metric keeps its own OEM timestamp.
     'KOBELCO':dict.fromkeys(('fleet','hours','fuel','location','loads','idle','levels','source'),'snapshot_timestamp'),
@@ -19,6 +20,36 @@ CONTEXT_FIELDS = {'asset','site','shift','shift_date','shift_start','shift_end',
                   'import_status','import_failed','retrieval_status','retrieved_at','fetched_at','fleet_snapshot_timestamp','telemetry_version'}
 PUBLIC_CONTEXT = ['site','shift','operational_date','import_status','data_quality']
 CONTEXT_LABELS = dict(site='Site',shift='Shift',operational_date='Operational Date',import_status='Import Status',data_quality='Data Quality')
+
+# The inspection page intentionally excludes MPI driver and device metadata,
+# including for users who may read those fields elsewhere.
+MPI_FIELDS = {'asset', 'model', 'active', 'latitude', 'longitude', 'speed',
+              'direction', 'moving', 'parking_duration', 'zone',
+              'position_timestamp', 'current_mileage', 'initial_mileage', 'null_fields'}
+
+
+def mpi_values(source):
+    """Apply the importer's missing-value mask without losing reported zeroes."""
+    row = dict(source)
+    try:
+        nulls = json.loads(row.get('null_fields') or '[]')
+        if not isinstance(nulls, list) or any(not isinstance(f, str) for f in nulls):
+            raise ValueError('Invalid null mask')
+    except (ValueError, TypeError):
+        nulls = list(MPI_FIELDS - {'asset', 'model'})
+        row['_null_warning'] = 'Invalid missing-value metadata; measurements withheld'
+    for field in nulls:
+        if field in MPI_FIELDS and field in row:
+            row[field] = None
+    for original, field in (('moving', 'movement_duration'), ('parking_duration', 'parking_time')):
+        seconds = _number(row.get(original))
+        row[field] = None
+        if seconds is not None and seconds >= 0:
+            days, seconds = divmod(int(seconds), 86400)
+            hours, seconds = divmod(seconds, 3600)
+            minutes, seconds = divmod(seconds, 60)
+            row[field] = (f'{days}d ' if days else '') + f'{hours:02}:{minutes:02}:{seconds:02}'
+    return row
 
 
 def source_timezone(oem, dt, field, system_tz):
@@ -36,6 +67,7 @@ def source_timezone(oem, dt, field, system_tz):
 class Report:
     def __init__(self, oem, datasets, permitted_fields, filters, now=None):
         self.oem,self.datasets,self.permitted_fields,self.filters=oem,datasets,permitted_fields,filters
+        if oem=='MPI':self.filters=dict(filters,shift='',import_status='')
         self.now=local_datetime(now or datetime.now(SAST))
         self.system_tz=ZoneInfo(frappe.utils.get_system_timezone())
         self.schedules=frappe.get_all('Bell Operating Hours Schedule',
@@ -59,6 +91,8 @@ class Report:
             fields=(fields & allowed)-set().union(*(set(c['raw']) for c in datasets.values() if c['doctype']==dt))
             filters={'duplicate_of':['is','not set'],'measurement_conflict':0,'superseded_by':['is','not set']} if dt=='Bell Operating Hours Reading' else {}
             if dt=='Bell Equipment Fuel Consumption':filters={'superseded_by':['is','not set']}
+            if oem=='MPI':
+                fields=(MPI_FIELDS & allowed) | {'modified'}
             self.sources[dt]=frappe.get_list(dt,fields=['name',*sorted(fields)],filters=filters,order_by='modified desc, name desc',limit_page_length=0)
         self.asset_sites={}
         if frappe.has_permission('Asset','read') and 'location' in permitted_fields('Asset'):
@@ -73,12 +107,16 @@ class Report:
 
     def _normalize(self, source, dataset, config):
         row=dict(source);dt=config['doctype']
+        if self.oem=='MPI':
+            row=mpi_values(row)
+            row['modified']=local_datetime(row.get('modified'), self.system_tz)
         if self.oem=='KOBELCO' and (_number(row.get('telemetry_version')) or 0)>=2:
             for field in list(row):
                 if field.endswith('_available') and row[field] in (0,'0',False):
                     numeric=field[:-10]
                     if numeric in row:row[numeric]=None
         for field in list(row):
+            if self.oem=='MPI' and field=='modified':continue
             df=self.meta[dt].get_field(field)
             if df and df.fieldtype=='Datetime':row[field]=local_datetime(row[field],self._timezone(dt,field))
         row['fleet_number']=row.get('asset') or 'Unmapped'
@@ -99,7 +137,7 @@ class Report:
         if not stamp and dataset in ('fleet','source'):
             stamp=local_datetime(row.get('fetched_at') or row.get('fleet_snapshot_timestamp'))
         row['_measurement']=stamp
-        if self.oem=='KOBELCO':
+        if self.oem in ('KOBELCO','MPI'):
             row['mapping_status']=row.get('mapping_status') or ('Mapped' if row.get('asset') else 'Unmapped')
         scheduled=bool(row.get('scheduled_pull_time') and row.get('shift_date') and row.get('shift') in ('Day','Night'))
         if (dataset=='hours' or (dt=='Bell Results' and scheduled)) and row.get('shift_date'):
@@ -107,7 +145,7 @@ class Report:
         elif dataset in ('fuel','fuel_events') and scheduled:
             row['operational_date']=str(row['shift_date'])[:10]
         else:row['operational_date']=stamp.date().isoformat() if stamp else None
-        if row.get('shift') not in ('Day','Night') or (dataset in ('fuel','fuel_events') and not scheduled):
+        if self.oem!='MPI' and (row.get('shift') not in ('Day','Night') or (dataset in ('fuel','fuel_events') and not scheduled)):
             shift,day=classify_shift(stamp,row.get('site'),self.schedules,completed=dataset=='hours' and self.oem!='KOBELCO')
             row['shift']=shift
             if dataset=='hours' and self.oem!='KOBELCO' and not source.get('shift_date'):row['operational_date']=day
@@ -150,10 +188,15 @@ class Report:
         elif row['stale']:issues.append('Stale Bell measurement at expected shift boundary')
         if not stamp:issues.append('Missing source timestamp')
         if not row.get('site'):issues.append('Unknown site')
-        if not row.get('shift'):issues.append('Unknown shift')
+        if not row.get('shift') and self.oem!='MPI':issues.append('Unknown shift')
         if row['site_basis']=='Current Asset location':issues.append('Site uses current Asset location; historical site unverified')
-        if row['import_status']=='Unknown':issues.append('Import status not tracked by this source')
+        if row['import_status']=='Unknown' and self.oem!='MPI':issues.append('Import status not tracked by this source')
         if stamp and stamp>self.now:issues.append('Future source timestamp')
+        if self.oem=='MPI':
+            row['position_status']=('Missing position time' if not stamp else
+                'Future position time' if stamp>self.now else
+                'Stale position' if row['stale'] else 'Current position')
+            if row.get('_null_warning'):issues.append(row['_null_warning'])
         row['_reporting']=bool(row.get('asset') and stamp and stamp<=self.now and row['import_status']!='Failed' and self.now-stamp<=timedelta(hours=24))
         row['data_quality']='; '.join(issues) or 'OK'
         return row
@@ -326,6 +369,10 @@ class Report:
             sources=[r for r in sources if not r.get('duplicate_of') and not r.get('measurement_conflict') and not r.get('superseded_by')]
         if config['doctype']=='Bell Equipment Fuel Consumption':sources=[r for r in sources if not r.get('superseded_by')]
         rows=[self._normalize(r,dataset,config) for r in sources]
+        if self.oem == 'BELL' and dataset in ('payload', 'loads', 'idle', 'levels'):
+            from engineering.controllers.machine_iot_bell_metrics import project_bell_metrics
+            rows = project_bell_metrics(rows, dataset, self.schedules, self.now)
+            rows = [row for row in rows if row.get("_metric") in config["fields"]]
         if dataset=='hours' and self.oem!='KOBELCO':rows=self._hours(rows,config)
         # Keep full history for cumulative baselines, then constrain visible population.
         rows=filter_rows(rows,self.filters,include_status=False)
@@ -383,6 +430,8 @@ class Report:
                 messages=[row.get('data_quality'),selected.get('data_quality')]
                 row['data_quality']='; '.join(dict.fromkeys(message for message in messages if message and message!='OK')) or 'OK'
         rows=filter_rows(rows,self.filters)
+        if self.oem=='MPI':
+            rows.sort(key=lambda r:(r.get('operational_date') or '',r.get('position_timestamp') or datetime.min),reverse=True)
         if self.oem=='KOBELCO':
             rows.sort(key=lambda row:(row.get('snapshot_timestamp') or datetime.min,
                                       row.get('fetched_at') or datetime.min,row['name']),reverse=True)
@@ -414,6 +463,9 @@ class Report:
                 for field in [*config['fields'],*metric_fields,*PUBLIC_CONTEXT]:
                     if field not in columns and (field in PUBLIC_CONTEXT or field in derived or ('asset' if field=='fleet_number' else field) in permitted):columns.append(field)
                 if self.oem=='KOBELCO' and dataset=='fleet':columns=[field for field in ('fleet_number','model','mapping_status','site') if field in columns]
+                if self.oem=='MPI':
+                    columns=(['fleet_number','model','mapping_status','site'] if dataset=='fleet' else
+                             [*config['fields'],'site','operational_date','position_status','data_quality'])
         # Hours are per shift/date so global shift and status filters never mix their values.
         public=[]
         for row in rows:
@@ -524,4 +576,5 @@ class Report:
             filters=self.filters,
             **metrics,
             summary_scope='Selected OEM across all readable datasets',
+            **({'note':'MPI dates use position time. Shift and import-status classifications are not supplied by MPI; those filters do not apply.'} if self.oem=='MPI' else {}),
         )

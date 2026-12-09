@@ -3507,6 +3507,42 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 /* Kobelco drill-down uses the existing Bell table and date-band styles. */
 .mio-inspection-actions {display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px;}
+.mio-mpi-table-wrap {overflow-x:auto;}
+.mio-mpi-tree .mio-table th {white-space:normal;min-width:90px;max-width:150px;}
+
+/* MPI inspection tables share the centred Bell/Kobelco presentation. */
+.mio-shell .mio-mpi-telemetry {
+    table-layout: fixed;
+    min-width: 1000px;
+    white-space: normal;
+}
+.mio-shell .mio-mpi-telemetry td {
+    overflow-wrap: anywhere;
+}
+.mio-shell :is(.mio-mpi-fleet, .mio-mpi-telemetry) > thead > tr > th,
+.mio-shell :is(.mio-mpi-fleet, .mio-mpi-telemetry) > tbody > tr > td {
+    text-align: center;
+    vertical-align: middle;
+    padding: 10px 9px;
+}
+.mio-shell :is(.mio-mpi-fleet, .mio-mpi-telemetry) > thead > tr > th + th,
+.mio-shell :is(.mio-mpi-fleet, .mio-mpi-telemetry) > tbody > tr > td + td {
+    border-left: 1px solid var(--border-color, #dfe2e5);
+}
+.mio-shell .mio-mpi-telemetry .mio-mpi-status {
+    width: 190px;
+    min-width: 190px;
+    max-width: none;
+    white-space: normal;
+}
+.mio-shell .mio-mpi-status .indicator-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 24px;
+    white-space: normal;
+    line-height: 1.3;
+}
 .mio-kobelco-daily > tbody > tr[data-kobelco-daily] {background:var(--card-bg);}
 .mio-kobelco-daily > tbody > tr.mio-kobelco-striped {background:var(--control-bg);}
 .mio-kobelco-daily > tbody > tr[data-kobelco-daily]:hover {background:var(--mio-tint);}
@@ -3515,6 +3551,34 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 .mio-kobelco-hourly > td {padding:0;max-width:none;overflow:visible;}
 .mio-kobelco-snapshots {table-layout:fixed;white-space:normal;min-width:720px;}
 .mio-kobelco-snapshots td {max-width:none;overflow-wrap:anywhere;}
+
+/* Kobelco uses Bell's centred metric slots, with its reported measures intact. */
+.mio-shell .mio-kobelco-daily > thead th,
+.mio-shell .mio-kobelco-daily > tbody > tr[data-kobelco-daily] > td {
+    text-align: center;
+    vertical-align: middle;
+}
+.mio-shell .mio-kobelco-daily .mio-kobelco-metric {
+    min-width: 150px;
+    white-space: normal;
+}
+.mio-shell .mio-kobelco-daily .mio-kobelco-metric + .mio-kobelco-metric,
+.mio-shell .mio-kobelco-daily .mio-kobelco-status {
+    border-left: 1px solid var(--border-color, #dfe2e5);
+}
+.mio-shell .mio-kobelco-daily > tbody > tr[data-kobelco-daily] > td.mio-kobelco-status,
+.mio-shell .mio-kobelco-daily .mio-kobelco-snapshots tr[data-name] > td:last-child {
+    min-width: 190px;
+    max-width: none;
+}
+.mio-shell .mio-kobelco-daily .mio-kobelco-status .indicator-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 24px;
+    white-space: normal;
+    line-height: 1.3;
+}
 
 /* Bell fault inspection tree */
 .mio-shell .mio-fault-tree .mio-table {
@@ -3601,4 +3665,61 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     white-space: normal;
     text-align: center;
     line-height: 1.3;
+}
+
+/* Bell Operating Hours aligned shift layout */
+.mio-shell .mio-bell-hours-table thead th,
+.mio-shell .mio-bell-hours-table tr[data-name] td {
+    text-align: center;
+    vertical-align: middle;
+}
+.mio-shell .mio-bell-hours-table .mio-shift-values {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 150px;
+    gap: 0;
+    align-items: center;
+    vertical-align: middle;
+    text-align: left;
+}
+.mio-shell .mio-bell-hours-table .mio-shift-entry {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    min-width: 0;
+}
+.mio-shell .mio-bell-hours-table .mio-shift-entry + .mio-shift-entry {
+    border-left: 1px solid var(--border-color, #dfe2e5);
+}
+.mio-shell .mio-bell-hours-table .mio-shift-name {
+    text-align: center;
+    white-space: nowrap;
+}
+.mio-shell .mio-bell-hours-table .mio-shift-value,
+.mio-shell .mio-bell-hours-table .mio-shift-badge {
+    justify-self: start;
+    white-space: nowrap;
+}
+
+/* Bell Operating Hours separate status column */
+.mio-shell .mio-bell-hours-table thead th,
+.mio-shell .mio-bell-hours-table tr[data-name] td {
+    text-align: center;
+    vertical-align: middle;
+}
+.mio-shell .mio-bell-hours-table .mio-hours-status {
+    min-width: 380px;
+}
+.mio-shell .mio-bell-hours-table .mio-hours-status .mio-shift-values {
+    grid-auto-columns: 190px;
+}
+.mio-shell .mio-bell-hours-table .mio-hours-status .indicator-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 96px;
+    min-height: 24px;
+    white-space: nowrap;
 }
