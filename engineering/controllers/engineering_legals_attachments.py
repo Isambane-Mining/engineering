@@ -51,6 +51,50 @@ def validate_temporary_attachment(doc):
             )
 
 
+def _check_legals_attachment_read(doc, file_doc, url):
+    """Authorize exact ERP attachment reuse without widening File access."""
+
+    if (
+        doc.doctype == "Engineering Legals"
+        and getattr(file_doc, "attached_to_doctype", None)
+            == "Engineering Legals"
+        and getattr(file_doc, "attached_to_name", None)
+        and getattr(file_doc, "attached_to_field", None)
+            == "attach_paper"
+        and getattr(file_doc, "file_url", None) == url
+        and getattr(file_doc, "is_private", False)
+        and not getattr(file_doc, "is_folder", False)
+        and url.startswith("/private/files/")
+    ):
+        user = frappe.session.user
+
+        if user and user != "Guest" and "Supplier" not in frappe.get_roles(user):
+            parent_name = file_doc.attached_to_name
+
+            parent_url = frappe.db.get_value(
+                "Engineering Legals",
+                parent_name,
+                "attach_paper",
+            )
+
+            if (
+                parent_url == url
+                and frappe.has_permission(
+                    "Engineering Legals",
+                    ptype="read",
+                    doc=parent_name,
+                    user=user,
+                    ignore_share_permissions=True,
+                )
+                and file_doc.is_downloadable()
+            ):
+                return
+
+    # Preserve the existing authorization path for all other cases,
+    # especially restricted Supplier users and temporary uploads.
+    file_doc.check_permission("read")
+
+
 def validate_private_attachment(doc):
     validate_temporary_attachment(doc)
     """Validate new or changed Engineering Legals attachments."""
@@ -83,7 +127,7 @@ def validate_private_attachment(doc):
         file_doc = frappe.get_doc("File", name)
 
         try:
-            file_doc.check_permission("read")
+            _check_legals_attachment_read(doc, file_doc, url)
         except frappe.PermissionError:
             continue
 
@@ -225,7 +269,7 @@ def ensure_private_attachment_linkage(doc):
     source_file = frappe.get_doc("File", source_name)
 
     try:
-        source_file.check_permission("read")
+        _check_legals_attachment_read(doc, source_file, url)
     except frappe.PermissionError:
         # The parent has been persisted but its validated temporary
         # attachment has not yet been linked. Complete only that

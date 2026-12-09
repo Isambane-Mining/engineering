@@ -189,3 +189,44 @@ of embedded links, external consumers or custom code.
 - Temporary accounts were disabled and API credentials revoked.
 - Interactive browser JavaScript and actual SharePoint delivery
   remain separate acceptance requirements.
+
+## Internal Engineering User attachment authorization
+
+The installed Frappe version can authorize private PDF downloads
+through a readable Engineering Legals parent while its general
+File permission check denies access to the File metadata.
+
+The Engineering Legals attachment controller now provides a
+narrowly scoped authorization path for internal non-Supplier
+users reusing an existing ERP-linked private attachment.
+
+Authorization requires:
+
+- An Engineering Legals destination.
+- An existing Engineering Legals source parent.
+- Exact attach_paper field and private File URL agreement.
+- Direct source parent read permission without relying on sharing.
+- Successful native File download authorization.
+
+The authorization is checked during initial validation and again
+before completing attachment linkage. Existing authorization for
+temporary uploads and Supplier users remains unchanged.
+
+Supplier users, including mixed-role Supplier users, cannot use
+the new internal authorization exception.
+
+No native Frappe code or role permission configuration is changed.
+
+LAB verification completed:
+
+- 178 Python regression tests passed.
+- 28 authenticated Engineering acceptance checks passed.
+- Existing ERP attachment reuse succeeded.
+- Fresh private upload and ERP record creation succeeded.
+- Unauthorized Supplier-only attachment reuse was denied.
+- Supplier, mixed-role Supplier and guest restrictions passed.
+- Physical attachment identity and SHA-256 content were preserved.
+- All five temporary accounts were disabled and credentials revoked.
+
+Interactive browser JavaScript acceptance and actual SharePoint
+delivery remain outside the completed automated acceptance scope.
