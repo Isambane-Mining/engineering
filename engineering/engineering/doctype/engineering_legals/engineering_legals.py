@@ -930,3 +930,43 @@ def queue_unsynced_engineering_legals():
             enqueue_after_commit=False,
             docname=name,
         )
+
+
+def supplier_has_permission(
+    doc, ptype=None, user=None, debug=False
+):
+    from engineering.controllers.engineering_legals_rules import (
+        deny_legals_supplier_permission,
+        has_legals_supplier_asset_access,
+        is_legals_supplier_restricted,
+    )
+
+    user = user or frappe.session.user
+
+    if not is_legals_supplier_restricted(user):
+        return True
+
+    if ptype == "share":
+        return deny_legals_supplier_permission(doc, user)
+
+    if has_legals_supplier_asset_access(doc.fleet_number, user):
+        return True
+
+    return deny_legals_supplier_permission(doc, user)
+
+
+def supplier_permission_query_conditions(user=None):
+    from engineering.controllers.engineering_legals_rules import (
+        is_legals_supplier_restricted,
+        legals_supplier_asset_condition,
+    )
+
+    user = user or frappe.session.user
+
+    if not is_legals_supplier_restricted(user):
+        return ""
+
+    return legals_supplier_asset_condition(
+        "`tabEngineering Legals`.`fleet_number`",
+        user,
+    )

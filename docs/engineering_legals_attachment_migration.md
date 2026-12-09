@@ -97,3 +97,75 @@ additional security and ownership review.
 
 The structured reference scanner does not guarantee detection
 of embedded links, external consumers or custom code.
+
+## Supplier attachment security and acceptance
+
+### Authorization
+
+- Restrict Supplier access to Engineering Legals records associated
+  with their authorized supplier asset assignments.
+- Restrict Supplier Portal Draft access to the owning portal user.
+- Preserve the existing Engineering Manager and System Manager
+  handling for Engineering Legals.
+- Apply Supplier draft ownership restrictions to Supplier users,
+  including users with combined roles.
+- Align supplier report authorization with the supplier assignment
+  resolver used by capture and transfer.
+- Contact-only supplier associations are not a substitute for an
+  authorized supplier assignment.
+- Protect File access, private URL reuse, metadata mutations and
+  document sharing against unauthorized access.
+- Prevent transferred Supplier drafts from being modified or
+  transferred repeatedly.
+
+### Attachment integrity
+
+- Require valid, accessible private attachments for new or changed
+  attachment references.
+- Reuse an existing owned temporary File record when completing
+  an authorized attachment linkage.
+- Restrict the linkage exception to the previously validated
+  attachment, authorized parent and unambiguous private File record.
+- Preserve separate draft and ERP File metadata while reusing the
+  same physical PDF.
+- Roll back failed portal saves so that a parent attachment reference
+  cannot remain partially saved after a linkage failure.
+- Preserve native Frappe behavior without modifying Frappe core.
+
+### LAB acceptance
+
+- All 163 Engineering Legals Python regression tests passed.
+- The existing JavaScript regression suites passed before the final
+  Python-only attachment correction.
+- The original attachment linkage failure was reproduced and the
+  corrected controller transition was verified against LAB.
+- An authenticated rejected portal save preserved the original
+  database state.
+- The committed Supplier draft and ERP transfer were reconciled.
+- Both records retained valid private File metadata referencing
+  one physical PDF.
+- All 14 final transferred-record and security checks passed.
+- Repeat transfer did not create a duplicate ERP record.
+- Modification of the transferred draft was denied.
+- Authorized Supplier PDF access succeeded.
+- Unauthorized Supplier and Guest PDF access was denied.
+- Temporary acceptance accounts were disabled and API credentials
+  revoked after testing.
+
+### Outstanding acceptance and production controls
+
+- Normal browser-session form submission requires separate
+  acceptance; the completed HTTPS workflow checks used API tokens.
+- The original first-time transfer HTTP response was not retained.
+  The committed ERP record and File linkages were reconciled instead.
+- Actual SharePoint delivery requires verification against an
+  approved configured environment.
+- Historical migration exceptions require individual business
+  verification and approval.
+- Missing physical certificates require verified source recovery.
+- LAB migration manifests must not be reused for production.
+- Production requires a fresh inventory, preview, backup,
+  approved execution manifest and post-execution reconciliation.
+- Production migration is not automatically executed by deployment.
+- Synthetic acceptance fixtures must be cleaned up after the
+  outstanding acceptance checks have been completed.

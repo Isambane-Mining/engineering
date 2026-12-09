@@ -19,6 +19,8 @@ from engineering.templates.pages import engineering_legals_list as supplier_list
 
 
 class TestCaptureIntegrations(TestCase):
+
+
     def test_direct_supplier_legal_write_checks_incoming_and_persisted_asset_scope(
         self,
     ):
@@ -127,7 +129,12 @@ class TestCaptureIntegrations(TestCase):
                 self.expiry_date = self.lifting_type = self.brake_wear_type = (
                     self.hsec_inserted_at
                 ) = None
-                EngineeringLegals.validate(self)
+                with patch.object(
+                    EngineeringLegals.validate.__globals__["frappe"],
+                    "get_roles",
+                    return_value=["System Manager"],
+                ):
+                    EngineeringLegals.validate(self)
                 self.name = "imported"
                 self.before = SimpleNamespace(
                     **{
@@ -138,7 +145,12 @@ class TestCaptureIntegrations(TestCase):
                 )
 
             def save(self, **kwargs):
-                EngineeringLegals.validate(self)
+                with patch.object(
+                    EngineeringLegals.validate.__globals__["frappe"],
+                    "get_roles",
+                    return_value=["System Manager"],
+                ):
+                    EngineeringLegals.validate(self)
 
         with (
             patch.object(frappe.local, "form_dict", data, create=True),
@@ -309,7 +321,12 @@ class TestCaptureIntegrations(TestCase):
             get_doc_before_save=lambda: old,
             hsec_inserted_at=None,
         )
-        EngineeringLegals.validate(doc)
+        with patch.object(
+            EngineeringLegals.validate.__globals__["frappe"],
+            "get_roles",
+            return_value=["System Manager"],
+        ):
+            EngineeringLegals.validate(doc)
         self.assertEqual(doc.expiry_date, "2026-07-31")
 
     def test_machine_file_reads_stored_dates_and_no_expiry_without_recalculation(self):

@@ -12,6 +12,10 @@ class AttachmentRejected(Exception):
     pass
 
 
+from frappe.exceptions import PermissionError as _LinkagePermissionError
+from unittest.mock import patch as _linkage_patch
+
+
 class TestCentralAttachmentLinkage(unittest.TestCase):
 
     def setUp(self):
@@ -75,6 +79,7 @@ class TestCentralAttachmentLinkage(unittest.TestCase):
         ]
 
     def run_linkage(self):
+        helper.frappe.PermissionError = _LinkagePermissionError
         helper.ensure_private_attachment_linkage(self.doc)
 
     def assert_no_changes(self):
@@ -147,14 +152,20 @@ class TestCentralAttachmentLinkage(unittest.TestCase):
         )
 
     def test_unauthorized_attachment_rejected(self):
-        self.source.check_permission.side_effect = (
-            PermissionError("Access denied")
-        )
+        with _linkage_patch.object(
+            helper,
+            "_can_finish_owned_unattached_linkage",
+            return_value=False,
+        ) as finish:
+            self.source.check_permission.side_effect = (
+                _LinkagePermissionError("Access denied")
+            )
 
-        with self.assertRaises(PermissionError):
-            self.run_linkage()
+            with self.assertRaises(_LinkagePermissionError):
+                self.run_linkage()
 
-        self.assert_no_changes()
+            self.assert_no_changes()
+            finish.assert_called_once()
 
     def test_public_source_rejected(self):
         self.row.is_private = 0
