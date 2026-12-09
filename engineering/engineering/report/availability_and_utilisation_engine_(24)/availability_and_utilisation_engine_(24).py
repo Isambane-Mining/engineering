@@ -205,15 +205,19 @@ def build_rows(f, assets, days, preuse, pbm):
 
                     working = shift_work[(asset.location, str(day), asset.asset_name, shift)]
 
-                    def downtime_hours(kind):
-                        return sum(
-                            max(0, (min(last, end) - max(first, start)).total_seconds() / 3600)
-                            for recorded_kind, first, last in intervals
-                            if recorded_kind == kind
+                    breakdown = hours(
+                        (
+                            (max(first, start) - start).total_seconds() / 3600,
+                            (min(last, end) - start).total_seconds() / 3600,
                         )
-
-                    breakdown = downtime_hours("Breakdown")
-                    maintenance = downtime_hours("Planned Maintenance")
+                        for kind, first, last in intervals
+                        if kind == "Breakdown" and first < end and last > start
+                    )
+                    maintenance = sum(
+                        max(0, (min(last, end) - max(first, start)).total_seconds() / 3600)
+                        for kind, first, last in intervals
+                        if kind == "Planned Maintenance"
+                    )
 
                     row = calculate_shift(
                         working=working,
