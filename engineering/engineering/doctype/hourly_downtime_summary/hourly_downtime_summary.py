@@ -214,7 +214,32 @@ def build_summary_message(
     total = len(data)
     open_count = len(open_rows)
     closed_count = len(closed_rows)
-    available_count = total - open_count
+    au_unavailable_count = sum(
+        bool(row.get(
+            "au_unavailable",
+            row.get("status_key") == "open"
+            and not row.get("exclude_from_au", False),
+        ))
+        for row in data
+    )
+    excluded_open_count = open_count - au_unavailable_count
+    available_count = total - au_unavailable_count
+
+    verified_adt = next(
+        (
+            row for row in data
+            if row.get("asset_category") == "ADT"
+            and row.get("adt_availability_verified")
+            and row.get("adt_average_available") is not None
+        ),
+        None,
+    )
+
+    adt_average_text = (
+        f"{verified_adt['adt_average_available']:.2f} / "
+        f"{verified_adt['adt_fleet_total']}"
+        if verified_adt else "UNVERIFIED"
+    )
 
     lines = [
         f"{site.upper()} HOURLY BREAKDOWN REPORT",
@@ -228,8 +253,10 @@ def build_summary_message(
             "No breakdown events for this hour.",
             "",
             f"Open at Hour End: {open_count}",
+            f"Open but excluded from A&U: {excluded_open_count}",
             f"Closed During Hour: {closed_count}",
             f"Available at Hour End: {available_count}",
+            f"Average ADTs Available During Hour: {adt_average_text}",
             f"Fleet Total: {total}",
         ])
         return "\n".join(lines)
@@ -281,8 +308,10 @@ def build_summary_message(
 
     lines.extend([
         f"Open at Hour End: {open_count}",
+        f"Open but excluded from A&U: {excluded_open_count}",
         f"Closed During Hour: {closed_count}",
         f"Available at Hour End: {available_count}",
+        f"Average ADTs Available During Hour: {adt_average_text}",
         f"Fleet Total: {total}",
     ])
 

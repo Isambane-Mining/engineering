@@ -710,10 +710,11 @@
                     align: ['Int', 'Float', 'Percent', 'Currency'].includes(column.fieldtype) ? 'right' : 'left' })) };
         },
         formatter(value, row, column, data, default_formatter) {
+            const shiftRow = data?.is_atomic === true;
             let rendered;
             if (value === null || value === undefined) {
                 rendered = '<span class="text-muted">—</span>';
-                if (column.fieldname === 'use_of_availability_percent' && data?.use_of_availability_inconsistent) {
+                if (column.fieldname === 'use_of_availability_percent' && shiftRow && data?.use_of_availability_inconsistent) {
                     rendered += ` <span title="${escape(data.performance_warning || __('Working hours exceed available hours.'))}" aria-label="${escape(__('Data inconsistency'))}">⚠</span>`;
                 }
             } else {
@@ -724,14 +725,14 @@
                 if (is_ratio) {
                     const kind = column.fieldname === 'availability_percent' ? 'availability' : column.fieldname === 'use_of_availability_percent' ? 'use' : 'utilisation';
                     const flag = column.fieldname === 'use_of_availability_percent' ? 'use_of_availability_inconsistent' : 'utilisation_inconsistent';
-                    const flagged = kind !== 'availability' && Boolean(data?.[flag]);
+                    const flagged = shiftRow && kind !== 'availability' && Boolean(data?.[flag]);
                     const warning = __('Recorded Working Hours: {0} h. Calculation Working Hours: {1} h. Calculation hours are capped at scheduled Shift Hours per shift; totals sum capped shift hours.', [data?.working_hours, data?.effective_working_hours]);
                     const title = flagged ? ` title="${escape(warning)}"` : '';
                     const progress = Math.min(100, Math.max(0, Number(value) * 100));
                     rendered = `<span class="au24-percent au24-${kind}${flagged ? ' au24-inconsistent' : ''}"${title}>${rendered}${flagged ? ` <span role="img" aria-label="${escape(__('Data warning'))}">⚠</span>` : ''}<span class="au24-track" aria-hidden="true"><span class="au24-fill" style="width:${progress}%"></span></span></span>`;
                 }
             }
-            if (column.fieldname === 'working_hours' && data?.working_hours_anomaly) {
+            if (column.fieldname === 'working_hours' && shiftRow && data?.working_hours_anomaly) {
                 const warning = __('Recorded Working Hours: {0} h. Calculation Working Hours: {1} h. Calculation hours are capped at scheduled Shift Hours per shift; totals sum capped shift hours.', [data.working_hours, data.effective_working_hours]);
                 rendered = `<span class="au24-inconsistent" title="${escape(warning)}">${rendered} <span role="img" aria-label="${escape(__('Data warning'))}">⚠</span></span>`;
             }

@@ -19,8 +19,6 @@ CATEGORY_ORDER = {
     "TLB": 9,
 }
 
-# Ignore old dirty open records before this date
-STALE_BREAKDOWN_CUTOFF_DATETIME = get_datetime("2026-03-01 00:00:00")
 
 
 def execute(filters=None):
@@ -99,10 +97,15 @@ def get_data(filters, assets=None):
         asset.name for asset in assets
     ]
 
+    pbm_records = get_pbm_records_for_hour(
+        asset_names, hour_start, hour_end,
+        site=filters.get("site"), assets=assets,
+    )
+
     event_map = get_breakdowns_for_hour(
-        asset_names,
-        hour_start,
-        hour_end,
+        asset_names, hour_start, hour_end,
+        site=filters.get("site"), assets=assets,
+        records=pbm_records,
     )
 
     data = []
@@ -166,6 +169,8 @@ def get_data(filters, assets=None):
                 "resolved_time": breakdown.resolved_datetime,
                 "open_hours": hours,
                 "breakdown_docname": breakdown.name,
+                "exclude_from_au": bool(breakdown.get("exclude_from_au")),
+                "au_unavailable": bool(breakdown.get("_au_unavailable")),
             })
         else:
             data.append({
@@ -182,12 +187,24 @@ def get_data(filters, assets=None):
                 "resolved_time": "",
                 "open_hours": 0,
                 "breakdown_docname": "",
+                "exclude_from_au": False,
+                "au_unavailable": False,
             })
 
     data.sort(key=lambda row: (
         row.get("category_order") or 999,
         row.get("plant_no") or "",
     ))
+
+    availability = get_adt_hourly_availability(
+        assets, pbm_records, hour_start, hour_end, now_datetime()
+    )
+
+    for row in data:
+        if row.get("asset_category") == "ADT":
+            row["adt_average_available"] = availability["available"]
+            row["adt_fleet_total"] = availability["fleet_total"]
+            row["adt_availability_verified"] = availability["verified"]
 
     return data
 
@@ -239,79 +256,147 @@ def get_report_assets(site=None):
     return filtered_assets
 
 
-def get_breakdowns_for_hour(
-    asset_names,
-    hour_start,
-    hour_end,
+def get_pbm_records_for_hour(
+    asset_names, hour_start, hour_end, *, site=None, assets=None
 ):
+    """Load all permitted PBM records for hourly history and availability."""
+    if not asset_names:
+        return []
+
+    from engineering.controllers.pbm import get_pbm_records
+
+    source_assets = assets if assets is not None else [
+        {"name": name} for name in asset_names
+    ]
+
+    return get_pbm_records(
+        site, hour_start, hour_end, source_assets,
+        include_excluded=True,
+        include_all_types=True,
+        include_all_docstatuses=True,
+    )
+
+
+def get_adt_hourly_availability(assets, records, start, end, now):
+    """Use the same time-weighted calculation as ADT Avail."""
+    from engineering.controllers.pbm import get_adt_availability_segments
+
+    adt_assets = [
+        asset for asset in assets
+        if asset.get("asset_category") == "ADT"
+    ]
+    all_adts = {
+        asset.get("name") for asset in adt_assets
+        if asset.get("name")
+    }
+
+    if not all_adts:
+        return {"available": None, "fleet_total": 0, "verified": False}
+
+    segments = get_adt_availability_segments(
+        all_adts, adt_assets, records, start, end, now,
+        all_adts=all_adts,
+    )
+
+    weighted = 0.0
+    minutes = 0.0
+    unknown = False
+
+    for segment in segments:
+        duration = (
+            float(segment["end_minute"])
+            - float(segment["start_minute"])
+        )
+        if duration <= 0:
+            continue
+        if segment.get("unknown") or segment.get("available") is None:
+            unknown = True
+        else:
+            weighted += float(segment["available"]) * duration
+            minutes += duration
+
+    verified = not unknown and abs(minutes - 60) < 0.001
+
+    return {
+        "available": weighted / 60 if verified else None,
+        "fleet_total": len(all_adts),
+        "verified": verified,
+    }
+
+
+def get_breakdowns_for_hour(
+    asset_names, hour_start, hour_end, *,
+    site=None, assets=None, records=None
+):
+    """Select one display event per machine without discarding PBM intervals."""
     if not asset_names:
         return {}
 
-    rows = frappe.db.sql(
-        """
-        SELECT
-            name,
-            asset_name,
-            breakdown_reason,
-            breakdown_start_datetime,
-            resolved_datetime
-        FROM `tabPlant Breakdown or Maintenance`
-        WHERE asset_name IN %(asset_names)s
-          AND breakdown_start_datetime < %(hour_end)s
-          AND (
-              resolved_datetime IS NULL
-              OR resolved_datetime > %(hour_start)s
-          )
-        ORDER BY
-            asset_name,
-            breakdown_start_datetime DESC,
-            modified DESC
-        """,
-        {
-            "asset_names": tuple(asset_names),
-            "hour_start": hour_start,
-            "hour_end": hour_end,
-        },
-        as_dict=True,
-    )
+    if records is None:
+        records = get_pbm_records_for_hour(
+            asset_names, hour_start, hour_end,
+            site=site, assets=assets,
+        )
+
+    asset_names = set(asset_names)
+    grouped = {}
+
+    for record in records:
+        row = frappe._dict(record)
+        asset_name = row.get("asset_name")
+
+        if asset_name not in asset_names:
+            continue
+        if not row.get("breakdown_start_datetime"):
+            continue
+
+        start_time = get_datetime(row.breakdown_start_datetime)
+        resolved = (
+            get_datetime(row.resolved_datetime)
+            if row.get("resolved_datetime") else None
+        )
+        is_open = not resolved or resolved > hour_end
+
+        try:
+            docstatus = int(row.get("docstatus") or 0)
+        except (TypeError, ValueError):
+            docstatus = 2
+
+        affects_au = (
+            not bool(row.get("exclude_from_au"))
+            and docstatus < 2
+            and row.get("downtime_type") in (
+                "Breakdown", "Planned Maintenance"
+            )
+        )
+
+        grouped.setdefault(asset_name, []).append({
+            "row": row,
+            "start": start_time,
+            "is_open": is_open,
+            "affects_au": affects_au,
+        })
 
     event_map = {}
 
-    for row in rows:
-        start_time = get_datetime(
-            row.breakdown_start_datetime
-        )
-        resolved = (
-            get_datetime(row.resolved_datetime)
-            if row.resolved_datetime
-            else None
-        )
+    for asset_name, events in grouped.items():
+        eligible_open = [
+            e for e in events if e["is_open"] and e["affects_au"]
+        ]
+        open_events = [e for e in events if e["is_open"]]
+        candidates = eligible_open or open_events or events
 
-        if (
-            not resolved
-            and start_time
-            < STALE_BREAKDOWN_CUTOFF_DATETIME
-        ):
-            continue
-
-        current = event_map.get(row.asset_name)
-
-        # Prefer a breakdown open at the period end.
-        is_open_at_end = (
-            not resolved
-            or resolved > hour_end
+        selected = max(
+            candidates,
+            key=lambda e: (
+                e["start"],
+                str(e["row"].get("modified") or ""),
+            ),
         )
 
-        if (
-            current is None
-            or (
-                is_open_at_end
-                and current.get("_status") != "open"
-            )
-        ):
-            row["_status"] = (
-                "open" if is_open_at_end else "closed"
-            )
-            event_map[row.asset_name] = row
+        row = selected["row"]
+        row["_status"] = "open" if selected["is_open"] else "closed"
+        row["_au_unavailable"] = bool(eligible_open)
+        event_map[asset_name] = row
 
     return event_map
