@@ -8,7 +8,7 @@ import importlib.util
 import sys
 import types
 import unittest
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,17 +25,19 @@ stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
 stand_in.db = types.SimpleNamespace()
-sys.modules.setdefault("frappe", stand_in)
+stand_in_utils = types.ModuleType("frappe.utils")
+stand_in_utils.nowdate = lambda: "2026-12-10"
+stand_in.utils = stand_in_utils
 
 SOURCE = (
 	Path(__file__).resolve().parents[1] / "engineering/engineering/report/machine_report/machine_report.py"
 )
 spec = importlib.util.spec_from_file_location("machine_report_under_test", SOURCE)
 report = importlib.util.module_from_spec(spec)
-with patch.dict(sys.modules, {"frappe": stand_in}):
+with patch.dict(sys.modules, {"frappe": stand_in, "frappe.utils": stand_in_utils}):
 	spec.loader.exec_module(report)
-report.frappe = stand_in
-report._ = stand_in._
+
+TODAY = date(2026, 12, 10)
 
 
 def breakdown(when, hours, classification, reason="Test reason", kind="Breakdown", status="Closed"):
@@ -59,20 +61,42 @@ def fault(code, severity, when, description="Test fault", source="ECU"):
 	}
 
 
+def pre_use(day, shift, start, end, hours=None, status="Pre-Use/Production"):
+	return {
+		"shift_date": day,
+		"shift": shift,
+		"eng_hrs_start": start,
+		"eng_hrs_end": end,
+		"working_hours": hours if hours is not None else end - start,
+		"status": status,
+	}
+
+
+def diesel(day, shift, litres, hours_km=""):
+	return {"shift_date": day, "shift": shift, "litres_issued": litres, "hours_km": hours_km}
+
+
 class FilterTests(unittest.TestCase):
-	def test_asset_is_required(self):
+	def test_asset_is_the_only_required_filter(self):
 		with self.assertRaises(FrappeError):
-			report.clean_filters({})
+			report.clean_filters({}, today=TODAY)
+		filters = report.clean_filters({"asset": "TEST-ADT-01"}, today=TODAY)
+		self.assertEqual(filters["to_date"], TODAY)
+		self.assertEqual(filters["from_date"], date(2026, 11, 10))
+		self.assertEqual(filters["iot_threshold"], report.IOT_FILTERS["Medium and up"])
 
-	def test_defaults_and_window(self):
-		filters = report.clean_filters({"asset": "TEST-ADT-01", "shift_date": "2026-12-06"})
-		self.assertEqual(filters["shift"], "Day")
-		self.assertEqual(filters["min_severity"], "Medium")
-		self.assertEqual(filters["window_start"], date(2026, 11, 7))
+	def test_today_comes_from_nowdate(self):
+		self.assertEqual(report.clean_filters({"asset": "TEST-ADT-01"})["today"], TODAY)
 
-	def test_rejects_unknown_shift(self):
+	def test_rejects_reversed_and_too_long_ranges(self):
 		with self.assertRaises(FrappeError):
-			report.clean_filters({"asset": "TEST-ADT-01", "shift": "Evening"})
+			report.clean_filters({"asset": "A", "from_date": "2026-12-05", "to_date": "2026-12-01"}, TODAY)
+		with self.assertRaises(FrappeError):
+			report.clean_filters({"asset": "A", "from_date": "2025-01-01", "to_date": "2026-12-01"}, TODAY)
+
+	def test_rejects_unknown_iot_filter(self):
+		with self.assertRaises(FrappeError):
+			report.clean_filters({"asset": "A", "iot_faults": "Medium"}, TODAY)
 
 
 class FaultTests(unittest.TestCase):
@@ -87,23 +111,118 @@ class FaultTests(unittest.TestCase):
 			fault("100.1", "CRITICAL!", "2026-12-06 22:00:00", "Oil pressure low"),
 			fault("200.5", "Low", "2026-12-05 22:00:00"),
 		]
-		rows, hidden = report.fault_rows(events, "Medium")
+		rows, hidden = report.fault_rows(events, report.IOT_FILTERS["Medium and up"])
 		self.assertEqual(hidden, 0)
-		self.assertEqual(len(rows), 1)
-		self.assertEqual(rows[0]["severity"], "Critical")
+		self.assertEqual([row["severity"] for row in rows], ["Critical"])
 		self.assertEqual(rows[0]["value"], "2")
 		self.assertIn("06 Dec", rows[0]["detail"])
 
+	def test_all_shows_low_and_unrated(self):
+		events = [fault("200.5", "Low", "2026-12-05 22:00:00"), fault("300.1", "", "2026-12-05 22:00:00")]
+		rows, _hidden = report.fault_rows(events, report.IOT_FILTERS["All"])
+		self.assertEqual(len(rows), 2)
+
 	def test_operator_events_shown_even_when_unrated(self):
-		rows, _hidden = report.fault_rows([fault("18032.31", "", "2026-12-02 22:00:00")], "High")
+		rows, _hidden = report.fault_rows(
+			[fault("18032.31", "", "2026-12-02 22:00:00")], report.IOT_FILTERS["Critical"]
+		)
 		self.assertEqual(rows[0]["indicator"], "Harsh braking")
-		self.assertEqual(rows[0]["severity"], "Unrated")
 
 	def test_caps_rows_and_counts_hidden(self):
 		events = [fault(f"9{n}.1", "High", "2026-12-02 22:00:00") for n in range(13)]
-		rows, hidden = report.fault_rows(events, "Medium")
+		rows, hidden = report.fault_rows(events, report.IOT_FILTERS["Medium and up"])
 		self.assertEqual(len(rows), report.MAX_IOT_ROWS)
 		self.assertEqual(hidden, 3)
+
+
+class ShiftTests(unittest.TestCase):
+	def data(self, **overrides):
+		data = {
+			"asset_category": "ADT",
+			"item_name": "Test Truck",
+			"burn_rate": 30,
+			"pre_use": [
+				pre_use("2026-12-03", "Day", 1000, 1010),
+				pre_use("2026-12-03", "Night", 1010, 1019),
+				pre_use("2026-12-04", "Morning", 1019, 1025),
+				pre_use("2026-12-10", "Day", 1025, 1027),
+			],
+			"productive_slots": {
+				(date(2026, 12, 3), "Day"): set(range(10)),
+				(date(2026, 12, 3), "Night"): {1, 2},
+			},
+			"diesel": [
+				diesel("2026-12-03", "Day", 300, "1005"),
+				diesel("2026-12-03", "Night", 266, "24766"),
+				diesel("2026-12-10", "Day", 999, "1026"),
+			],
+			"lost_hours": None,
+		}
+		data.update(overrides)
+		return data
+
+	def rows(self, **overrides):
+		rows = report.shift_rows(self.data(**overrides), date(2026, 11, 10), TODAY)
+		return {row["indicator"]: row for row in rows}
+
+	def test_unproductive_hours_add_up_and_name_worst_shift(self):
+		row = self.rows()["Unproductive hours"]
+		self.assertEqual(row["value"], "7.0 h")
+		self.assertEqual(row["reference"], "19.0 h worked")
+		self.assertIn("worst 03 Dec Night, 7.0 h", row["detail"])
+		self.assertIn("1 Morning/Afternoon shifts not counted", row["detail"])
+		self.assertEqual(row["severity"], "High")
+
+	def test_today_is_not_counted_or_flagged(self):
+		rows = self.rows()
+		self.assertEqual(rows["Diesel vs benchmark"]["value"], "566 L")
+		self.assertNotIn("10 Dec", rows["Unproductive hours"]["detail"])
+
+	def test_diesel_compares_range_totals(self):
+		row = self.rows()["Diesel vs benchmark"]
+		self.assertEqual(row["reference"], "750 L")
+		self.assertEqual(row["severity"], "High")
+
+	def test_diesel_without_rate_is_no_data(self):
+		row = self.rows(burn_rate=None)["Diesel vs benchmark"]
+		self.assertEqual(row["severity"], "No data")
+		self.assertIn("Test Truck", row["detail"])
+
+	def test_meter_readings_out_of_range(self):
+		row = self.rows()["Meter readings out of range"]
+		self.assertEqual(row["value"], "1")
+		self.assertEqual(row["reference"], "2 checked")
+		self.assertIn("03 Dec Night: 24,766", row["detail"])
+
+	def test_lost_hours_name_worst_shift(self):
+		lost = [
+			{"shift_date": "2026-12-02", "shift": "Day", "plant_specific": 1, "absenteeism": 0},
+			{"shift_date": "2026-12-03", "shift": "Night", "plant_specific": 0, "absenteeism": 4},
+		]
+		row = self.rows(lost_hours=lost)["Lost hours"]
+		self.assertEqual(row["value"], "5.0 h")
+		self.assertIn("worst 03 Dec Night, 4.0 h", row["detail"])
+
+	def test_no_pre_use_rows(self):
+		flagged = report.shift_rows({"pre_use": []}, date(2026, 11, 10), TODAY)
+		self.assertEqual(flagged[0]["severity"], "Data issue")
+		self.assertEqual(report.shift_rows({"pre_use": []}, TODAY, TODAY), [])
+
+	def test_production_tables_missing_means_no_shift_rows(self):
+		self.assertEqual(report.shift_rows({"pre_use": None}, date(2026, 11, 10), TODAY), [])
+
+	def test_later_sheet_for_same_shift_wins(self):
+		shifts = report.shift_map(
+			[pre_use("2026-12-03", "Day", 1000, 1004), pre_use("2026-12-03", "Day", 1000, 1010)]
+		)
+		self.assertEqual(shifts[(date(2026, 12, 3), "Day")]["hours"], 10)
+
+	def test_smr_prefers_bell_then_latest_pre_use(self):
+		self.assertEqual(report.smr({"bell_hours": 8736.8, "pre_use": []}), (8736.8, "Bell"))
+		self.assertEqual(
+			report.smr({"bell_hours": None, "pre_use": self.data()["pre_use"]}), (1027, "Pre-Use")
+		)
+		self.assertEqual(report.smr({"bell_hours": None, "pre_use": None}), (None, None))
 
 
 class BreakdownTests(unittest.TestCase):
@@ -114,8 +233,7 @@ class BreakdownTests(unittest.TestCase):
 			breakdown("2026-12-03 11:00:00", 10.0, "Electrical"),
 			breakdown("2026-11-10 07:00:00", 1.0, "Hydraulic"),
 		]
-		rows = report.breakdown_rows(records, None)
-		by_name = {row["indicator"]: row for row in rows}
+		by_name = {row["indicator"]: row for row in report.breakdown_rows(records, None)}
 		self.assertEqual(by_name["Breakdowns"]["value"], "4")
 		self.assertEqual(by_name["Breakdowns"]["severity"], "Watch")
 		self.assertEqual(by_name["Repeat failure: Electrical"]["severity"], "High")
@@ -123,51 +241,23 @@ class BreakdownTests(unittest.TestCase):
 
 	def test_spread_out_repeats_are_watch(self):
 		records = [breakdown(f"2026-11-{day:02d} 08:00:00", 1, "Mechanical") for day in (2, 12, 22)]
-		rows = report.breakdown_rows(records, None)
-		repeat = [row for row in rows if row["indicator"].startswith("Repeat")]
+		repeat = [
+			row for row in report.breakdown_rows(records, None) if row["indicator"].startswith("Repeat")
+		]
 		self.assertEqual(repeat[0]["severity"], "Watch")
 
 	def test_open_breakdown_and_last_service(self):
 		records = [breakdown("2026-12-06 04:00:00", 0, "Engine", "No power", status="Open")]
 		service = breakdown("2026-11-19 13:00:00", 2, None, "250 h service", kind="Planned Maintenance")
 		rows = report.breakdown_rows(records, service)
-		names = [row["indicator"] for row in rows]
-		self.assertIn("Open breakdown", names)
+		self.assertIn("Open breakdown", [row["indicator"] for row in rows])
 		self.assertEqual(rows[-1]["value"], "19 Nov 2026")
 
 	def test_pre_use_without_breakdowns_is_a_data_issue(self):
 		rows = report.status_rows(
-			{"Pre-Use/Production": 20}, [breakdown("2026-12-01 08:00:00", 4, "Mechanical")]
+			[pre_use("2026-12-01", "Day", 1, 2)], [breakdown("2026-12-01 08:00:00", 4, "Mechanical")]
 		)
 		self.assertEqual(rows[0]["severity"], "Data issue")
-
-
-class ShiftTests(unittest.TestCase):
-	def test_diesel_without_rate_is_no_data(self):
-		row = report.diesel_row(300, None, 10, "Test Truck")
-		self.assertEqual(row["severity"], "No data")
-		self.assertIn("Test Truck", row["detail"])
-
-	def test_diesel_variance_grades(self):
-		self.assertEqual(report.diesel_row(833, 77, 10, "Test Dozer")["severity"], "Watch")
-		self.assertEqual(report.diesel_row(1000, 77, 10, "Test Dozer")["severity"], "High")
-		self.assertEqual(report.diesel_row(780, 77, 10, "Test Dozer")["severity"], "OK")
-
-	def test_unproductive_hours(self):
-		row = report.unproductive_row(10, 7)
-		self.assertEqual(row["value"], "3.0 h")
-		self.assertEqual(row["severity"], "High")
-
-	def test_meter_reading_outside_range(self):
-		self.assertEqual(report.meter_row(100, 110, [105])["severity"], "OK")
-		self.assertEqual(report.meter_row(100, 110, [1050])["severity"], "Data issue")
-
-	def test_missing_from_pre_use_sheet(self):
-		rows = report.shift_rows({"pre_use": {}})
-		self.assertEqual(rows[0]["severity"], "Data issue")
-
-	def test_production_tables_missing_means_no_shift_rows(self):
-		self.assertEqual(report.shift_rows({"pre_use": None}), [])
 
 
 class OilAndIdleTests(unittest.TestCase):
@@ -178,8 +268,7 @@ class OilAndIdleTests(unittest.TestCase):
 			{"component": "LFD", "sampledate": "2026-10-01", "status": 0, "actiontext": ""},
 		]
 		rows = report.oil_rows(samples)
-		self.assertEqual(len(rows), 1)
-		self.assertEqual(rows[0]["indicator"], "Oil: Engine")
+		self.assertEqual([row["indicator"] for row in rows], ["Oil: Engine"])
 		self.assertEqual(rows[0]["severity"], "High")
 
 	def test_all_normal_is_one_row(self):
@@ -190,7 +279,7 @@ class OilAndIdleTests(unittest.TestCase):
 		self.assertEqual(report.oil_rows([])[0]["severity"], "No data")
 
 	def test_idle_share(self):
-		rows = report.idle_rows({"idle_min": 100, "idle_max": 140, "hours_min": 1000, "hours_max": 1100}, 30)
+		rows = report.idle_rows({"idle_min": 100, "idle_max": 140, "hours_min": 1000, "hours_max": 1100})
 		self.assertEqual(rows[0]["severity"], "High")
 
 
@@ -201,12 +290,11 @@ class ExecuteTests(unittest.TestCase):
 			"item_name": "Test Truck",
 			"asset_category": "ADT",
 			"location": "Test Site",
-			"smr": {"hours": 1234.5, "source": "Bell"},
-			"pre_use": {"eng_hrs_start": 1224, "eng_hrs_end": 1234, "working_hours": 10},
-			"status_counts": {"Pre-Use/Production": 50, "Pre-Use/Breakdown": 4},
-			"diesel": [{"litres_issued": 300, "hours_km": "1229"}],
+			"bell_hours": 1234.5,
+			"pre_use": [pre_use("2026-12-03", "Day", 1224, 1234)],
+			"diesel": [diesel("2026-12-03", "Day", 300, "1229")],
 			"burn_rate": None,
-			"productive_slots": 7,
+			"productive_slots": {(date(2026, 12, 3), "Day"): set(range(7))},
 			"lost_hours": None,
 			"bell_counters": None,
 			"faults": [fault("100.1", "CRITICAL!", "2026-12-06 22:00:00", "Oil pressure <low>")],
@@ -214,14 +302,14 @@ class ExecuteTests(unittest.TestCase):
 			"last_service": None,
 			"oil_samples": [],
 		}
+		filters = {"asset": "TEST-ADT-01", "from_date": "2026-11-10", "to_date": "2026-12-10"}
 		with patch.object(report, "fetch_machine_data", return_value=data):
-			columns, rows, message, chart, summary = report.execute(
-				{"asset": "TEST-ADT-01", "shift_date": "2026-12-06", "shift": "Day"}
-			)
+			columns, rows, message, chart, summary = report.execute(filters)
 		self.assertEqual(columns[5]["fieldname"], "severity")
 		self.assertIsNone(chart)
+		self.assertEqual(summary[1]["label"], "SMR (Bell)")
 		self.assertEqual(summary[2]["value"], "Critical")
-		self.assertEqual(summary[2]["indicator"], "Red")
+		self.assertEqual(summary[3]["label"], "Breakdown hours (10 Nov - 10 Dec)")
 		self.assertIn("1 critical", summary[4]["value"])
 		self.assertIn("&lt;low&gt;", message)
 		self.assertNotIn("<low>", message)
