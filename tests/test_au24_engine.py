@@ -127,7 +127,7 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(row['utilisation_percent'], 1)
         self.assertTrue(row['working_hours_anomaly'])
 
-    def test_capped_day_night_and_weighted_tree_totals_propagate_anomalies(self):
+    def test_capped_day_night_and_weighted_tree_totals_warn_only_on_shifts(self):
         c = importlib.import_module(MODULE)
         atoms = []
         for day, shift, work, bd in [('2026-12-01', 'Day', 33163, 3),
@@ -138,17 +138,18 @@ class Engine24Tests(unittest.TestCase):
                        shift_date=day, shift=shift, is_atomic=True)
             atoms.append(row)
         daily = c.total_row(atoms[:2])
-        self.assertEqual(daily['working_hours'], 33183)
+        self.assertEqual(daily['working_hours'], 24)
         self.assertEqual(daily['effective_working_hours'], 24)
         tree = c.build_report_tree(atoms)
         for row in tree:
-            if not row.get('is_atomic') and (row.get('shift_date') != '2026-12-02'):
-                self.assertTrue(row['working_hours_anomaly'])
-                self.assertTrue(row['use_of_availability_inconsistent'])
-                self.assertTrue(row['utilisation_inconsistent'])
+            if not row.get('is_atomic'):
+                self.assertEqual(row['working_hours'], row['effective_working_hours'])
+                self.assertFalse(row.get('working_hours_anomaly'))
+                self.assertFalse(row.get('use_of_availability_inconsistent'))
+                self.assertFalse(row.get('utilisation_inconsistent'))
         total = tree[-1]
         self.assertEqual(total['effective_working_hours'], 30)
-        self.assertEqual(total['working_hours'], 33189)
+        self.assertEqual(total['working_hours'], 30)
         self.assertEqual(total['use_of_availability_available'], 34)
         self.assertAlmostEqual(total['use_of_availability_percent'], 30 / 34)
         self.assertAlmostEqual(total['utilisation_percent'], 30 / 36)
@@ -179,7 +180,10 @@ class Engine24Tests(unittest.TestCase):
             tree, warnings = c.build_rows(f, [asset],
                 {('LAB', '2026-12-01'): dict(shift_system='2x12Hour')}, preuse, [])
         self.assertEqual(preuse, original)
-        self.assertEqual(tree[-1]['working_hours'], 33163)
+        day = next(row for row in tree if row.get('is_atomic') and row['shift'] == 'Day')
+        self.assertEqual(day['working_hours'], 33163)
+        self.assertTrue(day['working_hours_anomaly'])
+        self.assertEqual(tree[-1]['working_hours'], 12)
         self.assertEqual(tree[-1]['effective_working_hours'], 12)
         self.assertTrue(warnings)
 
