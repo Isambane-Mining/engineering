@@ -2593,10 +2593,11 @@ function all_downtime_records_verified() {
                     || row.breakdown_start_datetime
                     || "-",
 
-                resolved:
-                    row.resolved_time
-                    || row.resolved_datetime
-                    || "OPEN"
+                resolved: row.resolved_time || row.resolved_datetime || "OPEN",
+                au_unavailable: row.au_unavailable != null ? Boolean(row.au_unavailable) : (String(row.status_key || row.status || "").toLowerCase().includes("open") && row.exclude_from_au !== 1 && row.exclude_from_au !== true),
+                adt_average_available: row.adt_average_available != null ? Number(row.adt_average_available) : null,
+                adt_fleet_total: row.adt_fleet_total != null ? Number(row.adt_fleet_total) : null,
+                adt_availability_verified: Boolean(row.adt_availability_verified)
             }))
             : [];
 
@@ -2619,8 +2620,18 @@ function all_downtime_records_verified() {
             String(row.status).toLowerCase().includes("closed")
         );
 
-        const available_rows =
-            all_rows.length - open_rows.length;
+        const adt_average_row = hourly
+            ? all_rows.find(row =>
+                row.category.toLowerCase() === "adt"
+                && row.adt_availability_verified
+                && row.adt_average_available != null
+                && Number.isFinite(row.adt_average_available)
+            )
+            : null;
+
+        const available_rows = hourly
+            ? (adt_average_row ? adt_average_row.adt_average_available : null)
+            : all_rows.length - open_rows.length;
 
         const category_map = {};
 
@@ -2639,10 +2650,23 @@ function all_downtime_records_verified() {
             category_map[category].total += 1;
 
             if (
-                String(row.status)
-                    .toLowerCase()
-                    .includes("open")
+                hourly && category.toLowerCase() === "adt"
+                && row.adt_availability_verified
+                && row.adt_average_available != null
             ) {
+                category_map[category].average_available = row.adt_average_available;
+                category_map[category].average_fleet_total = row.adt_fleet_total;
+            }
+
+            const is_open = String(row.status)
+                .toLowerCase()
+                .includes("open");
+
+            const reduces_au_availability = hourly
+                ? row.au_unavailable
+                : is_open;
+
+            if (reduces_au_availability) {
                 category_map[category].down += 1;
             } else {
                 category_map[category].available += 1;
@@ -2653,12 +2677,18 @@ function all_downtime_records_verified() {
             category_map
         )
             .map(summary => {
-                const percentage = summary.total
-                    ? (summary.available / summary.total) * 100
-                    : 0;
+                const total = summary.average_fleet_total ?? summary.total;
+                const available = summary.average_available ?? summary.available;
+                const down = summary.average_available != null
+                    ? Math.max(0, total - available)
+                    : summary.down;
+                const percentage = total ? (available / total) * 100 : 0;
 
                 return {
                     ...summary,
+                    total,
+                    available,
+                    down,
                     percentage: percentage,
                     colour:
                         percentage >= 85
@@ -2677,7 +2707,7 @@ function all_downtime_records_verified() {
                 <div class="dt-modern-category-card ${summary.colour}">
                     <div>
                         <strong>
-                            ${summary.available}/${summary.total}
+                            ${summary.average_available != null ? Number(summary.available).toFixed(2) : summary.available}/${summary.total}
                         </strong>
                         <span>${frappe.utils.escape_html(summary.category)}</span>
                     </div>
@@ -2687,7 +2717,7 @@ function all_downtime_records_verified() {
                             ? "has-down"
                             : "all-clear"
                     }">
-                        ${summary.down} ${__("down")}
+                        ${summary.average_available != null ? Number(summary.down).toFixed(2) : summary.down} ${__("down")}
                     </small>
                 </div>
             `)
@@ -3026,8 +3056,8 @@ function all_downtime_records_verified() {
                         </div>
 
                         <div class="dt-modern-kpi green">
-                            <span>${hourly ? __("Available") : __("Closed")}</span>
-                            <strong>${available_rows}</strong>
+                            <span>${hourly ? __("Average ADTs Available") : __("Closed")}</span>
+                            <strong>${available_rows == null ? "—" : Number(available_rows).toFixed(2)}</strong>
                         </div>
 
                         <div class="dt-modern-kpi orange">
@@ -3178,8 +3208,8 @@ function all_downtime_records_verified() {
                 colour: "#dc2626"
             },
             {
-                label: "AVAILABLE AT END",
-                value: String(available_count),
+                label: "AVERAGE ADTS AVAILABLE",
+                value: available_count == null ? "—" : Number(available_count).toFixed(2),
                 colour: "#16a34a"
             },
             {
@@ -3283,7 +3313,7 @@ function all_downtime_records_verified() {
                     ctx.font = "bold 30px Arial";
                     ctx.textAlign = "left";
                     ctx.fillText(
-                        `${summary.available}/${summary.total}`,
+                        `${summary.average_available != null ? Number(summary.available).toFixed(2) : summary.available}/${summary.total}`,
                         x + 18,
                         card_y + 42
                     );

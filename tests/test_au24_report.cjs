@@ -90,19 +90,18 @@ test('one rank column and bottom totals cannot be moved by local sorting/filteri
 });
 
 
-test('working-hours anomalies warn on raw cells and both capped percentages at every level', () => {
+test('working-hours anomalies warn only on individual shift rows', () => {
     const { settings } = load();
     for (const indent of [0, 1, 2, 3]) {
-        const data = { formula: 'Industry Formula', indent, working_hours: 33163,
+        const data = { formula: 'Industry Formula', indent, is_atomic: indent === 3, working_hours: 33163,
             effective_working_hours: 12, working_hours_anomaly: true,
             use_of_availability_inconsistent: true, utilisation_inconsistent: true };
         for (const fieldname of ['working_hours', 'use_of_availability_percent', 'utilisation_percent']) {
             const html = settings.formatter(fieldname === 'working_hours' ? 33163 : 1,
                 null, { fieldname }, data, String);
-            assert.ok(html.includes('⚠'));
-            assert.ok(html.includes('Recorded Working Hours: 33163 h'));
-            assert.ok(html.includes('Calculation Working Hours: 12 h'));
-            assert.ok(html.includes('capped at scheduled Shift Hours per shift'));
+            assert.equal(html.includes('⚠'), indent === 3);
+            assert.equal(html.includes('Recorded Working Hours: 33163 h'), indent === 3);
+            assert.equal(html.includes('Calculation Working Hours: 12 h'), indent === 3);
         }
         const availability = settings.formatter(.75, null, { fieldname: 'availability_percent' }, data, String);
         assert.ok(!availability.includes('⚠'));

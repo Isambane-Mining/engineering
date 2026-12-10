@@ -326,10 +326,10 @@ function render_hourly_downtime_html() {
     category_order.forEach(function (category) {
         const rows = grouped[category] || [];
         const category_total = rows.length;
-        const category_open = rows.filter(function (row) {
-            return row.status_key === "open";
+        const category_unavailable = rows.filter(function (row) {
+            return row.au_unavailable === true;
         }).length;
-        const category_available = category_total - category_open;
+        const category_available = category_total - category_unavailable;
 
         if (category_total > 0) {
             available_by_category[category] = {
