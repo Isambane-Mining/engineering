@@ -37,13 +37,13 @@ const RESULT = {
 	machines: [
 		{
 			rank: 1, asset: "TEST-ADT-01", label: "Test <ADT> 1", category: "ADT", critical: 2, high: 3, medium: 1,
-			iot_critical: 2, iot_high: 1, paper: 1, condition: 1, breakdowns: 4, breakdown_hours: 30.5,
+			iot_critical: 2, iot_high: 1, iot_other: 3, paper: 1, paper_medium: 2, condition_critical: 0, condition: 1, breakdowns: 4, breakdown_hours: 30.5,
 			findings: [{ indicator: "Engine overheat", severity: "Critical" }, { indicator: "Diesel vs benchmark", severity: "High" }],
 			more_findings: 2, risk: "Critical", has_iot: true, since: null,
 		},
 		{
 			rank: 2, asset: "TEST-DOZ-01", label: "Test Dozer", category: "Dozer", critical: 0, high: 2, medium: 0,
-			iot_critical: 0, iot_high: 0, paper: 2, condition: 0, breakdowns: 1, breakdown_hours: 3,
+			iot_critical: 0, iot_high: 0, iot_other: 0, paper: 2, paper_medium: 0, condition_critical: 0, condition: 0, breakdowns: 1, breakdown_hours: 3,
 			findings: [{ indicator: "Meter readings", severity: "High" }], more_findings: 0,
 			risk: "High", has_iot: false, since: "2026-12-02",
 		},
@@ -52,7 +52,7 @@ const RESULT = {
 		{ settlement: "MRS-00001", asset: "TEST-DOZ-01", label: "Test Dozer", settled_on: "2026-12-01 09:30:00", settled_by: "tester@example.com", settled_by_name: "Test User", note: "Hose replaced", back: true },
 		{ settlement: "MRS-00002", asset: "TEST-ADT-09", label: "Test ADT 9", settled_on: "2026-12-05 10:00:00", settled_by: "tester@example.com", settled_by_name: "Test User", note: "Sensor fixed", back: false },
 	],
-	totals: { checked: 9, at_risk: 2, critical: 2, high: 5, settled: 1 },
+	totals: { checked: 9, at_risk: 2, iot: 3, paper: 3, settled: 1 },
 	scope: { site: "Test Site", from_date: "2026-11-11", to_date: "2026-12-11", iot_faults: "Medium and up", show_top: 10 },
 };
 
@@ -151,6 +151,14 @@ test("asks for a site, then loads and ranks the machines", async () => {
 		assert.equal(await page.getAttribute(".trm-ranking tbody tr:first-child", "class"), "pm-first");
 		const first = await page.textContent(".trm-ranking tbody tr:first-child td:nth-child(2) strong");
 		assert.equal(first, "Test <ADT> 1");
+		const headers = await page.$$eval(".trm-ranking th", (cells) => cells.map((cell) => cell.textContent));
+		assert.deepEqual(headers.slice(2, 5), ["1. High IoT C / H", "2. Paper", "3. Other IoT"]);
+		const steps = await page.$$eval(".trm-ranking tbody tr:first-child td", (cells) => cells.slice(2, 5).map((cell) => cell.innerText));
+		assert.deepEqual(steps, ["2 / 1", "1\n2 medium", "3"]);
+		assert.deepEqual(
+			await page.$$eval(".re-kpi strong", (cells) => cells.map((cell) => cell.textContent)),
+			["2", "3", "3", "1"]
+		);
 		const dozer = await page.textContent(".trm-ranking tbody tr:nth-child(2)");
 		assert.match(dozer, /No IoT data/);
 		assert.match(dozer, /New since settled · from 02-12-2026/);

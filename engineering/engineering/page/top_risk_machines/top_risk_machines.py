@@ -3,9 +3,12 @@
 """Top Risk Machines: a site's machines ranked by their Machine Report findings.
 
 Each machine is graded with the Machine Report's own fetch and rules, so a
-severity here always matches that report. Machines rank by Critical findings,
-then High findings from any source (IoT, paper shift checks, condition); IoT
-breaks ties, then Medium findings and breakdown hours.
+severity here always matches that report. Machines rank in this order:
+1. High-severity IoT faults (Critical, then High),
+2. paper shift checks (High, then Medium),
+3. other IoT faults (Medium),
+then condition findings (breakdowns, oil), other Medium findings and
+breakdown hours.
 
 A settled machine stays off the list until it gets a new Critical or High
 finding from the day after it was settled. Results per machine are cached for
@@ -53,6 +56,8 @@ DEFAULT_SHOW_TOP = 10
 MAX_MACHINES = 80
 CACHE_SECONDS = 600
 MAX_FINDINGS = 3
+# Order of the main findings shown per machine, the same as the ranking.
+SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
 
 
 # ---------------------------------------------------------------------------
@@ -197,25 +202,33 @@ def summarize(rows, data):
 		"medium": 0,
 		"iot_critical": 0,
 		"iot_high": 0,
+		"iot_other": 0,
 		"paper": 0,
+		"paper_medium": 0,
+		"condition_critical": 0,
 		"condition": 0,
 	}
 	findings = []
 	for row in rows:
 		severity = row.get("severity")
 		rank = report.SEVERITY_RANK.get(severity, 0)
+		section = row.get("section")
 		if severity in ("Medium", "Watch"):
 			summary["medium"] += 1
+			if section == report.SECTION_IOT:
+				summary["iot_other"] += 1
+			elif section == report.SECTION_SHIFT:
+				summary["paper_medium"] += 1
 		if rank < report.SEVERITY_RANK["High"]:
 			continue
 		summary["critical" if severity == "Critical" else "high"] += 1
-		section = row.get("section")
 		if section == report.SECTION_IOT:
 			summary["iot_critical" if severity == "Critical" else "iot_high"] += 1
 		elif section == report.SECTION_SHIFT:
 			summary["paper"] += 1
 		else:
 			summary["condition"] += 1
+			summary["condition_critical"] += severity == "Critical"
 		findings.append(
 			{
 				"section": section,
@@ -224,7 +237,7 @@ def summarize(rows, data):
 				"severity": severity,
 			}
 		)
-	findings.sort(key=lambda finding: -report.SEVERITY_RANK[finding["severity"]])
+	findings.sort(key=lambda f: (SECTION_ORDER.get(f["section"], 2), -report.SEVERITY_RANK[f["severity"]]))
 	breakdowns = [r for r in (data.get("breakdowns") or []) if (r.get("downtime_type") or "") == "Breakdown"]
 	summary.update(
 		{
@@ -241,10 +254,13 @@ def summarize(rows, data):
 
 def rank_key(machine):
 	return (
-		-machine["critical"],
-		-machine["high"],
 		-machine["iot_critical"],
 		-machine["iot_high"],
+		-machine["paper"],
+		-machine["paper_medium"],
+		-machine["iot_other"],
+		-machine["condition_critical"],
+		-machine["condition"],
 		-machine["medium"],
 		-machine["breakdown_hours"],
 		-machine["breakdowns"],
@@ -302,8 +318,8 @@ def collect(assets, settlements, filters, grade_machine):
 		"totals": {
 			"checked": len(assets),
 			"at_risk": len(ranked),
-			"critical": sum(machine["critical"] for machine in ranked),
-			"high": sum(machine["high"] for machine in ranked),
+			"iot": sum(machine["iot_critical"] + machine["iot_high"] for machine in ranked),
+			"paper": sum(machine["paper"] for machine in ranked),
 			"settled": sum(1 for entry in settled if not entry["back"]),
 		},
 		"scope": {

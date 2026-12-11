@@ -69,15 +69,29 @@ def row(section, severity, indicator="Test finding"):
 	return {"section": section, "indicator": indicator, "value": "1", "severity": severity}
 
 
-def summary(asset, critical=0, high=0, iot_critical=0, iot_high=0, medium=0, hours=0.0, breakdowns=0):
+def summary(
+	asset,
+	iot_critical=0,
+	iot_high=0,
+	paper=0,
+	paper_medium=0,
+	iot_other=0,
+	condition=0,
+	medium=0,
+	hours=0.0,
+	breakdowns=0,
+):
 	return {
-		"critical": critical,
-		"high": high,
-		"medium": medium,
+		"critical": iot_critical,
+		"high": iot_high + paper + condition,
+		"medium": medium + paper_medium + iot_other,
 		"iot_critical": iot_critical,
 		"iot_high": iot_high,
-		"paper": 0,
-		"condition": 0,
+		"iot_other": iot_other,
+		"paper": paper,
+		"paper_medium": paper_medium,
+		"condition_critical": 0,
+		"condition": condition,
 		"findings": [],
 		"more_findings": 0,
 		"breakdowns": breakdowns,
@@ -106,10 +120,12 @@ def asset(name):
 class SummarizeTests(unittest.TestCase):
 	def test_counts_by_severity_and_section(self):
 		rows = [
-			row(report.SECTION_IOT, "Critical", "Engine overheat"),
-			row(report.SECTION_IOT, "High"),
-			row(report.SECTION_SHIFT, "High", "Diesel vs benchmark"),
 			row(report.SECTION_CONDITION, "Critical", "Oil: Engine"),
+			row(report.SECTION_SHIFT, "High", "Diesel vs benchmark"),
+			row(report.SECTION_IOT, "High", "Brake pressure"),
+			row(report.SECTION_IOT, "Critical", "Engine overheat"),
+			row(report.SECTION_IOT, "Medium"),
+			row(report.SECTION_SHIFT, "Watch"),
 			row(report.SECTION_CONDITION, "Watch"),
 			row(report.SECTION_SHIFT, "Data issue"),
 			row(report.SECTION_CONDITION, "OK"),
@@ -123,13 +139,18 @@ class SummarizeTests(unittest.TestCase):
 			],
 		}
 		result = page.summarize(rows, data)
-		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 2, 1))
-		self.assertEqual((result["iot_critical"], result["iot_high"]), (1, 1))
-		self.assertEqual((result["paper"], result["condition"]), (1, 1))
+		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 2, 3))
+		self.assertEqual((result["iot_critical"], result["iot_high"], result["iot_other"]), (1, 1, 1))
+		self.assertEqual((result["paper"], result["paper_medium"]), (1, 1))
+		self.assertEqual((result["condition_critical"], result["condition"]), (1, 1))
 		self.assertEqual((result["breakdowns"], result["breakdown_hours"]), (2, 4.2))
 		self.assertEqual(result["risk"], "Critical")
 		self.assertTrue(result["has_iot"])
-		self.assertEqual([f["severity"] for f in result["findings"]], ["Critical", "Critical", "High"])
+		# Main findings follow the ranking order: high IoT, then paper, then condition.
+		self.assertEqual(
+			[f["indicator"] for f in result["findings"]],
+			["Engine overheat", "Brake pressure", "Diesel vs benchmark"],
+		)
 		self.assertEqual(result["more_findings"], 1)
 
 	def test_machine_without_iot_data(self):
@@ -139,13 +160,14 @@ class SummarizeTests(unittest.TestCase):
 
 
 class RankingTests(unittest.TestCase):
-	def test_worst_finding_from_any_source_ranks_first(self):
+	def test_high_iot_then_paper_then_other_iot(self):
 		grades = {
-			"IOT-ONE-CRIT": summary("IOT-ONE-CRIT", critical=1, iot_critical=1),
-			"PAPER-HIGHS": summary("PAPER-HIGHS", high=3, hours=72),
-			"IOT-HIGHS": summary("IOT-HIGHS", high=3, iot_high=3),
-			"TWO-CRIT": summary("TWO-CRIT", critical=2, high=1),
-			"MEDIUM-ONLY": summary("MEDIUM-ONLY", medium=2),
+			"OTHER-IOT": summary("OTHER-IOT", iot_other=5),
+			"PAPER-MEDIUM": summary("PAPER-MEDIUM", paper_medium=1),
+			"PAPER-HIGH": summary("PAPER-HIGH", paper=1, condition=4, hours=72),
+			"IOT-HIGH": summary("IOT-HIGH", iot_high=1),
+			"IOT-CRIT": summary("IOT-CRIT", iot_critical=1),
+			"CONDITION": summary("CONDITION", condition=3),
 			"CLEAN": summary("CLEAN"),
 		}
 		result = page.collect(
@@ -153,15 +175,26 @@ class RankingTests(unittest.TestCase):
 		)
 		self.assertEqual(
 			[m["asset"] for m in result["machines"]],
-			["TWO-CRIT", "IOT-ONE-CRIT", "IOT-HIGHS", "PAPER-HIGHS", "MEDIUM-ONLY"],
+			["IOT-CRIT", "IOT-HIGH", "PAPER-HIGH", "PAPER-MEDIUM", "OTHER-IOT", "CONDITION"],
 		)
-		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5])
-		self.assertEqual(result["totals"]["checked"], 6)
-		self.assertEqual(result["totals"]["at_risk"], 5)
-		self.assertEqual(result["totals"]["critical"], 3)
+		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6])
+		self.assertEqual(result["totals"]["checked"], 7)
+		self.assertEqual(result["totals"]["at_risk"], 6)
+		self.assertEqual((result["totals"]["iot"], result["totals"]["paper"]), (2, 1))
+
+	def test_ties_within_a_step_go_to_the_next_step(self):
+		grades = {
+			"A": summary("A", iot_high=2, paper=0, iot_other=3),
+			"B": summary("B", iot_high=2, paper=1),
+			"C": summary("C", iot_high=2, paper=1, iot_other=1),
+		}
+		result = page.collect(
+			[asset(name) for name in grades], {}, filters(), lambda name, *args: grades[name]
+		)
+		self.assertEqual([m["asset"] for m in result["machines"]], ["C", "B", "A"])
 
 	def test_show_top_cuts_the_list_but_not_the_totals(self):
-		grades = {f"M{i}": summary(f"M{i}", high=i) for i in range(1, 8)}
+		grades = {f"M{i}": summary(f"M{i}", paper=i) for i in range(1, 8)}
 		result = page.collect(
 			[asset(name) for name in grades],
 			{},
@@ -205,7 +238,7 @@ class SettledTests(unittest.TestCase):
 			[asset("A1")],
 			{"A1": self.settlement(datetime(2026, 12, 1, 9, 30))},
 			filters(),
-			lambda name, *args: summary(name, high=1),
+			lambda name, *args: summary(name, paper=1),
 		)
 		self.assertEqual(result["machines"][0]["since"], "2026-12-02")
 		self.assertTrue(result["settled"][0]["back"])
@@ -216,7 +249,7 @@ class SettledTests(unittest.TestCase):
 			[asset("A1")],
 			{"A1": self.settlement(datetime(2026, 12, 1, 9, 30))},
 			filters(),
-			lambda name, *args: summary(name, medium=3),
+			lambda name, *args: summary(name, paper_medium=3),
 		)
 		self.assertEqual(result["machines"], [])
 		self.assertFalse(result["settled"][0]["back"])

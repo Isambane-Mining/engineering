@@ -30,7 +30,7 @@
 				<header class="re-header"><div>
 					<div class="re-eyebrow">${__("ENGINEERING / RISK")}</div>
 					<h2>${__("Top Risk Machines")}</h2>
-					<p>${__("Machines ranked by their Machine Report findings: Critical first, then High, from IoT, paper checks and condition. Select a machine to open its Machine Report. Settle a machine once it has been dealt with.")}</p>
+					<p>${__("Machines ranked by their Machine Report findings: high-severity IoT faults first, then paper checks, then other IoT faults. Select a machine to open its Machine Report. Settle a machine once it has been dealt with.")}</p>
 				</div><span class="re-period"></span></header>
 				<div class="re-filters">
 					<div class="trm-site"></div><div class="trm-from"></div><div class="trm-to"></div>
@@ -54,7 +54,7 @@
 					<summary>${__("How machines are ranked")}</summary>
 					<dl>
 						<div><dt>${__("Findings")}</dt><dd>${__("Each machine is graded with the Machine Report itself, for the same dates and IoT Faults filter, so every severity matches that report.")}</dd></div>
-						<div><dt>${__("Order")}</dt><dd>${__("Most Critical findings first, then most High findings from any source. Ties go to the machine with more IoT Critical and High faults, then more Medium findings, then more breakdown hours.")}</dd></div>
+						<div><dt>${__("Order")}</dt><dd>${__("1. High-severity IoT faults: Critical, then High. 2. Paper checks: High, then Medium. 3. Other IoT faults (Medium). Remaining ties go to condition findings, then other Medium findings, then breakdown hours.")}</dd></div>
 						<div><dt>${__("Sources")}</dt><dd>${__("IoT: Bell fault codes and idle time. Paper: Pre-Use shifts, diesel against the OEM burn rate, hour meter and lost hours. Condition: breakdowns, open breakdowns, repeat failures and oil samples.")}</dd></div>
 						<div><dt>${__("Which machines")}</dt><dd>${__("Submitted plant assets at the site that aren't sold or scrapped. Machines with only Low or OK findings are left out. Results are kept for ten minutes.")}</dd></div>
 					</dl>
@@ -154,8 +154,8 @@
 			this.root.find(".re-kpis").html(
 				[
 					[__("Machines at risk"), totals.at_risk, __("of {0} checked at {1}", [totals.checked, scope.site])],
-					[__("Critical findings"), totals.critical, __("Across machines at risk")],
-					[__("High findings"), totals.high, __("Across machines at risk")],
+					[__("High IoT faults"), totals.iot, __("Critical and High, across machines at risk")],
+					[__("Paper findings"), totals.paper, __("High, across machines at risk")],
 					[__("Settled"), totals.settled, __("Off the list until a new finding")],
 				]
 					.map(([label, value, note]) => `<div class="re-kpi re-kpi-primary"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`)
@@ -181,16 +181,17 @@
 				return `<tr class="${m.rank === 1 ? "pm-first" : ""}" tabindex="0" data-asset="${esc(m.asset)}" title="${__("Open Machine Report")}">
 					<td>#${m.rank}</td>
 					<td><strong>${esc(m.label)}</strong><small>${esc(notes)}</small>${since}</td>
-					<td class="re-highlight">${m.critical}</td><td class="re-highlight">${m.high}</td>
-					<td>${iot}</td><td>${m.paper}</td><td>${m.condition}</td>
+					<td class="re-highlight">${iot}</td>
+					<td class="re-highlight"><strong>${m.paper}</strong><small>${__("{0} medium", [m.paper_medium])}</small></td>
+					<td>${m.has_iot ? m.iot_other : "—"}</td><td>${m.condition}</td>
 					<td><strong>${m.breakdowns}</strong><small>${esc(m.breakdown_hours)} h</small></td>
 					<td>${findings}</td><td><strong>${esc(m.risk)}</strong></td><td>${action}</td></tr>`;
 			});
 			return `<table class="re-table"><thead><tr>
 				<th>#</th><th>${__("Machine")}</th>
-				<th class="re-highlight">${__("Critical")}</th><th class="re-highlight">${__("High")}</th>
-				<th title="${__("Critical / High IoT findings")}">${__("IoT C / H")}</th>
-				<th title="${__("High findings from Pre-Use, diesel, hour meter and lost hours")}">${__("Paper")}</th>
+				<th class="re-highlight" title="${__("Critical / High IoT faults")}">${__("1. High IoT C / H")}</th>
+				<th class="re-highlight" title="${__("High findings from Pre-Use, diesel, hour meter and lost hours")}">${__("2. Paper")}</th>
+				<th title="${__("Medium IoT faults")}">${__("3. Other IoT")}</th>
 				<th title="${__("High findings from breakdowns and oil samples")}">${__("Condition")}</th>
 				<th>${__("Breakdowns")}</th><th>${__("Main findings")}</th><th>${__("Machine Report")}</th><th></th>
 			</tr></thead><tbody>${rows.join("")}</tbody></table>`;
