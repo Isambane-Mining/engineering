@@ -1,4 +1,7 @@
 import frappe
+from importlib import import_module
+from json import dumps
+from urllib.parse import urlencode
 from frappe.desk.query_report import run
 from urllib.parse import quote
 from frappe.utils import flt, getdate, get_datetime, add_days, date_diff, nowdate, now_datetime, time_diff_in_hours
@@ -70,6 +73,82 @@ UI_TITLES = {
     "Loader": "LOADER",
 }
 
+
+
+INDUSTRY_FORMULA = "Industry Formula"
+
+
+def industry_engine():
+    return import_module(
+        "engineering.engineering.report.availability_and_utilisation_engine_(24)."
+        "availability_and_utilisation_engine_(24)"
+    )
+
+
+def industry_filters(location, start_date, end_date, machine_scope, asset_ownership):
+    return {
+        "from_date": start_date, "to_date": end_date, "sites": [location],
+        "formula": INDUSTRY_FORMULA,
+        "machine_scope": {
+            "Production Machines": "Production Machines",
+            "Swing/Spare Machines": "Spare Machines",
+            "Production + Swing/Spare Machines": "All Machines",
+        }[machine_scope or "Production + Swing/Spare Machines"],
+        "asset_ownership": "Supplier Assets" if asset_ownership == SUPPLIER_ASSETS else asset_ownership,
+    }
+
+
+def industry_report_url(location, start_date, end_date, machine_scope, asset_ownership, assets=None):
+    filters = industry_filters(location, start_date, end_date, machine_scope, asset_ownership)
+    filters["sites"] = dumps(filters["sites"])
+    if assets:
+        filters["assets"] = dumps(assets)
+    return "/app/query-report/Availability%20and%20Utilisation%20Engine%20(24)?" + urlencode(filters, quote_via=quote)
+
+
+def industry_dashboard_values(row):
+    # Engine (24) returns ratios, not percentage points.
+    def percent(field):
+        value = row.get(field)
+        return None if value is None else value * 100
+    return {
+        "availability_percentage": percent("availability_percent"),
+        "utilisation_percentage": percent("use_of_availability_percent"),
+        "utilisation_available_hours": row.get("use_of_availability_available"),
+    }
+
+
+def dashboard_summary(rows, percentage_basis, **kwargs):
+    if percentage_basis == INDUSTRY_FORMULA:
+        return industry_dashboard_values(industry_engine().total_row(rows))
+    summary = au_engine.build_summary_row(rows, **kwargs)
+    au_engine.apply_au_percentage_basis([summary], percentage_basis)
+    return summary
+
+
+def fetch_industry_rows(location, start_date, end_date, machine_scope, asset_ownership):
+    engine = industry_engine()
+    engine.check_access()
+    filters = engine.validate_filters(industry_filters(
+        location, start_date, end_date, machine_scope, asset_ownership
+    ))
+    assets, days, preuse, pbm = engine.read_sources(filters)
+    if not assets:
+        return []
+    rows, _warnings = engine.build_rows(filters, assets, days, preuse, pbm)
+    spare_ids = au_engine.get_spare_swing_assets(filters.from_date, filters.to_date, filters.sites)
+    spare_fleets = {a.asset_name for a in engine.filter_assets_by_scope(assets, spare_ids, "Spare Machines")}
+    asset_ids = {a.asset_name: a.name for a in assets}
+    output = []
+    for row in rows:
+        if row.get("is_total_row"):
+            continue
+        fleet = row.get("fleet_number")
+        output.append(dict(row, **industry_dashboard_values(row),
+                           asset_category=row.get("asset_type"), asset_name=fleet,
+                           location=row.get("site"), asset_id=asset_ids.get(fleet),
+                           is_spare_swing_unit=int(fleet in spare_fleets)))
+    return output
 
 
 def get_site_colour_map():
@@ -400,17 +479,8 @@ def build_scope_averages_from_source_rows(rows):
             if not category_rows:
                 continue
 
-            summary = (
-                au_engine.build_summary_row(
-                    category_rows,
-                    indent=0,
-                    asset_category=category,
-                )
-            )
-
-            au_engine.apply_au_percentage_basis(
-                [summary],
-                percentage_basis,
+            summary = dashboard_summary(
+                category_rows, percentage_basis, indent=0, asset_category=category,
             )
 
             target[category] = {
@@ -850,6 +920,11 @@ def execute(filters=None):
             ),
         })
 
+    hours_rows = source_rows
+    if au_target_filter == INDUSTRY_FORMULA:
+        hours_rows = fetch_grouped_data(location, start_date, end_date, machine_scope, "85% A & U", asset_ownership)
+        frappe.local.daily_dashboard_au_target_filter = au_target_filter
+
     dashboard_html = build_dashboard_html(
         location,
         start_date,
@@ -865,7 +940,9 @@ def execute(filters=None):
         hours_asset,
         asset_ownership,
         chart_categories,
-        tyre_damage_records=fetch_tyre_damage_records(source_rows, location, start_date, end_date, hours_asset),
+        tyre_damage_records=fetch_tyre_damage_records(source_rows, location, start_date, end_date, None if au_target_filter == INDUSTRY_FORMULA else hours_asset),
+        hours_rows=hours_rows,
+        hours_tyre_damage_records=fetch_tyre_damage_records(hours_rows, location, start_date, end_date, hours_asset) if au_target_filter == INDUSTRY_FORMULA else None,
     )
 
     columns = [{"label": "", "fieldname": "noop", "fieldtype": "Data", "width": 1}]
@@ -901,6 +978,9 @@ def fetch_grouped_data(
     frappe.local.daily_dashboard_au_target_filter = (
         percentage_basis
     )
+
+    if percentage_basis == INDUSTRY_FORMULA:
+        return fetch_industry_rows(location, start_date, end_date, machine_scope, asset_ownership)
 
     engine_filters = frappe._dict({
         "from_date": start_date,
@@ -1190,24 +1270,16 @@ def build_machine_series_from_source_rows(rows, short_haul_hours=None):
             ].items()
         ):
 
-            summary = (
-                au_engine.build_summary_row(
-                    machine_rows,
-                    indent=2,
-                    asset_category=category,
-                    asset_name=machine,
-                )
-            )
-
-            au_engine.apply_au_percentage_basis(
-                [summary],
-                percentage_basis,
+            summary = dashboard_summary(
+                machine_rows, percentage_basis, indent=2,
+                asset_category=category, asset_name=machine,
             )
 
             output[
                 category
             ].append({
                 "machine": machine,
+                **({"asset_id": machine_rows[0].get("asset_id")} if percentage_basis == INDUSTRY_FORMULA else {}),
                 "short_haul_hours": (short_haul_hours or {}).get(machine, 0),
                 "short_haul_percentage": short_haul_percentage(
                     (short_haul_hours or {}).get(machine, 0),
@@ -1240,7 +1312,11 @@ def bubble_colour(metric, value):
         "85% A & U",
     )
 
-    target = 85 if target_filter == "85% A & U" else 100
+    if target_filter == INDUSTRY_FORMULA:
+        targets = industry_engine().TARGETS[INDUSTRY_FORMULA]
+        target = targets[0 if metric == "avail" else 1] * 100
+    else:
+        target = 85 if target_filter == "85% A & U" else 100
     warning = target - 10
 
     if value >= target:
@@ -1253,6 +1329,8 @@ def bubble_colour(metric, value):
 
 
 def fmt_percent(value):
+    if getattr(frappe.local, "daily_dashboard_au_target_filter", None) == INDUSTRY_FORMULA:
+        return "—" if value is None else f"{float(value):.2f}%"
     if value is None:
         return "0.0%"
     return f"{min(100.0, max(0.0, float(value))):.1f}%"
@@ -1666,6 +1744,8 @@ def build_dashboard_html(
     asset_ownership="Isambane & Excavo Assets",
     chart_categories=None,
     tyre_damage_records=None,
+    hours_rows=None,
+    hours_tyre_damage_records=None,
 ):
     site_safe = esc(location)
     summary_type_safe = esc(summary_type or "Average Per Machine")
@@ -1699,6 +1779,7 @@ def build_dashboard_html(
         metric_values,
         card_machine_scope,
         card_asset_ownership,
+        card_rows=None,
     ):
         cards = []
 
@@ -1718,6 +1799,15 @@ def build_dashboard_html(
                 f"&asset_ownership={quote(str(card_asset_ownership))}"
             )
 
+            card_report_title = "Open Availability and Utilisation Month End Report"
+            if au_target_filter == INDUSTRY_FORMULA:
+                want_spare = card_machine_scope == "Swing/Spare Machines"
+                category_assets = sorted({row["asset_id"] for row in (card_rows or [])
+                                          if get_indent(row) == 3 and get_category(row) == category
+                                          and row.get("asset_id") and bool(row.get("is_spare_swing_unit")) == want_spare})
+                category_month_end_url = industry_report_url(location, start_date, end_date, card_machine_scope, card_asset_ownership, category_assets)
+                card_report_title = "Open Engine (24) for this category" if category_assets else "Open Engine (24) for this machine scope and ownership"
+
             cards.append(f'''
 <div class="isd-metric">
     <div class="isd-metric-title">
@@ -1728,7 +1818,7 @@ def build_dashboard_html(
         <div
             class="isd-mbubble {bubble_colour('avail', av)}"
             onclick="window.open('{category_month_end_url}', '_blank')"
-            title="Open Availability and Utilisation Month End Report"
+            title="{card_report_title}"
             style="cursor:pointer;"
         >
             <div class="isd-mbubble-label">
@@ -1743,7 +1833,7 @@ def build_dashboard_html(
         <div
             class="isd-mbubble {bubble_colour('util', ut)}"
             onclick="window.open('{category_month_end_url}', '_blank')"
-            title="Open Availability and Utilisation Month End Report"
+            title="{card_report_title}"
             style="cursor:pointer;"
         >
             <div class="isd-mbubble-label">
@@ -1774,6 +1864,7 @@ def build_dashboard_html(
             ownership_section.get("production_avgs") or {},
             "Production Machines",
             ownership_scope,
+            ownership_section.get("source_rows"),
         )
 
         metric_bands.append(f'''
@@ -1806,6 +1897,7 @@ def build_dashboard_html(
             ownership_section.get("spare_avgs") or {},
             "Swing/Spare Machines",
             ownership_scope,
+            ownership_section.get("source_rows"),
         )
 
         metric_bands.append(f'''
@@ -1834,6 +1926,7 @@ def build_dashboard_html(
 
     metric_bands_html = "".join(metric_bands)
 
+    kpi_precision = 2 if au_target_filter == INDUSTRY_FORMULA else 1
     if summary_type == "Average Per Machine":
         ownership_chart_categories = (
             chart_categories
@@ -1843,7 +1936,7 @@ def build_dashboard_html(
         ownership_machine_charts = []
 
         for category in ownership_chart_categories:
-            ownership_machine_charts.append(au_kpi_row(category, avgs.get(category) or {}, tyre_counts.get(category)))
+            ownership_machine_charts.append(au_kpi_row(category, avgs.get(category) or {}, tyre_counts.get(category), precision=kpi_precision))
             for ownership_section in ownership_average_sections:
                 ownership_scope = (
                     ownership_section.get(
@@ -1893,7 +1986,7 @@ def build_dashboard_html(
         )
 
     else:
-        chart_html = ''.join(au_kpi_row(category, avgs.get(category) or {}, tyre_counts.get(category))
+        chart_html = ''.join(au_kpi_row(category, avgs.get(category) or {}, tyre_counts.get(category), precision=kpi_precision)
                              for category in (chart_categories or UI_CATEGORIES)) + build_selected_summary_chart_html(
             summary_type,
             location,
@@ -1910,31 +2003,41 @@ def build_dashboard_html(
                 "100% A & U",
             ),
         )
-    trend_html = build_trend_html(location, start_date, end_date, machine_scope)
+    trend_html = build_trend_html(location, start_date, end_date, machine_scope, asset_ownership)
 
     legend_target = 85 if au_target_filter == "85% A & U" else 100
     legend_warning = legend_target - 10
+    engine_label = "Availability and Utilisation Engine"
+    industry_legend = ""
+    if au_target_filter == INDUSTRY_FORMULA:
+        engine_label += " (24); Utilisation = Use of Availability (%)"
+        targets = industry_engine().TARGETS[INDUSTRY_FORMULA]
+        industry_legend = "".join(
+            f'<span>{label}: Green ≥{target:.0f}%; Blue {target - 10:.0f}%–&lt;{target:.0f}%; Red &lt;{target - 10:.0f}%</span>'
+            for label, target in zip(("Availability", "Utilisation"), (value * 100 for value in targets))
+        )
 
     au_dashboard_html = f'''
 <div class="isd-hourly-dashboard isd-daily-availability-dashboard">
     <div class="isd-note">
-        Showing: {summary_type_safe} | {site_safe} | {start_date} to {end_date}. Averages and graphs are calculated by the Availability and Utilisation Engine.
+        Showing: {summary_type_safe} | {site_safe} | {start_date} to {end_date}. Averages and graphs are calculated by the {engine_label}.
     </div>
 
     <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:10px 12px;margin:8px 0;border:1px solid #d8dde2;border-radius:8px;background:#ffffff;font-size:12px;font-weight:700;">
         <strong>Colour Legend ({esc(au_target_filter)}):</strong>
 
-        <span>
+        {industry_legend}
+        <span style="{'display:none;' if industry_legend else ''}">
             <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#dcfce7;border:2px solid #1e8e3e;vertical-align:middle;margin-right:5px;"></span>
             Green: ≥ {legend_target}%
         </span>
 
-        <span>
+        <span style="{'display:none;' if industry_legend else ''}">
             <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#dbeafe;border:2px solid #1a73e8;vertical-align:middle;margin-right:5px;"></span>
             Blue: {legend_warning}% – &lt;{legend_target}%
         </span>
 
-        <span>
+        <span style="{'display:none;' if industry_legend else ''}">
             <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#fee2e2;border:2px solid #d93025;vertical-align:middle;margin-right:5px;"></span>
             Red: &lt;{legend_warning}%
         </span>
@@ -1953,9 +2056,11 @@ def build_dashboard_html(
 </div>
 '''
 
+    if au_target_filter == INDUSTRY_FORMULA:
+        tyre_counts = damage_counts(hours_tyre_damage_records)
     hours_groups = {}
 
-    for row in source_rows or []:
+    for row in (source_rows if hours_rows is None else hours_rows) or []:
         if (
             not isinstance(row, dict)
             or get_indent(row) != 3
@@ -2081,6 +2186,9 @@ def build_dashboard_html(
             tyre_damage_counts=tyre_counts,
         )
 
+    if au_target_filter == INDUSTRY_FORMULA:
+        hours_dashboard_html = '<div class="isd-note">Industry Formula applies to A&amp;U Performance only. Hours Based Performance retains the existing 85% A&amp;U basis.</div>' + hours_dashboard_html
+
     return f'''
 <div class="daily-dashboard-tabs" style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
     <button type="button" class="btn btn-primary daily-dashboard-tab-button" data-tab="hours">Hours Based Performance</button>
@@ -2165,7 +2273,7 @@ def build_selected_summary_chart_html(summary_type, location, source_rows, avgs,
     summary_type = summary_type or "Average Per Machine"
 
     if summary_type == "Daily Summary":
-        return build_daily_summary_chart_html(location, start_date, end_date, machine_scope, au_target_filter)
+        return build_daily_summary_chart_html(location, start_date, end_date, machine_scope, au_target_filter, source_rows=source_rows)
 
     if summary_type == "Weekly Summary":
         return build_weekly_summary_chart_html(avgs, machine_scope)
@@ -2181,7 +2289,7 @@ def build_selected_summary_chart_html(summary_type, location, source_rows, avgs,
     )
 
 
-def build_daily_summary_chart_html(location, start_date, end_date, machine_scope="Production + Swing/Spare Machines", au_target_filter="100% A & U"):
+def build_daily_summary_chart_html(location, start_date, end_date, machine_scope="Production + Swing/Spare Machines", au_target_filter="100% A & U", source_rows=None):
     all_dates = []
 
     try:
@@ -2212,13 +2320,13 @@ def build_daily_summary_chart_html(location, start_date, end_date, machine_scope
             or "85% A & U"
         )
 
-        day_rows = fetch_grouped_data(
-            location,
-            date_value,
-            date_value,
-            machine_scope,
-            effective_au_target_filter,
-        )
+        if effective_au_target_filter == INDUSTRY_FORMULA and source_rows is not None:
+            day_rows = [dict(row, asset_name=None, asset=row.get("asset_category"), indent=0)
+                        for row in source_rows if get_indent(row) == 1 and str(row.get("shift_date")) == date_value]
+        else:
+            day_rows = fetch_grouped_data(
+                location, date_value, date_value, machine_scope, effective_au_target_filter,
+            )
 
         day_avgs = build_summary_averages_from_source_rows(
             day_rows
@@ -2228,8 +2336,8 @@ def build_daily_summary_chart_html(location, start_date, end_date, machine_scope
             values = day_avgs.get(category) or {}
 
             daily_category_values[(category, date_value)] = {
-                "avail": values.get("avail") if values.get("avail") is not None else 0.0,
-                "util": values.get("util") if values.get("util") is not None else 0.0,
+                "avail": values.get("avail") if effective_au_target_filter == INDUSTRY_FORMULA or values.get("avail") is not None else 0.0,
+                "util": values.get("util") if effective_au_target_filter == INDUSTRY_FORMULA or values.get("util") is not None else 0.0,
             }
 
     bars = []
@@ -2245,11 +2353,11 @@ def build_daily_summary_chart_html(location, start_date, end_date, machine_scope
             av = values.get("avail")
             ut = values.get("util")
 
-            if av is None:
-                av = 0.0
-
-            if ut is None:
-                ut = 0.0
+            if au_target_filter != INDUSTRY_FORMULA:
+                if av is None:
+                    av = 0.0
+                if ut is None:
+                    ut = 0.0
 
             bars.append(
                 f"<div class='isd-bar avail' title='{esc(category)} {day} Availability: {fmt_percent(av)}' style='height:{daily_height(av)}px;position:relative;overflow:visible;'>"
@@ -2397,7 +2505,7 @@ def build_monthly_summary_section(title, categories, avgs):
 '''
 
 
-def build_trend_html(location, start_date, end_date, machine_scope="Production + Swing/Spare Machines"):
+def build_trend_html(location, start_date, end_date, machine_scope="Production + Swing/Spare Machines", asset_ownership=IN_HOUSE_ASSETS):
 
     avail_util_url = (
         "/app/query-report/Availability%20and%20Utilisation%20Engine"
@@ -2406,6 +2514,9 @@ def build_trend_html(location, start_date, end_date, machine_scope="Production +
         f"&location={quote(str(location or ''))}"
         f"&machine_scope={quote(str(machine_scope or 'Production + Swing/Spare Machines'))}"
     )
+
+    if getattr(frappe.local, "daily_dashboard_au_target_filter", None) == INDUSTRY_FORMULA:
+        avail_util_url = industry_report_url(location, start_date, end_date, machine_scope, asset_ownership)
 
     return f'''
 <div class="isd-side">
@@ -2664,6 +2775,9 @@ def build_chart_html(
             ).strip()
 
             machine = esc(machine_raw)
+            industry = getattr(frappe.local, "daily_dashboard_au_target_filter", None) == INDUSTRY_FORMULA
+            asset_id_attr = f"data-asset-id='{esc(item.get('asset_id') or machine_raw)}' " if industry else ""
+            details_title = "Click to open Engine (24)" if industry else "Click to view downtime details"
             av = item.get("avail")
             ut = item.get("util")
 
@@ -2765,9 +2879,10 @@ def build_chart_html(
                 f"<div class='{av_class} "
                 f"daily-availability-clickable-bar' "
                 f"data-machine='{machine}' "
+                f"{asset_id_attr}"
                 f"title='{machine} Availability: "
                 f"{av_graph_label or 'No data'} - "
-                f"Click to view downtime details' "
+                f"{details_title}' "
                 f"style='height:{height(av)}px;"
                 f"position:relative;"
                 f"overflow:visible;'>"
@@ -2817,9 +2932,10 @@ def build_chart_html(
             bars.append(
                 f"<div class='{ut_class} daily-availability-clickable-bar' "
                 f"data-machine='{machine}' "
+                f"{asset_id_attr}"
                 f"title='{machine} Utilisation: "
                 f"{ut_graph_label or 'No data'} - "
-                f"Click to view downtime details' "
+                f"{details_title}' "
                 f"style='height:{height(ut)}px;"
                 f"position:relative;"
                 f"overflow:visible;'>"
@@ -3184,6 +3300,9 @@ def get_machine_downtime_details(
         au_target_filter
         or "100% A & U"
     )
+
+    if au_target_filter == INDUSTRY_FORMULA:
+        frappe.throw(_("Open Availability and Utilisation Engine (24) for Industry Formula details."))
 
     effective_end_date = min(
         getdate(end_date),
