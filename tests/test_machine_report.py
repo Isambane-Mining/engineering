@@ -5,12 +5,14 @@ A stand-in frappe module replaces the real one; all rows are made up.
 """
 
 import importlib.util
+import json
 import sys
 import types
 import unittest
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 
 class FrappeError(Exception):
@@ -281,6 +283,56 @@ class OilAndIdleTests(unittest.TestCase):
 	def test_idle_share(self):
 		rows = report.idle_rows({"idle_min": 100, "idle_max": 140, "hours_min": 1000, "hours_max": 1100})
 		self.assertEqual(rows[0]["severity"], "High")
+
+
+class LinkTests(unittest.TestCase):
+	START, END = date(2026, 11, 10), date(2026, 12, 10)
+
+	def url(self, row):
+		return report.attach_links([row], "TEST-ADT-01", self.START, self.END)[0]["source_url"]
+
+	def test_fault_row_links_to_filtered_list(self):
+		rows, _hidden = report.fault_rows([fault("100.1", "High", "2026-12-06 22:00:00")], 0)
+		url = self.url(rows[0])
+		self.assertTrue(url.startswith("/app/bell-equipment-fault-codes?"))
+		query = parse_qs(urlsplit(url).query)
+		self.assertEqual(query["asset"], ["TEST-ADT-01"])
+		self.assertEqual(query["fault_code"], ["100.1"])
+		self.assertEqual(query["record_type"], ["Fault Event"])
+		self.assertEqual(json.loads(query["occurred_at"][0]), ["Between", ["2026-11-10", "2026-12-10"]])
+		self.assertNotIn("ref", rows[0])
+
+	def test_single_records_link_to_the_document(self):
+		service = breakdown("2026-11-19 13:00:00", 2, None, "Service", kind="Planned Maintenance")
+		service["name"] = "TEST/PBM 01"
+		rows = report.breakdown_rows([], service)
+		self.assertEqual(self.url(rows[-1]), "/app/plant-breakdown-or-maintenance/TEST%2FPBM%2001")
+
+	def test_repeat_failure_filters_classification_and_breakdowns(self):
+		records = [breakdown(f"2026-12-0{day} 08:00:00", 1, "Electrical") for day in (1, 2, 3)]
+		row = next(r for r in report.breakdown_rows(records, None) if r["indicator"].startswith("Repeat"))
+		query = parse_qs(urlsplit(self.url(row)).query)
+		self.assertEqual(query["failure_classification"], ["Electrical"])
+		self.assertEqual(query["downtime_type"], ["Breakdown"])
+
+	def test_missing_service_links_to_planned_maintenance(self):
+		row = report.breakdown_rows([], None)[-1]
+		self.assertEqual(parse_qs(urlsplit(self.url(row)).query)["downtime_type"], ["Planned Maintenance"])
+
+	def test_shift_rows_open_the_worst_shift_sheet(self):
+		shifts = report.shift_map([pre_use("2026-12-03", "Night", 1010, 1019)])
+		row = report.unproductive_row(shifts, {})
+		url = self.url(row)
+		self.assertTrue(url.startswith("/app/hourly-production?"))
+		query = parse_qs(urlsplit(url).query)
+		self.assertEqual(query["prod_date"], ["2026-12-03"])
+		self.assertEqual(query["shift"], ["Night"])
+		self.assertNotIn("asset", query)
+
+	def test_oil_list_looks_back_a_year(self):
+		row = report.oil_rows([])[0]
+		query = parse_qs(urlsplit(self.url(row)).query)
+		self.assertEqual(json.loads(query["sampledate"][0])[1][0], "2025-11-10")
 
 
 class ExecuteTests(unittest.TestCase):

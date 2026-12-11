@@ -134,3 +134,17 @@ test("severity column becomes an escaped indicator pill", () => {
 	assert.ok(definition.formatter("x", 0, column, { severity: "<b>" }, plain).includes("&lt;b&gt;"));
 	assert.equal(definition.formatter("3.0 h", 0, { fieldname: "value" }, { severity: "High" }, plain), "3.0 h");
 });
+
+test("Read from column links to the source records", () => {
+	const { definition } = loadReport();
+	const column = { fieldname: "source" };
+	const data = { source: "Asset Repair & <co>", source_url: "/app/plant-breakdown-or-maintenance?asset=A" };
+	assert.equal(
+		definition.formatter("x", 0, column, data, plain),
+		'<a href="/app/plant-breakdown-or-maintenance?asset=A" target="_blank" rel="noopener">Asset Repair &amp; &lt;co&gt;</a>'
+	);
+	assert.equal(
+		definition.formatter("Bell Results", 0, column, { source: "Bell Results", source_url: "https://x.example" }, plain),
+		"Bell Results"
+	);
+});

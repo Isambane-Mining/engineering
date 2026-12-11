@@ -41,6 +41,9 @@
 
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
 
+	// Only links into the desk that the server built.
+	const source_link = (url) => typeof url === "string" && url.startsWith("/app/");
+
 	async function asset_details(asset) {
 		const response = await frappe.db.get_value("Asset", asset, Object.values(NARROWING));
 		return (response && response.message) || {};
@@ -157,6 +160,11 @@
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);
+			if (column.fieldname === "source" && data && source_link(data.source_url)) {
+				const href = frappe.utils.escape_html(data.source_url);
+				const text = frappe.utils.escape_html(String(data.source || ""));
+				return `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+			}
 			if (column.fieldname !== "severity" || !data || !data.severity) {
 				return formatted;
 			}

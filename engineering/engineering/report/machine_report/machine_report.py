@@ -16,8 +16,10 @@ tests run without a bench.
 """
 
 import html
+import json
 from collections import Counter
 from datetime import date, datetime, timedelta
+from urllib.parse import quote, urlencode
 
 import frappe
 from frappe import _
@@ -316,7 +318,7 @@ def _fetch_faults(values):
 def _fetch_breakdowns(values):
 	return _sql(
 		"""
-        SELECT breakdown_start_datetime, downtime_type, breakdown_hours, breakdown_reason,
+        SELECT name, breakdown_start_datetime, downtime_type, breakdown_hours, breakdown_reason,
             failure_classification, open_closed
         FROM `tabPlant Breakdown or Maintenance`
         WHERE asset_name = %(asset)s AND docstatus < 2
@@ -329,7 +331,7 @@ def _fetch_breakdowns(values):
 def _fetch_last_service(values):
 	rows = _sql(
 		"""
-        SELECT breakdown_start_datetime, breakdown_reason, breakdown_hours
+        SELECT name, breakdown_start_datetime, breakdown_reason, breakdown_hours
         FROM `tabPlant Breakdown or Maintenance`
         WHERE asset_name = %(asset)s AND docstatus < 2 AND downtime_type = 'Planned Maintenance'
             AND breakdown_start_datetime <= %(end_dt)s
@@ -344,7 +346,7 @@ def _fetch_last_service(values):
 def _fetch_oil_samples(values):
 	return _sql(
 		"""
-        SELECT component, sampledate, status, actiontext
+        SELECT name, component, sampledate, status, actiontext
         FROM `tabWearCheck Results`
         WHERE asset = %(asset)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
         ORDER BY sampledate DESC
@@ -380,7 +382,7 @@ def build_rows(data, filters):
 	rows += breakdown_rows(data.get("breakdowns") or [], data.get("last_service"))
 	rows += status_rows(data.get("pre_use"), data.get("breakdowns") or [])
 	rows += oil_rows(data.get("oil_samples") or [])
-	return rows
+	return attach_links(rows, data.get("asset"), filters["from_date"], filters["to_date"])
 
 
 def shift_map(pre_use_rows):
@@ -453,9 +455,10 @@ def unproductive_row(shifts, slots_by_key):
 	if skipped:
 		parts.append(_("{0} Morning/Afternoon shifts not counted").format(skipped))
 	reference = _("{0} worked").format(_hours(total_hours))
-	return _row(
+	row = _row(
 		SECTION_SHIFT, _("Unproductive hours"), _hours(total), reference, "; ".join(parts), severity, source
 	)
+	return _ref(row, shift=worst if unaccounted[worst] > 0 else None)
 
 
 def diesel_row(shifts, entries, rate, model):
@@ -500,7 +503,7 @@ def meter_row(shifts, entries):
 		return _row(SECTION_SHIFT, _("Meter readings"), "0", reference, detail, "OK", source)
 	outside.sort()
 	detail = "; ".join("{0}: {1}".format(_shift_label(key), _number(reading)) for key, reading in outside[:3])
-	return _row(
+	row = _row(
 		SECTION_SHIFT,
 		_("Meter readings out of range"),
 		str(len(outside)),
@@ -509,6 +512,7 @@ def meter_row(shifts, entries):
 		"Data issue",
 		source,
 	)
+	return _ref(row, shift=outside[0][0])
 
 
 def lost_hours_row(records, today):
@@ -524,11 +528,12 @@ def lost_hours_row(records, today):
 			by_shift[key] += plant_hours + absent_hours
 	total = plant + absent
 	parts = [_("Plant-specific {0}, absenteeism {1}").format(_hours(plant), _hours(absent))]
+	worst = None
 	if by_shift and max(by_shift.values()) > 0:
 		worst = max(by_shift, key=lambda key: (by_shift[key], key))
 		parts.append(_("worst {0}, {1}").format(_shift_label(worst), _hours(by_shift[worst])))
 	severity = "Watch" if sum(by_shift.values()) > 0 else "OK"
-	return _row(
+	row = _row(
 		SECTION_SHIFT,
 		_("Lost hours"),
 		_hours(total),
@@ -537,6 +542,7 @@ def lost_hours_row(records, today):
 		severity,
 		"Daily Lost Hours Assets",
 	)
+	return _ref(row, shift=worst)
 
 
 def idle_rows(counters):
@@ -588,17 +594,16 @@ def fault_rows(events, threshold):
 		if group["last"]:
 			parts.append(_("last {0}").format(group["last"].strftime("%d %b")))
 		detail = " · ".join(parts)
-		rows.append(
-			_row(
-				SECTION_IOT,
-				name,
-				str(group["count"]),
-				"0",
-				detail,
-				group["severity"],
-				"Bell Equipment Fault Codes",
-			)
+		row = _row(
+			SECTION_IOT,
+			name,
+			str(group["count"]),
+			"0",
+			detail,
+			group["severity"],
+			"Bell Equipment Fault Codes",
 		)
+		rows.append(_ref(row, fault_code=code))
 	return rows, max(0, len(kept) - MAX_IOT_ROWS)
 
 
@@ -636,17 +641,16 @@ def breakdown_rows(records, last_service):
 	):
 		if str(record.get("open_closed") or "").strip().lower() == "open":
 			started = _datetime(record.get("breakdown_start_datetime"))
-			rows.append(
-				_row(
-					SECTION_CONDITION,
-					_("Open breakdown"),
-					started.strftime("%d %b %H:%M") if started else "—",
-					"",
-					_shorten(record.get("breakdown_reason"), 80),
-					"High",
-					source,
-				)
+			row = _row(
+				SECTION_CONDITION,
+				_("Open breakdown"),
+				started.strftime("%d %b %H:%M") if started else "—",
+				"",
+				_shorten(record.get("breakdown_reason"), 80),
+				"High",
+				source,
 			)
+			rows.append(_ref(row, name=record.get("name")))
 	for name, count in classes.most_common():
 		if name == _("Unclassified") or count < THRESHOLDS["repeat_count"]:
 			continue
@@ -655,36 +659,33 @@ def breakdown_rows(records, last_service):
 			key=lambda r: _datetime(r.get("breakdown_start_datetime")) or datetime.min,
 		)
 		severity = "High" if _clustered(same) else "Watch"
-		rows.append(
-			_row(
-				SECTION_CONDITION,
-				_("Repeat failure: {0}").format(name),
-				str(count),
-				_hours(sum(_float(r.get("breakdown_hours")) for r in same)),
-				_("Latest: {0}").format(_shorten(same[-1].get("breakdown_reason"), 70)),
-				severity,
-				source,
-			)
+		row = _row(
+			SECTION_CONDITION,
+			_("Repeat failure: {0}").format(name),
+			str(count),
+			_hours(sum(_float(r.get("breakdown_hours")) for r in same)),
+			_("Latest: {0}").format(_shorten(same[-1].get("breakdown_reason"), 70)),
+			severity,
+			source,
 		)
+		rows.append(_ref(row, failure_classification=name))
 	if last_service:
 		when = _datetime(last_service.get("breakdown_start_datetime"))
-		rows.append(
-			_row(
-				SECTION_CONDITION,
-				_("Last planned maintenance"),
-				when.strftime("%d %b %Y") if when else "—",
-				_hours(_float(last_service.get("breakdown_hours"))),
-				_shorten(last_service.get("breakdown_reason"), 80),
-				"OK",
-				source,
-			)
+		row = _row(
+			SECTION_CONDITION,
+			_("Last planned maintenance"),
+			when.strftime("%d %b %Y") if when else "—",
+			_hours(_float(last_service.get("breakdown_hours"))),
+			_shorten(last_service.get("breakdown_reason"), 80),
+			"OK",
+			source,
 		)
+		rows.append(_ref(row, name=last_service.get("name")))
 	else:
-		rows.append(
-			_row(
-				SECTION_CONDITION, _("Last planned maintenance"), "—", "", _("None logged"), "No data", source
-			)
+		row = _row(
+			SECTION_CONDITION, _("Last planned maintenance"), "—", "", _("None logged"), "No data", source
 		)
+		rows.append(_ref(row, downtime_type="Planned Maintenance"))
 	return rows
 
 
@@ -755,17 +756,16 @@ def oil_rows(samples):
 		if severity == "OK":
 			continue
 		when = _date(sample.get("sampledate"))
-		flagged.append(
-			_row(
-				SECTION_CONDITION,
-				_("Oil: {0}").format(component.title()),
-				_("Status {0}").format(status),
-				when.strftime("%d %b %Y") if when else "",
-				_shorten(sample.get("actiontext"), 90),
-				severity,
-				source,
-			)
+		row = _row(
+			SECTION_CONDITION,
+			_("Oil: {0}").format(component.title()),
+			_("Status {0}").format(status),
+			when.strftime("%d %b %Y") if when else "",
+			_shorten(sample.get("actiontext"), 90),
+			severity,
+			source,
 		)
+		flagged.append(_ref(row, name=sample.get("name")))
 	if flagged:
 		flagged.sort(key=lambda row: -SEVERITY_RANK[row["severity"]])
 		return flagged
@@ -862,8 +862,82 @@ def build_message(rows):
 
 
 # ---------------------------------------------------------------------------
+# Links to the source records
+# ---------------------------------------------------------------------------
+
+# Where each source opens: list doctype, asset field, date field and extra list filters.
+# Child-table sources open their parent sheets, since a list view can't show child rows.
+SOURCE_LISTS = {
+	"Bell Equipment Fault Codes": (
+		"Bell Equipment Fault Codes",
+		"asset",
+		"occurred_at",
+		{"record_type": "Fault Event"},
+	),
+	"Bell Results": ("Bell Results", "asset", "fleet_snapshot_timestamp", {}),
+	"Plant Breakdown or Maintenance": (
+		"Plant Breakdown or Maintenance",
+		"asset_name",
+		"breakdown_start_datetime",
+		{},
+	),
+	"WearCheck Results": ("WearCheck Results", "asset", "sampledate", {}),
+	"Pre-use Assets, Hourly Production": ("Hourly Production", None, "prod_date", {}),
+	"Daily Diesel Entries, OEM Diesel Burn Rate": ("Daily Diesel Sheet", None, "daily_sheet_date", {}),
+	"Pre-use Assets, Daily Diesel Entries": ("Daily Diesel Sheet", None, "daily_sheet_date", {}),
+	"Daily Lost Hours Assets": ("Daily Lost Hours Recon", None, "shift_date", {}),
+	"Pre-use Assets": ("Pre-Use Hours", None, "shift_date", {}),
+}
+
+
+def attach_links(rows, asset, from_date, to_date):
+	for row in rows:
+		row["source_url"] = source_url(row, asset, from_date, to_date)
+		row.pop("ref", None)
+	return rows
+
+
+def source_url(row, asset, from_date, to_date):
+	ref = row.get("ref") or {}
+	target = SOURCE_LISTS.get(row.get("source"))
+	if not target:
+		return ""
+	doctype, asset_field, date_field, extra = target
+	if ref.get("name"):
+		return "/app/{0}/{1}".format(_slug(doctype), quote(str(ref["name"]), safe=""))
+	filters = dict(extra)
+	if asset_field and asset:
+		filters[asset_field] = asset
+	shift = ref.get("shift")
+	if shift and shift[0]:
+		filters[date_field] = shift[0].isoformat()
+		if shift[1]:
+			filters["shift"] = shift[1]
+	else:
+		start = from_date - timedelta(days=OIL_LOOKBACK_DAYS) if doctype == "WearCheck Results" else from_date
+		filters[date_field] = ["Between", [start.isoformat(), to_date.isoformat()]]
+	for key, value in ref.items():
+		if key not in ("name", "shift"):
+			filters[key] = value
+	if doctype == "Plant Breakdown or Maintenance":
+		filters.setdefault("downtime_type", "Breakdown")
+	query = {key: json.dumps(value) if isinstance(value, list) else value for key, value in filters.items()}
+	return "/app/{0}?{1}".format(_slug(doctype), urlencode(query))
+
+
+def _slug(doctype):
+	return doctype.lower().replace(" ", "-")
+
+
+# ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
+
+
+def _ref(row, **values):
+	"""Remember what a row points at, for attach_links; None values are dropped."""
+	row["ref"] = {key: value for key, value in values.items() if value is not None}
+	return row
 
 
 def _row(section, indicator, value, reference, detail, severity, source):
