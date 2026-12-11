@@ -439,6 +439,20 @@ def _identities(plan):
     )
 
 
+def _verify_moved_file_identity(original, destination):
+    """Confirm the original physical file was preserved."""
+
+    current = destination.stat()
+
+    if (
+        current.st_dev != original.st_dev
+        or current.st_ino != original.st_ino
+    ):
+        frappe.throw(
+            "Physical attachment identity changed."
+        )
+
+
 def apply_public_attachment(
     approved_plan,
     expected_site,
@@ -503,7 +517,9 @@ def apply_public_attachment(
             )
 
         # Require a same-filesystem move.
-        if source.stat().st_dev != destination.parent.stat().st_dev:
+        original_stat = source.stat()
+
+        if original_stat.st_dev != destination.parent.stat().st_dev:
             frappe.throw(
                 "Cross-filesystem migration requires review."
             )
@@ -566,6 +582,10 @@ def apply_public_attachment(
                 )
 
         migrated = _inspect(private_url, lock=True)
+
+        _verify_moved_file_identity(
+            original_stat, destination
+        )
 
         if any(
             row["attached_to_field"] != "attach_paper"
@@ -775,6 +795,8 @@ def apply_shared_hash_attachment(
         if not paired_url and not current["other_files"]:
             frappe.throw("Shared content hash required.")
 
+        original_stat = source.stat()
+
         _move_without_copy(
             source,
             destination,
@@ -821,6 +843,10 @@ def apply_shared_hash_attachment(
             lock=True,
             scoped=True,
             paired_url=url if paired_url else None,
+        )
+
+        _verify_moved_file_identity(
+            original_stat, destination
         )
 
         if (

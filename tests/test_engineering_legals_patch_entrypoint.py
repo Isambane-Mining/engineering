@@ -56,6 +56,9 @@ class TestEngineeringLegalsPatchEntrypoint(unittest.TestCase):
         )
 
         self.plan = {
+            'content_hash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'private_url': "/private" + ('/files/synthetic.pdf'),
+            'files': [{"name": "TEST-FILE-001"}],
             "url": "/files/synthetic.pdf",
             "sha256": self.sha256(self.attachment),
             "references": [

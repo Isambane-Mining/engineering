@@ -23,3 +23,4 @@ engineering.patches.use_failure_classification
 engineering.patches.backfill_wearcheck_machine_mappings
 engineering.patches.seed_failure_classification_keywords
 engineering.patches.backfill_bell_fault_severity_v1
+engineering.patches.engineering_legals_migration

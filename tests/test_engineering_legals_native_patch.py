@@ -150,20 +150,27 @@ class TestEngineeringLegalsNativePatch(unittest.TestCase):
 
     def test_maintenance_mode_required(self):
 
-        self.frappe.conf.get.return_value = False
+        from unittest.mock import patch
 
-        with patch.object(
-            migration.linkage,
-            "_require_administrator",
+        with patch(
+            "engineering.patches.engineering_legals_migration"
+            "._can_skip_empty_migration",
+            return_value=False,
         ):
+            self.frappe.conf.get.return_value = False
 
-            with self.assertRaisesRegex(
-                ValueError, "maintenance mode"
+            with patch.object(
+                migration.linkage,
+                "_require_administrator",
             ):
 
-                migration.execute()
+                with self.assertRaisesRegex(
+                    ValueError, "maintenance mode"
+                ):
 
-        self.frappe.db.commit.assert_not_called()
+                    migration.execute()
+
+            self.frappe.db.commit.assert_not_called()
 
 
 

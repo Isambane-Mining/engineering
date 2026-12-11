@@ -47,6 +47,51 @@ def _verify_backup(item, expected_sha256):
     )
 
 
+def _validate_privacy_group_overlaps(privacy_plans):
+    """Reject overlapping File records, hashes and attachment URLs."""
+
+    seen_content_hashes = set()
+    seen_urls = set()
+    seen_files = set()
+
+    for mode, plan in privacy_plans:
+
+        content_hash = plan["content_hash"].lower()
+
+        _require(
+            content_hash
+            and content_hash not in seen_content_hashes,
+            "Overlapping migration content hashes.",
+        )
+
+        seen_content_hashes.add(content_hash)
+
+        for url in (
+            plan["url"],
+            plan["private_url"],
+        ):
+
+            normalized = preflight._normalize_url(url)
+
+            _require(
+                normalized and normalized not in seen_urls,
+                "Overlapping migration attachment URLs.",
+            )
+
+            seen_urls.add(normalized)
+
+        for row in plan["files"]:
+
+            name = row["name"]
+
+            _require(
+                name and name not in seen_files,
+                "Overlapping migration File records.",
+            )
+
+            seen_files.add(name)
+
+
 def _prepare_approved_manifest(manifest):
     """Validate every approved operation before making changes."""
 
@@ -169,6 +214,8 @@ def _prepare_approved_manifest(manifest):
 
         seen_targets.add(target)
         linkage_plans.append((row, current))
+
+    _validate_privacy_group_overlaps(privacy_plans)
 
     if privacy_plans:
 
@@ -379,10 +426,41 @@ def _write_intent(directory, manifest_digest, manifest):
         os.close(directory_fd)
 
 
+def _can_skip_empty_migration():
+    """Skip only when no historical work or migration state exists."""
+
+    if frappe.conf.get(
+        "engineering_legals_migration_manifest_sha256"
+    ):
+        return False
+
+    directory = Path(
+        frappe.get_site_path(
+            "private",
+            "engineering_legals_migration",
+        )
+    )
+
+    # Existing migration state must never be bypassed.
+    # lexists also detects broken symbolic links.
+    if os.path.lexists(directory):
+        return False
+
+    return not _current_migration_candidates()
+
+
 def execute():
     """Apply the approved Engineering Legals historical backfill."""
 
     linkage._require_administrator()
+
+    if _can_skip_empty_migration():
+        print(
+            "Engineering Legals migration: "
+            "no historical corrections required.",
+            flush=True,
+        )
+        return
 
     _require(
         frappe.conf.get("maintenance_mode"),

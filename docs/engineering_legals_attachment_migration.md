@@ -1,3 +1,5 @@
+> **Updated migration architecture:** Historical execution now uses a single native Frappe patch. For deployment, approval and recovery instructions, see [the native migration runbook](engineering_legals_native_patch_runbook.md). Previous standalone execution instructions are superseded.
+
 # Engineering Legals Historical Attachment Migration
 
 ## Scope
