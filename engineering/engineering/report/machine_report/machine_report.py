@@ -25,6 +25,8 @@ import frappe
 from frappe import _
 from frappe.utils import nowdate
 
+from engineering.controllers.site_access import check_site_access
+
 SEVERITY_RANK = {
 	"No data": 0,
 	"OK": 0,
@@ -85,6 +87,7 @@ SECTION_CONDITION = "Condition"
 
 def execute(filters=None):
 	filters = clean_filters(filters)
+	check_site_access(frappe.db.get_value("Asset", filters["asset"], "location"))
 	data = fetch_machine_data(filters)
 	rows = build_rows(data, filters)
 	return get_columns(), rows, build_message(rows), None, build_summary(rows, data, filters)

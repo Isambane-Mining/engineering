@@ -100,7 +100,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 08:30:00.000000",
+ "modified": "2026-12-11 14:10:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Machine Risk Settlement",
@@ -150,6 +150,38 @@
    "read": 1,
    "report": 1,
    "role": "Engineering User"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Engineering Area Manager"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Engineering Plant Manager"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Engineering Supervisor"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Engineering Foreman"
   }
  ],
  "row_format": "Dynamic",

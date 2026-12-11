@@ -6,7 +6,7 @@
  "module": "Engineering",
  "name": "Machine Report",
  "prepared_report": 0,
- "ref_doctype": "Plant Breakdown or Maintenance",
+ "ref_doctype": "Machine Risk Settlement",
  "report_name": "Machine Report",
  "report_type": "Script Report",
  "roles": [

@@ -51,7 +51,10 @@ modules = {
 	"engineering.engineering": types.ModuleType("engineering.engineering"),
 	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
 	"engineering.engineering.report.machine_report": report_package,
+	"engineering.controllers": types.ModuleType("engineering.controllers"),
+	"engineering.controllers.site_access": types.ModuleType("engineering.controllers.site_access"),
 }
+modules["engineering.controllers.site_access"].check_site_access = lambda site: None
 with patch.dict(sys.modules, modules):
 	report = _load(
 		"engineering.engineering.report.machine_report.machine_report",
@@ -534,8 +537,43 @@ class AccessTests(unittest.TestCase):
 				"Fleet Manager",
 			},
 		)
-		# Frappe also needs Report permission on this doctype, which every Engineering role has.
-		self.assertEqual(settings["ref_doctype"], "Plant Breakdown or Maintenance")
+		# Frappe also needs Report permission on the report's doctype: our own, so every role
+		# that can open the report has it (Fleet Manager has none on Plant Breakdown or Maintenance).
+		self.assertEqual(settings["ref_doctype"], "Machine Risk Settlement")
+		doctype = json.loads(
+			(
+				ROOT / "engineering/engineering/doctype/machine_risk_settlement/machine_risk_settlement.json"
+			).read_text()
+		)
+		can_report = {row["role"] for row in doctype["permissions"] if row.get("read") and row.get("report")}
+		self.assertLessEqual({row["role"] for row in settings["roles"]}, can_report)
+		can_settle = {row["role"] for row in doctype["permissions"] if row.get("create")}
+		self.assertEqual(can_settle, {"System Manager", "Engineering Manager", "Fleet Manager"})
+
+
+class PutBackTests(unittest.TestCase):
+	def test_reopens_every_open_settlement_for_the_machine(self):
+		saved = []
+
+		class Settlement:
+			def __init__(self, name):
+				self.name, self.asset, self.reopened = name, "TEST-ADT-01", 0
+
+			def check_permission(self, ptype):
+				pass
+
+			def save(self):
+				saved.append(self.name)
+
+		stand_in.get_doc = lambda doctype, name: Settlement(name)
+		stand_in.get_all = lambda doctype, filters=None, pluck=None, **kwargs: (
+			["MRS-00002", "MRS-00001"] if doctype == top.SETTLEMENT and filters["reopened"] == 0 else []
+		)
+		stand_in.db.get_value = lambda *args, **kwargs: "Test Site"
+		with patch.object(top, "check_site_access") as check:
+			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")
+		check.assert_called_once_with("Test Site")
+		self.assertEqual(saved, ["MRS-00002", "MRS-00001"])
 
 
 class FilterTests(unittest.TestCase):
