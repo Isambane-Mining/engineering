@@ -111,6 +111,10 @@
 			if (!data) {
 				return formatted;
 			}
+			// Settled rows have no figures: leave the cells empty, not 0.
+			if (data.settlement && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
+				return "";
+			}
 			if (column.fieldname === "asset" && desk_link(data.report_url)) {
 				const title = data.machine_name && data.machine_name !== data.asset ? `${data.machine_name} · ` : "";
 				return `<a href="${esc(data.report_url)}" title="${esc(title)}${__("Open Machine Report")}">${esc(data.asset)}</a>`;

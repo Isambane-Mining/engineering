@@ -227,6 +227,7 @@ class RankingTests(unittest.TestCase):
 			[column["fieldname"] for column in top.get_columns()],
 			["asset", "category", "breakdowns", "breakdown_hours", "findings", "risk", "iot", "status"],
 		)
+		self.assertEqual(top.get_columns()[3]["precision"], 1)
 		first = rows[0]
 		self.assertEqual(
 			(first["asset"], first["category"], first["breakdowns"], first["breakdown_hours"]),
@@ -295,7 +296,16 @@ class SettledTests(unittest.TestCase):
 		settlements = {"A1": settlement(datetime(2026, 12, 1, 9, 30))}
 		hidden = run(grades, settlements)
 		self.assertEqual([r["asset"] for r in top.build_rows(hidden, filters())], ["A2"])
-		self.assertIn("1 settled machines are hidden", top.build_message(hidden, filters()))
+		self.assertIn(
+			"1 settled machine is hidden. Tick Show Settled to see it.", top.build_message(hidden, filters())
+		)
+		two = run(
+			{"A1": summary(), "A3": summary()},
+			{"A1": settlements["A1"], "A3": {**settlements["A1"], "name": "MRS-00002"}},
+		)
+		self.assertIn(
+			"2 settled machines are hidden. Tick Show Settled to see them.", top.build_message(two, filters())
+		)
 		shown_filters = filters(show_settled=1)
 		rows = top.build_rows(run(grades, settlements, show_settled=1), shown_filters)
 		self.assertEqual([r["asset"] for r in rows], ["A2", "A1"])

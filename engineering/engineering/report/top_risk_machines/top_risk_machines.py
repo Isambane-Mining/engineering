@@ -92,9 +92,15 @@ def execute(filters=None):
 def get_columns():
 	return [
 		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Data", "width": 120},
-		{"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 100},
-		{"fieldname": "breakdowns", "label": _("Breakdowns"), "fieldtype": "Int", "width": 100},
-		{"fieldname": "breakdown_hours", "label": _("Breakdown Hrs"), "fieldtype": "Float", "width": 115},
+		{"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 130},
+		{"fieldname": "breakdowns", "label": _("Breakdowns"), "fieldtype": "Int", "width": 110},
+		{
+			"fieldname": "breakdown_hours",
+			"label": _("Breakdown Hrs"),
+			"fieldtype": "Float",
+			"precision": 1,
+			"width": 130,
+		},
 		{"fieldname": "findings", "label": _("Main Findings"), "fieldtype": "Data", "width": 320},
 		{"fieldname": "risk", "label": _("Report"), "fieldtype": "Data", "width": 100},
 		{"fieldname": "iot", "label": _("IoT"), "fieldtype": "Data", "width": 100},
@@ -131,7 +137,9 @@ def put_back_machine(settlement):
 
 
 def site_machines(site):
-	return frappe.get_list(
+	# Like the Machine Report, access comes from the report's roles, not Asset permissions:
+	# Fleet Manager can open both reports but has no read permission on Asset.
+	return frappe.get_all(
 		"Asset",
 		filters={
 			"docstatus": 1,
@@ -698,9 +706,12 @@ def build_message(result, filters):
 			)
 		)
 	if totals["settled"] and not filters["show_settled"]:
-		lines.append(
-			_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
-		)
+		if totals["settled"] == 1:
+			lines.append(_("1 settled machine is hidden. Tick Show Settled to see it."))
+		else:
+			lines.append(
+				_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
+			)
 	return "".join("<p>{0}</p>".format(html.escape(line)) for line in lines)
 
 

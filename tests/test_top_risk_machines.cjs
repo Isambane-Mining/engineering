@@ -132,6 +132,13 @@ test("Settle and Put back are Frappe's small buttons only, escaped, with no inli
 	}
 });
 
+test("settled rows leave Breakdowns and Breakdown Hrs empty", () => {
+	const { format } = loadReport();
+	assert.equal(format("breakdown_hours", SETTLED, undefined), "");
+	assert.equal(format("breakdowns", SETTLED, undefined), "");
+	assert.equal(format("breakdown_hours", { ...RANKED, breakdown_hours: 22 }), "22");
+});
+
 test("no buttons without permission", () => {
 	const { format } = loadReport({ canSettle: false });
 	assert.equal(format("status", RANKED), "");
