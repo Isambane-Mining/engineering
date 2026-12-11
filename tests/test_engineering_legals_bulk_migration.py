@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
-from engineering.controllers import (
+from engineering.patches.engineering_legals_migration import (
     engineering_legals_migration_execute as execution
 )
 

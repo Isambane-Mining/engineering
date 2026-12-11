@@ -69,12 +69,9 @@ class AttachmentTransitionTests(unittest.TestCase):
         )
 
         self.p2 = patch.object(
-            attachments,
-            "_supplier_protected_legals_doctypes",
-            return_value=[
-                "Engineering Legals",
-                self.doc.doctype,
-            ],
+            frappe,
+            "get_roles",
+            return_value=["Supplier"],
         )
 
         self.p1.start()

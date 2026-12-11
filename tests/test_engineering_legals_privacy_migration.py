@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from engineering.controllers import (
+from engineering.patches.engineering_legals_migration import (
     engineering_legals_privacy_migration as migration
 )
 

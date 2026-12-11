@@ -154,7 +154,18 @@ def _can_finish_owned_unattached_linkage(
 
     user = frappe.session.user
 
-    if doc.doctype not in _supplier_protected_legals_doctypes(user):
+    from engineering.controllers.engineering_legals_rules import (
+        is_legals_supplier_restricted,
+        is_legals_supplier_user,
+    )
+
+    if doc.doctype == "Engineering Legals":
+        if not is_legals_supplier_restricted(user):
+            return False
+    elif doc.doctype == "Engineering Legals supplier Portal Draft":
+        if not is_legals_supplier_user(user):
+            return False
+    else:
         return False
 
     if getattr(doc.flags, "legals_verified_attachment", None) != (
@@ -357,161 +368,6 @@ def ensure_private_attachment_linkage(doc):
         frappe.throw(_("Private attachment linkage could not be verified."))
 
 
-def _supplier_protected_legals_doctypes(user):
-    from engineering.controllers.engineering_legals_rules import (
-        is_legals_supplier_restricted,
-        is_legals_supplier_user,
-    )
-
-    doctypes = []
-
-    if is_legals_supplier_restricted(user):
-        doctypes.append("Engineering Legals")
-
-    if is_legals_supplier_user(user):
-        doctypes.append(
-            "Engineering Legals supplier Portal Draft"
-        )
-
-    return doctypes
-
-
-def _has_legals_url_reference(url, doctypes):
-    if not url or not doctypes:
-        return False
-
-    if frappe.db.exists("File", {
-        "file_url": url,
-        "attached_to_doctype": ["in", doctypes],
-    }):
-        return True
-
-    return any(
-        frappe.db.exists(dt, {"attach_paper": url})
-        for dt in doctypes
-    )
-
-
-def _has_legals_parent_access(doc, user, ptype):
-    parent_doctype = doc.attached_to_doctype
-    parent_name = doc.attached_to_name
-
-    if not parent_doctype or not parent_name:
-        return False
-
-    if not frappe.db.exists(parent_doctype, parent_name):
-        return False
-
-    permission = (
-        "write"
-        if ptype in ("create", "write", "delete")
-        else "read"
-    )
-
-    return bool(frappe.has_permission(
-        parent_doctype,
-        permission,
-        doc=parent_name,
-        user=user,
-        ignore_share_permissions=True,
-    ))
-
-
-def supplier_file_has_permission(
-    doc, ptype=None, user=None, debug=False
-):
-    from engineering.controllers.engineering_legals_rules import (
-        deny_legals_supplier_permission,
-    )
-
-    user = user or frappe.session.user
-    doctypes = _supplier_protected_legals_doctypes(user)
-
-    if not doctypes:
-        return True
-
-    if doc.attached_to_doctype in doctypes:
-        if (
-            ptype != "share"
-            and _has_legals_parent_access(doc, user, ptype)
-        ):
-            return True
-
-        return deny_legals_supplier_permission(doc, user)
-
-    # Do not allow unrelated or unlinked metadata to bypass
-    # the permission of a protected attachment URL.
-    if _has_legals_url_reference(doc.file_url, doctypes):
-        return deny_legals_supplier_permission(doc, user)
-
-    return True
-
-
-def supplier_file_permission_query_conditions(user=None):
-    from engineering.controllers.engineering_legals_rules import (
-        legals_supplier_asset_condition,
-    )
-
-    user = user or frappe.session.user
-    doctypes = _supplier_protected_legals_doctypes(user)
-
-    if not doctypes:
-        return ""
-
-    values = ", ".join(
-        frappe.db.escape(dt) for dt in doctypes
-    )
-
-    protected = [
-        "COALESCE(`tabFile`.`attached_to_doctype`, '') "
-        f"IN ({values})",
-
-        "EXISTS (SELECT 1 FROM `tabFile` AS legal_alias "
-        "WHERE legal_alias.file_url = `tabFile`.file_url "
-        f"AND legal_alias.attached_to_doctype IN ({values}))",
-    ]
-
-    for dt in doctypes:
-        protected.append(
-            f"EXISTS (SELECT 1 FROM `tab{dt}` AS legal_ref "
-            "WHERE legal_ref.attach_paper = `tabFile`.file_url)"
-        )
-
-    allowed = []
-
-    if "Engineering Legals" in doctypes:
-        asset_condition = legals_supplier_asset_condition(
-            "legal_parent.fleet_number", user
-        )
-
-        allowed.append(
-            "(`tabFile`.attached_to_doctype = "
-            "'Engineering Legals' AND EXISTS ("
-            "SELECT 1 FROM `tabEngineering Legals` "
-            "AS legal_parent WHERE legal_parent.name = "
-            "`tabFile`.attached_to_name AND "
-            f"{asset_condition}))"
-        )
-
-    if "Engineering Legals supplier Portal Draft" in doctypes:
-        escaped_user = frappe.db.escape(user)
-
-        allowed.append(
-            "(`tabFile`.attached_to_doctype = "
-            "'Engineering Legals supplier Portal Draft' "
-            "AND EXISTS (SELECT 1 FROM "
-            "`tabEngineering Legals supplier Portal Draft` "
-            "AS legal_draft WHERE legal_draft.name = "
-            "`tabFile`.attached_to_name AND "
-            f"legal_draft.portal_user = {escaped_user}))"
-        )
-
-    return (
-        "(NOT (" + " OR ".join(protected) + ")"
-        " OR " + " OR ".join(allowed) + ")"
-    )
-
-
 def validate_legals_supplier_share(doc, method=None):
     """Prevent new shares that bypass the supplier restrictions."""
     targets = (
@@ -521,20 +377,6 @@ def validate_legals_supplier_share(doc, method=None):
 
     protected = doc.share_doctype in targets
 
-    if doc.share_doctype == "File":
-        file_doc = frappe.db.get_value(
-            "File", doc.share_name,
-            ["attached_to_doctype", "file_url"],
-            as_dict=True,
-        )
-
-        if file_doc:
-            protected = (
-                file_doc.attached_to_doctype in targets
-                or _has_legals_url_reference(
-                    file_doc.file_url, targets
-                )
-            )
 
     if not protected:
         return
@@ -550,165 +392,3 @@ def validate_legals_supplier_share(doc, method=None):
             "Engineering Legals supplier access must be "
             "granted through the authorized supplier assignment."
         )
-
-
-
-
-def validate_supplier_private_reuse(doc, user=None):
-    """Check persisted attachment permissions before reusing a URL."""
-    user = user or frappe.session.user
-    doctypes = _supplier_protected_legals_doctypes(user)
-    url = doc.file_url
-
-    if not doctypes or not url:
-        return
-
-    if not _has_legals_url_reference(url, doctypes):
-        return
-
-    names = frappe.get_all(
-        "File",
-        filters={
-            "file_url": url,
-            "is_private": 1,
-            "is_folder": 0,
-        },
-        pluck="name",
-        limit_page_length=0,
-    )
-
-    for name in names:
-
-        # A proposed File record cannot authorize its own reuse.
-        if name == doc.name:
-            continue
-
-        source = frappe.get_doc("File", name)
-
-        try:
-            if not supplier_file_has_permission(
-                source, "read", user
-            ):
-                continue
-
-            if frappe.has_permission(
-                "File",
-                "read",
-                doc=source,
-                user=user,
-                ignore_share_permissions=True,
-            ):
-                return
-
-        except frappe.PermissionError:
-            continue
-
-    raise frappe.PermissionError(
-        "You cannot reuse this Engineering Legals attachment."
-    )
-
-
-def validate_supplier_file_mutation(doc, user=None):
-    """Protect attachment metadata before native File validation."""
-    from frappe.utils import cint
-
-    user = user or frappe.session.user
-    doctypes = _supplier_protected_legals_doctypes(user)
-
-    if not doctypes:
-        return
-
-    before = doc.get_doc_before_save()
-
-    protected = (
-        doc.attached_to_doctype in doctypes
-        or _has_legals_url_reference(doc.file_url, doctypes)
-    )
-
-    if protected and (
-        not cint(doc.is_private)
-        or not (doc.file_url or "").startswith("/private/files/")
-    ):
-        raise frappe.PermissionError(
-            "Engineering Legals attachments must remain private."
-        )
-
-    if before:
-
-        previously_protected = (
-            before.attached_to_doctype in doctypes
-            or _has_legals_url_reference(
-                before.file_url, doctypes
-            )
-        )
-
-        if previously_protected:
-
-            immutable_fields = (
-                "attached_to_doctype",
-                "attached_to_name",
-                "attached_to_field",
-                "file_url",
-                "is_private",
-                "owner",
-                "content_hash",
-            )
-
-            for field in immutable_fields:
-                if getattr(doc, field, None) != getattr(
-                    before, field, None
-                ):
-                    raise frappe.PermissionError(
-                        "Protected Engineering Legals attachment "
-                        "metadata cannot be reassigned."
-                    )
-
-        # Native privacy changes can affect same-hash File records.
-        if (
-            cint(before.is_private) != cint(doc.is_private)
-            and before.content_hash
-        ):
-            urls = frappe.get_all(
-                "File",
-                filters={
-                    "content_hash": before.content_hash,
-                },
-                pluck="file_url",
-                limit_page_length=0,
-            )
-
-            if any(
-                _has_legals_url_reference(url, doctypes)
-                for url in urls
-            ):
-                raise frappe.PermissionError(
-                    "Privacy cannot be changed for content "
-                    "shared with Engineering Legals."
-                )
-
-    # Recheck the final URL after native upload deduplication.
-    if protected and (
-        not before or before.file_url != doc.file_url
-    ):
-        validate_supplier_private_reuse(doc, user)
-
-
-class EngineeringLegalsFileMixin:
-    """Enforce supplier permissions on native private downloads."""
-
-    def validate_private_file_access(self):
-        validate_supplier_private_reuse(self)
-        return super().validate_private_file_access()
-
-    def before_validate(self):
-        validate_supplier_file_mutation(self)
-        return super().before_validate()
-
-    def is_downloadable(self):
-        try:
-            if not supplier_file_has_permission(self, "read"):
-                return False
-        except frappe.PermissionError:
-            return False
-
-        return super().is_downloadable()

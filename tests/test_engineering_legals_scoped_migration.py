@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from engineering.controllers.engineering_legals_privacy_migration import (
+from engineering.patches.engineering_legals_migration.engineering_legals_privacy_migration import (
     _move_without_copy,
 )
 

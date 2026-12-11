@@ -11,11 +11,11 @@ from pathlib import Path
 
 import frappe
 
-from engineering.controllers.engineering_legals_attachment_migration import (
+from engineering.patches.engineering_legals_migration.engineering_legals_attachment_migration import (
     _require_administrator,
 )
 
-from engineering.controllers import (
+from engineering.patches.engineering_legals_migration import (
     engineering_legals_privacy_migration as privacy,
     engineering_legals_migration_preflight as preflight,
 )

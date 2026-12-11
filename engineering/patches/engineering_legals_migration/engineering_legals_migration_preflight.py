@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 import frappe
 
-from engineering.controllers.engineering_legals_attachment_migration import (
+from engineering.patches.engineering_legals_migration.engineering_legals_attachment_migration import (
     _require_administrator,
 )
 

@@ -1,7 +1,8 @@
+import importlib
 import unittest
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 
@@ -22,71 +23,10 @@ from engineering.engineering.doctype.engineering_legals_supplier_portal_draft im
 USER = "supplier-test@example.invalid"
 
 
-class NativeFile:
-
-    def __init__(self, allowed=True):
-        self.native_allowed = allowed
-        self.native_calls = 0
-
-    def is_downloadable(self):
-        self.native_calls += 1
-        return self.native_allowed
 
 
-class ProtectedFile(
-    attachments.EngineeringLegalsFileMixin,
-    NativeFile,
-):
-    pass
 
 
-class TestPrivateDownloadPermission(unittest.TestCase):
-
-    def test_supplier_denial_blocks_native_access(self):
-        file = ProtectedFile()
-
-        with patch.object(
-            attachments,
-            "supplier_file_has_permission",
-            return_value=False,
-        ):
-            self.assertFalse(file.is_downloadable())
-
-        self.assertEqual(file.native_calls, 0)
-
-    def test_authorized_download_preserves_native_check(self):
-        file = ProtectedFile()
-
-        with patch.object(
-            attachments,
-            "supplier_file_has_permission",
-            return_value=True,
-        ):
-            self.assertTrue(file.is_downloadable())
-
-        self.assertEqual(file.native_calls, 1)
-
-    def test_supplier_hook_cannot_override_native_denial(self):
-        file = ProtectedFile(allowed=False)
-
-        with patch.object(
-            attachments,
-            "supplier_file_has_permission",
-            return_value=True,
-        ):
-            self.assertFalse(file.is_downloadable())
-
-    def test_permission_exception_blocks_download(self):
-        file = ProtectedFile()
-
-        with patch.object(
-            attachments,
-            "supplier_file_has_permission",
-            side_effect=frappe.PermissionError,
-        ):
-            self.assertFalse(file.is_downloadable())
-
-        self.assertEqual(file.native_calls, 0)
 
 
 class TestSupplierPermissionPolicy(unittest.TestCase):
@@ -207,27 +147,6 @@ class TestSupplierPermissionPolicy(unittest.TestCase):
                 )
             )
 
-    def test_file_owner_cannot_override_parent_denial(self):
-
-        file = SimpleNamespace(
-            doctype="File",
-            name="TEST-FILE",
-            owner=USER,
-            attached_to_doctype="Engineering Legals",
-            attached_to_name="TEST-ERP",
-            file_url="/private/files/test.pdf",
-        )
-
-        with patch.object(
-            attachments,
-            "_has_legals_parent_access",
-            return_value=False,
-        ):
-            self.assertFalse(
-                attachments.supplier_file_has_permission(
-                    file, "read", USER
-                )
-            )
 
     def test_engineering_user_unchanged(self):
 
@@ -271,150 +190,175 @@ class TestSupplierPermissionPolicy(unittest.TestCase):
 
 
 
-class TestSupplierFileMutation(unittest.TestCase):
 
-    setUp = TestSupplierPermissionPolicy.setUp
 
-    def make_file(self, **changes):
-        fields = {
-            "doctype": "File",
-            "name": "TEST-FILE",
-            "file_url": "/private/files/test.pdf",
-            "attached_to_doctype": "Engineering Legals",
-            "attached_to_name": "TEST-ERP",
-            "attached_to_field": "attach_paper",
-            "is_private": 1,
-            "owner": USER,
-            "content_hash": "test-hash",
-            "get_doc_before_save": lambda: None,
-        }
 
-        fields.update(changes)
-        return SimpleNamespace(**fields)
+class TestNativeFileAccess(unittest.TestCase):
+    """Exercise installed Frappe File authorization."""
 
-    def test_protected_url_reuse_requires_authorized_source(self):
+    def setUp(self):
 
-        doc = self.make_file()
-
-        with (
-            patch.object(
-                attachments,
-                "_has_legals_url_reference",
-                return_value=True,
-            ),
-            patch.object(
-                frappe,
-                "get_all",
-                return_value=["SOURCE"],
-            ),
-            patch.object(
-                frappe,
-                "get_doc",
-                return_value=self.make_file(name="SOURCE"),
-            ),
-            patch.object(
-                attachments,
-                "supplier_file_has_permission",
-                return_value=False,
-            ),
-            self.assertRaises(frappe.PermissionError),
-        ):
-            attachments.validate_supplier_private_reuse(
-                doc, USER
-            )
-
-    def test_authorized_source_can_be_reused(self):
-
-        doc = self.make_file()
-
-        with (
-            patch.object(
-                attachments,
-                "_has_legals_url_reference",
-                return_value=True,
-            ),
-            patch.object(
-                frappe,
-                "get_all",
-                return_value=["SOURCE"],
-            ),
-            patch.object(
-                frappe,
-                "get_doc",
-                return_value=self.make_file(name="SOURCE"),
-            ),
-            patch.object(
-                attachments,
-                "supplier_file_has_permission",
-                return_value=True,
-            ),
-            patch.object(
-                frappe,
-                "has_permission",
-                return_value=True,
-            ),
-        ):
-            attachments.validate_supplier_private_reuse(
-                doc, USER
-            )
-
-    def test_new_record_cannot_authorize_itself(self):
-
-        doc = self.make_file()
-
-        with (
-            patch.object(
-                attachments,
-                "_has_legals_url_reference",
-                return_value=True,
-            ),
-            patch.object(
-                frappe,
-                "get_all",
-                return_value=[doc.name],
-            ),
-            self.assertRaises(frappe.PermissionError),
-        ):
-            attachments.validate_supplier_private_reuse(
-                doc, USER
-            )
-
-    def test_public_legals_attachment_denied(self):
-
-        doc = self.make_file(
-            is_private=0,
-            file_url="/files/test.pdf",
+        self.native = importlib.import_module(
+            "frappe.core.doctype.file.file"
         )
+
+        self.fake = MagicMock()
+        self.fake.session.user = USER
+        self.fake.share.get_shared.return_value = []
+        self.fake.PermissionError = frappe.PermissionError
+        self.fake.throw.side_effect = frappe.PermissionError
+
+        self.parent = MagicMock()
+        self.parent.has_permission.return_value = False
+
+        self.fake.get_lazy_doc.return_value = self.parent
+
+        self.file = SimpleNamespace(
+            name="TEST-FILE",
+            owner="Administrator",
+            is_private=1,
+            attached_to_doctype="Engineering Legals",
+            attached_to_name="TEST-ERP",
+            file_url="/private/files/test.pdf",
+        )
+
+        for name, value in (
+            ("frappe", self.fake),
+            ("_", lambda message: message),
+        ):
+            patcher = patch.object(
+                self.native, name, value
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_non_owner_denied_when_parent_denied(self):
+
+        self.assertFalse(
+            self.native.File.is_downloadable(self.file)
+        )
+
+        self.parent.has_permission.assert_called()
+
+    def test_authorized_parent_allows_download(self):
+
+        self.parent.has_permission.return_value = True
+
+        self.assertTrue(
+            self.native.File.is_downloadable(self.file)
+        )
+
+    def test_native_owner_access_is_intentional(self):
+
+        self.file.owner = USER
+
+        self.assertTrue(
+            self.native.File.is_downloadable(self.file)
+        )
+
+        self.parent.has_permission.assert_not_called()
+
+    def test_native_explicit_share_allows_access(self):
+
+        self.fake.share.get_shared.return_value = [
+            self.file.name
+        ]
+
+        self.assertTrue(
+            self.native.File.is_downloadable(self.file)
+        )
+
+        self.parent.has_permission.assert_not_called()
+
+    def test_guest_denied_private_attachment(self):
+
+        self.fake.session.user = "Guest"
+
+        self.assertFalse(
+            self.native.File.is_downloadable(self.file)
+        )
+
+    def make_reuse_candidate(self):
+
+        candidate = MagicMock()
+
+        candidate.file_url = self.file.file_url
+        candidate.get_site_url_prefix.return_value = ""
+        candidate.is_new.return_value = True
+
+        self.fake.get_all.return_value = [
+            SimpleNamespace(
+                name=self.file.name,
+                owner=self.file.owner,
+            )
+        ]
+
+        self.fake.get_doc.return_value = self.file
+
+        return candidate
+
+    def test_unauthorized_private_reuse_denied(self):
+
+        candidate = self.make_reuse_candidate()
 
         with self.assertRaises(frappe.PermissionError):
-            attachments.validate_supplier_file_mutation(
-                doc, USER
+
+            self.native.File.validate_private_file_access(
+                candidate
             )
 
-    def test_protected_file_reassignment_denied(self):
+    def test_native_owner_can_reuse_attachment(self):
 
-        before = self.make_file()
+        self.file.owner = USER
 
-        doc = self.make_file(
-            attached_to_name="OTHER-ERP",
-            get_doc_before_save=lambda: before,
+        candidate = self.make_reuse_candidate()
+
+        self.native.File.validate_private_file_access(
+            candidate
         )
+
+        self.fake.throw.assert_not_called()
+
+    def test_authorized_parent_allows_private_reuse(self):
+
+        self.parent.has_permission.return_value = True
+
+        candidate = self.make_reuse_candidate()
+
+        self.native.File.validate_private_file_access(
+            candidate
+        )
+
+        self.fake.throw.assert_not_called()
+
+    def test_reassignment_checks_existing_file_permission(self):
+
+        before = MagicMock()
+        before.attached_to_doctype = "Engineering Legals"
+        before.attached_to_name = "OLD-ERP"
+
+        before.check_permission.side_effect = (
+            frappe.PermissionError
+        )
+
+        candidate = MagicMock()
+        candidate.get_doc_before_save.return_value = before
+
+        candidate.flags.ignore_permissions = False
+
+        candidate.attached_to_doctype = "Engineering Legals"
+        candidate.attached_to_name = "NEW-ERP"
+
+        self.fake.flags.in_install = False
 
         with self.assertRaises(frappe.PermissionError):
-            attachments.validate_supplier_file_mutation(
-                doc, USER
+
+            self.native.File.validate_attachment_change(
+                candidate
             )
 
-    def test_unchanged_protected_metadata_allowed(self):
-
-        before = self.make_file()
-
-        doc = self.make_file(
-            get_doc_before_save=lambda: before,
-        )
-
-        attachments.validate_supplier_file_mutation(
-            doc, USER
+        before.check_permission.assert_called_once_with(
+            "write"
         )
 
 

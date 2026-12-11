@@ -199,10 +199,6 @@ has_permission = {
         "engineering_legals_supplier_portal_draft."
         "supplier_has_permission"
     ),
-    "File": (
-        "engineering.controllers.engineering_legals_attachments."
-        "supplier_file_has_permission"
-    ),
 }
 
 permission_query_conditions = {
@@ -216,18 +212,4 @@ permission_query_conditions = {
         "engineering_legals_supplier_portal_draft."
         "supplier_permission_query_conditions"
     ),
-    "File": (
-        "engineering.controllers.engineering_legals_attachments."
-        "supplier_file_permission_query_conditions"
-    ),
-}
-
-
-
-# Protect native private downloads without replacing File.
-extend_doctype_class = {
-    "File": [
-        "engineering.controllers.engineering_legals_attachments."
-        "EngineeringLegalsFileMixin"
-    ],
 }
