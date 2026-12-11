@@ -17,10 +17,22 @@
    "role": "Engineering Manager"
   },
   {
-   "role": "Fleet Manager"
+   "role": "Engineering Area Manager"
+  },
+  {
+   "role": "Engineering Plant Manager"
+  },
+  {
+   "role": "Engineering Supervisor"
+  },
+  {
+   "role": "Engineering Foreman"
   },
   {
    "role": "Engineering User"
+  },
+  {
+   "role": "Fleet Manager"
   }
  ]
 }

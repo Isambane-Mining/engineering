@@ -514,6 +514,30 @@ class SiteDataTests(unittest.TestCase):
 			self.assertEqual(calls[0]["from_date"], date(2026, 12, 2))
 
 
+class AccessTests(unittest.TestCase):
+	def test_every_engineering_role_can_open_it(self):
+		import json
+
+		settings = json.loads(
+			(ROOT / "engineering/engineering/report/top_risk_machines/top_risk_machines.json").read_text()
+		)
+		self.assertEqual(
+			{row["role"] for row in settings["roles"]},
+			{
+				"System Manager",
+				"Engineering Manager",
+				"Engineering Area Manager",
+				"Engineering Plant Manager",
+				"Engineering Supervisor",
+				"Engineering Foreman",
+				"Engineering User",
+				"Fleet Manager",
+			},
+		)
+		# Frappe also needs Report permission on this doctype, which every Engineering role has.
+		self.assertEqual(settings["ref_doctype"], "Plant Breakdown or Maintenance")
+
+
 class FilterTests(unittest.TestCase):
 	def test_defaults(self):
 		result = top.clean_filters({"site": " Test Site "}, today=TODAY)
