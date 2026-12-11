@@ -263,7 +263,8 @@ class DailyAvailabilityAndUtilizationDashboardPage {
             fieldtype: "Select",
             options: [
                 "100% A & U",
-                "85% A & U"
+                "85% A & U",
+                "Industry Formula"
             ].join("\n"),
             default: "85% A & U",
             reqd: 1,
@@ -663,7 +664,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                     const machine = $(event.currentTarget).data("machine") || "";
 
                     if (machine) {
-                        this.open_machine_downtime_popup(machine);
+                        this.open_machine_downtime_popup(machine, $(event.currentTarget).attr("data-asset-id"));
                     }
                 }
             );
@@ -699,8 +700,8 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                 end_date: values.end_date,
                 machine_scope: values.machine_scope,
                 asset_ownership: values.asset_ownership,
-                au_target_filter: values.au_target_filter,
-                hours_asset: values.hours_asset
+                au_target_filter: values.au_target_filter === "Industry Formula" && this.active_dashboard_tab === "hours" ? "85% A & U" : values.au_target_filter,
+                hours_asset: this.active_dashboard_tab === "au" && values.au_target_filter === "Industry Formula" ? "" : values.hours_asset
             },
             freeze: true,
             freeze_message: __("Loading tyre breakdowns..."),
@@ -842,8 +843,19 @@ class DailyAvailabilityAndUtilizationDashboardPage {
         });
     }
 
-    open_machine_downtime_popup(machine) {
+    open_machine_downtime_popup(machine, assetId) {
         const values = this.get_values();
+        if (values.au_target_filter === "Industry Formula") {
+            const params = new URLSearchParams({
+                from_date: values.start_date, to_date: values.end_date,
+                sites: JSON.stringify([values.location]), assets: JSON.stringify([assetId || machine]),
+                formula: "Industry Formula",
+                machine_scope: {"Production Machines": "Production Machines", "Swing/Spare Machines": "Spare Machines", "Production + Swing/Spare Machines": "All Machines"}[values.machine_scope],
+                asset_ownership: values.asset_ownership === "Suppliers Assets" ? "Supplier Assets" : values.asset_ownership
+            });
+            window.open("/app/query-report/Availability%20and%20Utilisation%20Engine%20(24)?" + params.toString(), "_blank");
+            return;
+        }
 
         const format_percent = (value) => {
             return `${Number(value || 0).toFixed(1)}%`;
