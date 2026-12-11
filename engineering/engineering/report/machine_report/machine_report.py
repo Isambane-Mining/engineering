@@ -25,8 +25,6 @@ import frappe
 from frappe import _
 from frappe.utils import nowdate
 
-from engineering.controllers.site_access import check_site_access
-
 SEVERITY_RANK = {
 	"No data": 0,
 	"OK": 0,
@@ -87,10 +85,17 @@ SECTION_CONDITION = "Condition"
 
 def execute(filters=None):
 	filters = clean_filters(filters)
-	check_site_access(frappe.db.get_value("Asset", filters["asset"], "location"))
+	check_access("Asset", filters["asset"])
 	data = fetch_machine_data(filters)
 	rows = build_rows(data, filters)
 	return get_columns(), rows, build_message(rows), None, build_summary(rows, data, filters)
+
+
+def check_access(doctype, name):
+	"""Frappe's own User Permission rules for this record: a user limited to certain sites (or
+	companies) only gets machines there. Users without restrictions get everything."""
+	if not frappe.permissions.has_user_permission(frappe.get_doc(doctype, name)):
+		frappe.throw(_("You don't have access to {0} {1}.").format(_(doctype), name), frappe.PermissionError)
 
 
 def get_columns():

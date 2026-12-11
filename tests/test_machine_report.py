@@ -19,15 +19,18 @@ class FrappeError(Exception):
 	pass
 
 
-def _throw(message):
+def _throw(message, exc=None):
 	raise FrappeError(message)
 
 
 stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
-# execute() looks up the asset's site for the site-access check.
-stand_in.db = types.SimpleNamespace(get_value=lambda *args, **kwargs: "Test Site")
+stand_in.db = types.SimpleNamespace()
+# execute() first applies Frappe's User Permission rules to the asset; allowed unless a test says no.
+stand_in.get_doc = lambda doctype, name: {"doctype": doctype, "name": name}
+stand_in.permissions = types.SimpleNamespace(has_user_permission=lambda doc: True)
+stand_in.PermissionError = PermissionError
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-10"
 stand_in.utils = stand_in_utils
@@ -37,16 +40,7 @@ SOURCE = (
 )
 spec = importlib.util.spec_from_file_location("machine_report_under_test", SOURCE)
 report = importlib.util.module_from_spec(spec)
-site_access = types.ModuleType("engineering.controllers.site_access")
-site_access.check_site_access = lambda site: None
-stand_in_modules = {
-	"frappe": stand_in,
-	"frappe.utils": stand_in_utils,
-	"engineering": types.ModuleType("engineering"),
-	"engineering.controllers": types.ModuleType("engineering.controllers"),
-	"engineering.controllers.site_access": site_access,
-}
-with patch.dict(sys.modules, stand_in_modules):
+with patch.dict(sys.modules, {"frappe": stand_in, "frappe.utils": stand_in_utils}):
 	spec.loader.exec_module(report)
 
 TODAY = date(2026, 12, 10)
@@ -378,22 +372,21 @@ class ExecuteTests(unittest.TestCase):
 		self.assertTrue(any(row["indicator"] == "Unproductive hours" for row in rows))
 
 
-class SiteAccessTests(unittest.TestCase):
-	def test_checks_the_machines_site_before_reading_anything(self):
-		class Refused(Exception):
-			pass
+class AccessTests(unittest.TestCase):
+	def test_refuses_a_machine_the_user_may_not_see_before_reading_anything(self):
+		checked = []
 
-		def location(doctype, name, field):
-			return "Koppie" if (doctype, name, field) == ("Asset", "TEST-ADT-01", "location") else None
+		def has_user_permission(doc):
+			checked.append(doc)
+			return False
 
 		with (
-			patch.object(stand_in.db, "get_value", side_effect=location),
-			patch.object(report, "check_site_access", side_effect=Refused) as check,
+			patch.object(stand_in.permissions, "has_user_permission", side_effect=has_user_permission),
 			patch.object(report, "fetch_machine_data", side_effect=AssertionError("read before the check")),
 		):
-			with self.assertRaises(Refused):
+			with self.assertRaises(FrappeError):
 				report.execute({"asset": "TEST-ADT-01", "from_date": "2026-11-10", "to_date": "2026-12-10"})
-		check.assert_called_once_with("Koppie")
+		self.assertEqual(checked, [{"doctype": "Asset", "name": "TEST-ADT-01"}])
 
 
 if __name__ == "__main__":

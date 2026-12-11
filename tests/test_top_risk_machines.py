@@ -51,10 +51,7 @@ modules = {
 	"engineering.engineering": types.ModuleType("engineering.engineering"),
 	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
 	"engineering.engineering.report.machine_report": report_package,
-	"engineering.controllers": types.ModuleType("engineering.controllers"),
-	"engineering.controllers.site_access": types.ModuleType("engineering.controllers.site_access"),
 }
-modules["engineering.controllers.site_access"].check_site_access = lambda site: None
 with patch.dict(sys.modules, modules):
 	report = _load(
 		"engineering.engineering.report.machine_report.machine_report",
@@ -569,10 +566,9 @@ class PutBackTests(unittest.TestCase):
 		stand_in.get_all = lambda doctype, filters=None, pluck=None, **kwargs: (
 			["MRS-00002", "MRS-00001"] if doctype == top.SETTLEMENT and filters["reopened"] == 0 else []
 		)
-		stand_in.db.get_value = lambda *args, **kwargs: "Test Site"
-		with patch.object(top, "check_site_access") as check:
+		with patch.object(report, "check_access") as check:
 			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")
-		check.assert_called_once_with("Test Site")
+		check.assert_called_once_with("Asset", "TEST-ADT-01")
 		self.assertEqual(saved, ["MRS-00002", "MRS-00001"])
 
 

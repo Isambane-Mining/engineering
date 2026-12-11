@@ -35,7 +35,6 @@ import frappe
 from frappe import _
 from frappe.utils import get_fullname, nowdate
 
-from engineering.controllers.site_access import check_site_access
 from engineering.engineering.report.machine_report import machine_report as report
 
 SETTLEMENT = "Machine Risk Settlement"
@@ -74,7 +73,7 @@ SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
 
 def execute(filters=None):
 	filters = clean_filters(filters)
-	check_site_access(filters["site"])
+	report.check_access("Location", filters["site"])
 	assets = site_machines(filters["site"])
 	settlements = latest_settlements([asset["name"] for asset in assets])
 	for settlement in settlements.values():
@@ -118,7 +117,7 @@ def get_columns():
 @frappe.whitelist(methods=["POST"])
 def settle_machine(asset, note):
 	frappe.has_permission(SETTLEMENT, "create", throw=True)
-	check_site_access(frappe.db.get_value("Asset", asset, "location"))
+	report.check_access("Asset", asset)
 	doc = frappe.get_doc({"doctype": SETTLEMENT, "asset": asset, "note": note})
 	doc.insert()
 	return doc.name
@@ -130,7 +129,7 @@ def put_back_machine(settlement):
 	so an older settlement can't take over again."""
 	doc = frappe.get_doc(SETTLEMENT, settlement)
 	doc.check_permission("write")
-	check_site_access(frappe.db.get_value("Asset", doc.asset, "location"))
+	report.check_access("Asset", doc.asset)
 	open_settlements = frappe.get_all(SETTLEMENT, filters={"asset": doc.asset, "reopened": 0}, pluck="name")
 	for name in open_settlements:
 		other = frappe.get_doc(SETTLEMENT, name)
