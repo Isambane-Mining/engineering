@@ -18,11 +18,11 @@ def tyre_damage_card(category, count):
         </svg><div><div class="daily-tyre-value">{value}</div><div class="daily-tyre-subtitle">Classified tyre / wheel breakdowns</div></div></div></div>'''
 
 
-def au_kpi_row(category, values, count):
+def au_kpi_row(category, values, count, precision=1):
     if category not in CATEGORIES:
         return ''
     def percentage(value):
-        return '—' if value is None else f'{float(value):.1f}%'
+        return '—' if value is None else f'{float(value):.{precision}f}%'
     return f'''<div class="daily-damage-kpi-row{' daily-average-only-row' if category not in TYRE_CARD_CATEGORIES else ''}" data-kpi-category="{category}">
         <div class="frappe-card daily-au-average" style="border-left:5px solid #387334;"><div class="daily-tyre-title">{category} Average Availability — Selected Period</div><strong style="color:#168749;">{percentage(values.get('avail'))}</strong></div>
         <div class="frappe-card daily-au-average" style="border-left:5px solid #168749;"><div class="daily-tyre-title">{category} Average Utilisation — Selected Period</div><strong style="color:#2563eb;">{percentage(values.get('util'))}</strong></div>
