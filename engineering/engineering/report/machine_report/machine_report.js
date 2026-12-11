@@ -163,7 +163,7 @@
 			if (column.fieldname === "source" && data && source_link(data.source_url)) {
 				const href = frappe.utils.escape_html(data.source_url);
 				const text = frappe.utils.escape_html(String(data.source || ""));
-				return `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+				return `<a class="btn btn-xs btn-default" href="${href}" target="_blank" rel="noopener" title="${__("Open the records behind this row")}">${text} ↗</a>`;
 			}
 			if (column.fieldname !== "severity" || !data || !data.severity) {
 				return formatted;
