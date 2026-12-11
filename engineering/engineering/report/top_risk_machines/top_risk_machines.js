@@ -122,13 +122,14 @@
 			if (column.fieldname === "iot" && data.iot_level) {
 				return `<span class="indicator-pill ${PILLS[data.iot_level] || "gray"}">${esc(data.iot_level)}</span>`;
 			}
+			// Only the button shows; when and by whom it was settled is in its tooltip.
 			if (column.fieldname === "status") {
-				const text = data.status ? `${esc(data.status)} ` : "";
+				const title = data.status ? ` title="${esc(data.status)}"` : "";
 				if (data.settlement && frappe.model.can_write("Machine Risk Settlement")) {
-					return `${text}<button type="button" class="btn btn-xs btn-default" data-put-back="${esc(data.settlement)}" data-asset="${esc(data.asset)}">${__("Put back")}</button>`;
+					return `<button type="button" class="btn btn-xs btn-default" data-put-back="${esc(data.settlement)}" data-asset="${esc(data.asset)}"${title}>${__("Put back")}</button>`;
 				}
 				if (!data.settlement && frappe.model.can_create("Machine Risk Settlement")) {
-					return `${text}<button type="button" class="btn btn-xs btn-default" data-settle="${esc(data.asset)}">${__("Settle")}</button>`;
+					return `<button type="button" class="btn btn-xs btn-default" data-settle="${esc(data.asset)}"${title}>${__("Settle")}</button>`;
 				}
 				return formatted;
 			}

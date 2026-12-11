@@ -111,16 +111,21 @@ test("machine opens the Machine Report; Report and IoT levels use Frappe's indic
 	assert.equal(format("asset", { ...RANKED, report_url: "https://example.com" }), "TEST-ADT-01");
 });
 
-test("Settle and Put back are Frappe's small buttons, escaped, with no inline styles", () => {
+test("Settle and Put back are Frappe's small buttons only, escaped, with no inline styles", () => {
 	const { format } = loadReport();
 	assert.equal(
 		format("status", RANKED),
 		'<button type="button" class="btn btn-xs btn-default" data-settle="TEST-ADT-01">Settle</button>'
 	);
+	// A machine back on the list keeps "new finding since" in the button's tooltip.
+	assert.equal(
+		format("status", { ...RANKED, status: "New finding since 02 Dec" }),
+		'<button type="button" class="btn btn-xs btn-default" data-settle="TEST-ADT-01" title="New finding since 02 Dec">Settle</button>'
+	);
 	const settled = format("status", SETTLED);
 	assert.equal(
 		settled,
-		'Settled 01 Dec by Test User <button type="button" class="btn btn-xs btn-default" data-put-back="MRS-00001" data-asset="TEST-&lt;DOZ&gt;-01">Put back</button>'
+		'<button type="button" class="btn btn-xs btn-default" data-put-back="MRS-00001" data-asset="TEST-&lt;DOZ&gt;-01" title="Settled 01 Dec by Test User">Put back</button>'
 	);
 	for (const html of [settled, format("status", RANKED), format("asset", RANKED), format("risk", RANKED)]) {
 		assert.doesNotMatch(html, /style=/);

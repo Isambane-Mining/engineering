@@ -97,8 +97,8 @@ def get_columns():
 		{"fieldname": "breakdown_hours", "label": _("Breakdown Hrs"), "fieldtype": "Float", "width": 115},
 		{"fieldname": "findings", "label": _("Main Findings"), "fieldtype": "Data", "width": 320},
 		{"fieldname": "risk", "label": _("Report"), "fieldtype": "Data", "width": 100},
-		{"fieldname": "iot", "label": _("IoT"), "fieldtype": "Data", "width": 300},
-		{"fieldname": "status", "label": _("Settle"), "fieldtype": "Data", "width": 220},
+		{"fieldname": "iot", "label": _("IoT"), "fieldtype": "Data", "width": 100},
+		{"fieldname": "status", "label": _("Settle"), "fieldtype": "Data", "width": 100},
 	]
 
 
