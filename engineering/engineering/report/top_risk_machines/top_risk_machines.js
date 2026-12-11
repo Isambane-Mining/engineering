@@ -115,9 +115,10 @@
 			if (data.settlement && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
 				return "";
 			}
+			// A button, like the Machine Report's "Read from" links, opening its Machine Report.
 			if (column.fieldname === "asset" && desk_link(data.report_url)) {
 				const title = data.machine_name && data.machine_name !== data.asset ? `${data.machine_name} · ` : "";
-				return `<a href="${esc(data.report_url)}" title="${esc(title)}${__("Open Machine Report")}">${esc(data.asset)}</a>`;
+				return `<a class="btn btn-xs btn-default" href="${esc(data.report_url)}" target="_blank" rel="noopener" title="${esc(title)}${__("Open Machine Report")}">${esc(data.asset)} ↗</a>`;
 			}
 			if (column.fieldname === "risk" && data.risk) {
 				return `<span class="indicator-pill ${PILLS[data.risk] || "gray"}">${esc(data.risk)}</span>`;

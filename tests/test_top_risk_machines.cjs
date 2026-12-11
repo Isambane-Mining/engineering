@@ -95,11 +95,11 @@ test("filters, defaults and only Site required", () => {
 	assert.equal(defaults.show_settled, 0);
 });
 
-test("machine opens the Machine Report; Report and IoT levels use Frappe's indicator pills", () => {
+test("machine is a button that opens the Machine Report; Report and IoT levels use Frappe's indicator pills", () => {
 	const { format } = loadReport();
 	assert.equal(
 		format("asset", RANKED),
-		'<a href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" title="Test Truck 1 · Open Machine Report">TEST-ADT-01</a>'
+		'<a class="btn btn-xs btn-default" href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" target="_blank" rel="noopener" title="Test Truck 1 · Open Machine Report">TEST-ADT-01 ↗</a>'
 	);
 	assert.equal(format("risk", RANKED), '<span class="indicator-pill red">Critical</span>');
 	assert.equal(format("iot", RANKED), '<span class="indicator-pill red">High</span>');
