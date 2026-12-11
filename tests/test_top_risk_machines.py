@@ -5,6 +5,7 @@ A stand-in frappe module replaces the real one; all machines and rows are made u
 """
 
 import importlib.util
+import re
 import sys
 import types
 import unittest
@@ -281,6 +282,182 @@ class LinkTests(unittest.TestCase):
 				"iot_faults": ["High and up"],
 			},
 		)
+
+
+def capture_sql(call, rows_for=lambda query: [], tables=True):
+	"""Run call() with a stand-in frappe.db; returns (result, [normalised queries])."""
+	queries = []
+
+	def sql(query, values=None, as_dict=False):
+		queries.append(" ".join(query.split()))
+		return rows_for(" ".join(query.split()))
+
+	stand_in.db.sql = sql
+	stand_in.db.table_exists = tables if callable(tables) else (lambda doctype: tables)
+	stand_in.db.get_value = lambda *args, **kwargs: {}
+	return call(), queries
+
+
+def where_clauses(query):
+	return re.findall(r"WHERE (.*?)(?= ORDER BY| GROUP BY| LIMIT| UNION|$)", query)
+
+
+def joins(query):
+	return re.findall(r"FROM (.*?) WHERE", query)
+
+
+def column_names(query):
+	names = []
+	for select in re.findall(r"SELECT (.*?) FROM", query):
+		for column in select.split(", "):
+			names.append(column.split(" AS ")[-1].split(".")[-1].strip())
+	return names
+
+
+VALUES = {
+	"asset": "X",
+	"assets": ("X",),
+	"start": date(2026, 11, 11),
+	"end": date(2026, 12, 11),
+	"start_dt": datetime(2026, 11, 11),
+	"end_dt": datetime(2026, 12, 11, 23, 59, 59),
+}
+# Machine Report fetch -> Top Risk Machines batched fetch.
+PAIRS = {
+	"_fetch_bell_hours": "_fetch_bell_hours",
+	"_fetch_pre_use": "_fetch_pre_use",
+	"_fetch_diesel": "_fetch_diesel",
+	"_fetch_burn_rate": "_fetch_burn_rates",
+	"_fetch_productive_slots": "_fetch_productive_slots",
+	"_fetch_lost_hours": "_fetch_lost_hours",
+	"_fetch_bell_counters": "_fetch_bell_counters",
+	"_fetch_faults": "_fetch_faults",
+	"_fetch_breakdowns": "_fetch_breakdowns",
+	"_fetch_last_service": "_fetch_last_service",
+	"_fetch_oil_samples": "_fetch_oil_samples",
+}
+
+
+class BatchedQueryTests(unittest.TestCase):
+	"""The batched queries must stay the Machine Report's, with IN instead of = for the asset."""
+
+	def test_every_machine_report_fetch_has_a_batched_copy(self):
+		fetches = {name for name in vars(report) if name.startswith("_fetch_")}
+		self.assertEqual(fetches, set(PAIRS))
+		data, _ = capture_sql(
+			lambda: report.fetch_machine_data(
+				{"asset": "X", "from_date": VALUES["start"], "to_date": VALUES["end"]}
+			)
+		)
+		site, _ = capture_sql(
+			lambda: top.fetch_site_data(
+				[{"name": "X", "item_name": "M"}], filters(from_date="2026-11-11", to_date="2026-12-11")
+			)
+		)
+		self.assertEqual(set(site["X"]), set(data))
+
+	def test_same_tables_conditions_and_columns(self):
+		for theirs, ours in PAIRS.items():
+			with self.subTest(fetch=theirs):
+				if theirs == "_fetch_burn_rate":
+					_, (expected,) = capture_sql(lambda: report._fetch_burn_rate("M", VALUES))
+					expected = expected.replace("LOWER(TRIM(model)) = LOWER(TRIM(%(model)s)) AND ", "")
+				else:
+					_, (expected,) = capture_sql(lambda name=theirs: getattr(report, name)(VALUES))
+				_, (actual,) = capture_sql(lambda name=ours: getattr(top, name)(VALUES))
+				self.assertEqual(
+					where_clauses(actual),
+					[clause.replace("= %(asset)s", "IN %(assets)s") for clause in where_clauses(expected)],
+				)
+				self.assertEqual(joins(actual), joins(expected))
+				self.assertLessEqual(set(column_names(expected)), set(column_names(actual)))
+
+
+class SiteDataTests(unittest.TestCase):
+	def rows_for(self, query):
+		if "`tabTruck Loads`" in query:
+			return [
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 3,
+					"truck": "A1",
+					"shovel": "E1",
+					"dozer": None,
+				},
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 4,
+					"truck": "Z9",
+					"shovel": "E1",
+					"dozer": None,
+				},
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 4,
+					"truck": None,
+					"shovel": None,
+					"dozer": "D1",
+				},
+			]
+		if "`tabOEM Diesel Burn Rate`" in query:
+			return [
+				{"model": " B45E ", "burn_rate_lph": 30, "effective_from": date(2026, 6, 1)},
+				{"model": "b45e", "burn_rate_lph": 25, "effective_from": date(2025, 1, 1)},
+				{"model": "B45E", "burn_rate_lph": 20, "effective_from": None},
+			]
+		if "downtime_type = 'Planned Maintenance'" in query:
+			return [
+				{"asset_name": "A1", "name": "PBM-2", "breakdown_start_datetime": datetime(2026, 10, 1)},
+				{"asset_name": "A1", "name": "PBM-1", "breakdown_start_datetime": datetime(2026, 11, 1)},
+			]
+		if "`tabBell Equipment Fault Codes`" in query:
+			return [{"asset": "A1", "fault_code": "1"}, {"asset": "E1", "fault_code": "2"}]
+		return []
+
+	def test_rows_go_to_each_machine(self):
+		assets = [
+			{"name": "A1", "item_name": "B45E"},
+			{"name": "E1", "item_name": "Excavator"},
+			{"name": "D1", "item_name": ""},
+		]
+		site, queries = capture_sql(lambda: top.fetch_site_data(assets, filters()), self.rows_for)
+		self.assertEqual(len(queries), 11)
+		self.assertTrue(all("%(assets)s" in query for query in queries if "Burn Rate" not in query))
+		key = (date(2026, 12, 1), "Day")
+		self.assertEqual(site["A1"]["productive_slots"], {key: {3}})
+		self.assertEqual(site["E1"]["productive_slots"], {key: {3, 4}})
+		self.assertEqual(site["D1"]["productive_slots"], {key: {4}})
+		self.assertEqual((site["A1"]["burn_rate"], site["E1"]["burn_rate"]), (30, None))
+		self.assertEqual(site["A1"]["last_service"]["name"], "PBM-1")
+		self.assertIsNone(site["E1"]["last_service"])
+		self.assertEqual([f["fault_code"] for f in site["E1"]["faults"]], ["2"])
+		self.assertEqual((site["D1"]["pre_use"], site["D1"]["bell_counters"]), ([], None))
+
+	def test_missing_is_production_tables_stay_none(self):
+		site, _ = capture_sql(
+			lambda: top.fetch_site_data([{"name": "A1"}], filters()),
+			tables=lambda doctype: doctype.startswith("Bell"),
+		)
+		for key in ("pre_use", "diesel", "productive_slots", "lost_hours", "burn_rate"):
+			self.assertIsNone(site["A1"][key], key)
+
+	def test_settled_machines_checked_again_use_the_machine_report_fetch(self):
+		site = {"A1": {"asset": "A1", "breakdowns": [{"downtime_type": "Breakdown", "breakdown_hours": 2}]}}
+		grade = top.grader(site, filters())
+		calls = []
+		with (
+			patch.object(
+				report, "fetch_machine_data", side_effect=lambda f: calls.append(f) or {"asset": "A1"}
+			),
+			patch.object(report, "build_rows", return_value=[]),
+		):
+			self.assertEqual(grade("A1", date(2026, 11, 11), date(2026, 12, 11), 2, TODAY)["breakdowns"], 1)
+			self.assertEqual(calls, [])
+			grade("A1", date(2026, 12, 2), date(2026, 12, 11), 2, TODAY)
+			self.assertEqual(calls[0]["from_date"], date(2026, 12, 2))
 
 
 class FilterTests(unittest.TestCase):

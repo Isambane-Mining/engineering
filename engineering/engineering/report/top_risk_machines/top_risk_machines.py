@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 """Top Risk Machines: every machine at a site, ranked by its Machine Report findings.
 
-Each machine is graded with the Machine Report's own fetch and rules, so a
+Each machine is graded with the Machine Report's own rules, so a
 severity here always matches that report. Machines rank in this order:
 1. High-severity IoT faults (Critical, then High),
 2. paper shift checks (High, then Medium),
@@ -12,14 +12,21 @@ breakdown hours. Machines without IoT data are ranked on the same steps and
 stay in the list even with no findings, at the bottom.
 
 A settled machine is hidden until it gets a new Critical or High finding from
-the day after it was settled. Results per machine are cached for ten minutes,
-so running the report again doesn't query every machine again.
+the day after it was settled.
+
+The report runs live, with no background job or cache. It reads the whole site
+in one query per source (fetch_site_data): each query is the Machine Report's
+own, with `= %(asset)s` changed to `IN %(assets)s`, and the Machine Report's
+rules then run on each machine's share. tests/test_top_risk_machines.py checks
+the queries still match the Machine Report's. Only settled machines being
+checked again from their settled date use the Machine Report's own fetch.
 
 Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
 """
 
 import html
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
 
@@ -55,8 +62,6 @@ PLANT_CATEGORIES = (
 )
 SHOW_TOP = {"All": None, "10": 10, "20": 20, "50": 50}
 DEFAULT_SHOW_TOP = "All"
-MAX_MACHINES = 80
-CACHE_SECONDS = 600
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
@@ -65,16 +70,12 @@ SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
 def execute(filters=None):
 	filters = clean_filters(filters)
 	assets = site_machines(filters["site"])
-	if len(assets) > MAX_MACHINES:
-		frappe.throw(
-			_("{0} has more than {1} machines. Pick a smaller site.").format(filters["site"], MAX_MACHINES)
-		)
 	settlements = latest_settlements([asset["name"] for asset in assets])
 	for settlement in settlements.values():
 		settlement["settled_by_name"] = (
 			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
 		)
-	result = collect(assets, settlements, filters, grade)
+	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
 	return (
 		get_columns(),
 		build_rows(result, filters),
@@ -142,7 +143,7 @@ def site_machines(site):
 		},
 		fields=["name", "asset_name", "item_name", "asset_category"],
 		order_by="name asc",
-		limit_page_length=MAX_MACHINES + 1,
+		limit_page_length=0,
 	)
 
 
@@ -161,23 +162,254 @@ def latest_settlements(assets):
 	return latest
 
 
-def grade(asset, from_date, to_date, iot_threshold, today):
-	"""One machine's Machine Report rows, summarised. Cached for CACHE_SECONDS."""
-	key = f"top_risk_machines:{asset}:{from_date}:{to_date}:{iot_threshold}:{today}"
-	cached = frappe.cache().get_value(key)
-	if cached:
-		return cached
-	filters = {
-		"asset": asset,
-		"from_date": from_date,
-		"to_date": to_date,
-		"iot_threshold": iot_threshold,
-		"today": today,
+def grader(site_data, filters):
+	"""grade_machine for collect(): the site's batch for the report period, else the Machine Report's fetch."""
+
+	def grade_machine(asset, from_date, to_date, iot_threshold, today):
+		machine_filters = {
+			"asset": asset,
+			"from_date": from_date,
+			"to_date": to_date,
+			"iot_threshold": iot_threshold,
+			"today": today,
+		}
+		if from_date == filters["from_date"] and asset in site_data:
+			data = site_data[asset]
+		else:
+			data = report.fetch_machine_data(machine_filters)
+		return summarize(report.build_rows(data, machine_filters), data)
+
+	return grade_machine
+
+
+def fetch_site_data(assets, filters):
+	"""The Machine Report's fetch_machine_data for every machine at once, keyed by asset."""
+	if not assets:
+		return {}
+	values = {
+		"assets": tuple(asset["name"] for asset in assets),
+		"start": filters["from_date"],
+		"end": filters["to_date"],
+		"start_dt": datetime.combine(filters["from_date"], datetime.min.time()),
+		"end_dt": datetime.combine(filters["to_date"], datetime.max.time()),
 	}
-	data = report.fetch_machine_data(filters)
-	summary = summarize(report.build_rows(data, filters), data)
-	frappe.cache().set_value(key, summary, expires_in_sec=CACHE_SECONDS)
-	return summary
+	# None when the is_production table isn't installed, as in the Machine Report.
+	pre_use = _group_or_none(_fetch_pre_use(values))
+	diesel = _group_or_none(_fetch_diesel(values))
+	lost_hours = _group_or_none(_fetch_lost_hours(values))
+	slots = _fetch_productive_slots(values)
+	rates = _fetch_burn_rates(values)
+	hours = {row["asset"]: row["operating_hours"] for row in _fetch_bell_hours(values) or []}
+	counters = {row["asset"]: row for row in _fetch_bell_counters(values) or []}
+	faults = _group(_fetch_faults(values))
+	breakdowns = _group(_fetch_breakdowns(values), "asset_name")
+	services = _latest_services(_fetch_last_service(values))
+	oil = _group(_fetch_oil_samples(values))
+	site_data = {}
+	for asset in assets:
+		name = asset["name"]
+		model = asset.get("item_name") or ""
+		site_data[name] = {
+			"asset": name,
+			"item_name": model,
+			"asset_category": asset.get("asset_category") or "",
+			"location": filters["site"],
+			"bell_hours": hours.get(name),
+			"pre_use": None if pre_use is None else pre_use.get(name, []),
+			"diesel": None if diesel is None else diesel.get(name, []),
+			"burn_rate": burn_rate(rates, model),
+			"productive_slots": None if slots is None else slots.get(name, {}),
+			"lost_hours": None if lost_hours is None else lost_hours.get(name, []),
+			"bell_counters": counters.get(name),
+			"faults": faults.get(name, []),
+			"breakdowns": breakdowns.get(name, []),
+			"last_service": services.get(name),
+			"oil_samples": oil.get(name, []),
+		}
+	return site_data
+
+
+# Each query below is the Machine Report's fetch of the same name, for many machines.
+
+
+def _fetch_bell_hours(values):
+	"""Highest valid hour-meter reading per machine; the meter only counts up, so it is the latest."""
+	if not report._has("Bell Operating Hours Reading"):
+		return None
+	return report._sql(
+		"""
+        SELECT asset, MAX(operating_hours) AS operating_hours
+        FROM `tabBell Operating Hours Reading`
+        WHERE asset IN %(assets)s AND import_status = 'Success'
+            AND operating_hours IS NOT NULL
+            AND IFNULL(duplicate_of, '') = '' AND IFNULL(superseded_by, '') = ''
+            AND IFNULL(measurement_conflict, 0) = 0
+            AND source_measurement_timestamp <= %(end_dt)s
+        GROUP BY asset
+        """,
+		values,
+	)
+
+
+def _fetch_pre_use(values):
+	if not report._has("Pre-use Assets", "Pre-Use Hours", "Pre-Use Status"):
+		return None
+	return report._sql(
+		"""
+        SELECT a.asset_name AS asset, p.shift_date, p.shift, a.eng_hrs_start, a.eng_hrs_end,
+            a.working_hours, s.pre_use_avail_status AS status
+        FROM `tabPre-Use Hours` p
+        JOIN `tabPre-use Assets` a ON a.parent = p.name
+        LEFT JOIN `tabPre-Use Status` s ON s.name = a.pre_use_avail_status
+        WHERE p.shift_date BETWEEN %(start)s AND %(end)s AND p.docstatus < 2
+            AND a.asset_name IN %(assets)s
+        ORDER BY p.shift_date, p.shift, p.modified
+        """,
+		values,
+	)
+
+
+def _fetch_diesel(values):
+	if not report._has("Daily Diesel Entries", "Daily Diesel Sheet"):
+		return None
+	return report._sql(
+		"""
+        SELECT e.asset_name AS asset, s.daily_sheet_date AS shift_date, s.shift, e.litres_issued,
+            e.hours_km
+        FROM `tabDaily Diesel Sheet` s
+        JOIN `tabDaily Diesel Entries` e ON e.parent = s.name
+        WHERE s.daily_sheet_date BETWEEN %(start)s AND %(end)s AND s.docstatus < 2
+            AND e.asset_name IN %(assets)s
+        """,
+		values,
+	)
+
+
+def _fetch_burn_rates(values):
+	"""Every OEM burn rate in force by the end date; burn_rate() picks each model's."""
+	if not report._has("OEM Diesel Burn Rate"):
+		return None
+	return report._sql(
+		"""
+        SELECT model, burn_rate_lph, effective_from
+        FROM `tabOEM Diesel Burn Rate`
+        WHERE (effective_from IS NULL OR effective_from <= %(end)s)
+        ORDER BY effective_from DESC
+        """,
+		values,
+	)
+
+
+def _fetch_productive_slots(values):
+	"""Hour slots per machine and (date, shift) with loads or dozing logged."""
+	if not report._has("Hourly Production", "Truck Loads", "Dozer Production"):
+		return None
+	rows = report._sql(
+		"""
+        SELECT h.prod_date AS shift_date, h.shift, h.shift_num_hour AS slot,
+            t.asset_name_truck AS truck, t.asset_name_shoval AS shovel, NULL AS dozer
+        FROM `tabHourly Production` h
+        JOIN `tabTruck Loads` t ON t.parent = h.name
+        WHERE h.prod_date BETWEEN %(start)s AND %(end)s AND t.loads > 0
+            AND (t.asset_name_truck IN %(assets)s OR t.asset_name_shoval IN %(assets)s)
+        UNION ALL
+        SELECT h.prod_date AS shift_date, h.shift, h.shift_num_hour AS slot,
+            NULL AS truck, NULL AS shovel, d.asset_name AS dozer
+        FROM `tabHourly Production` h
+        JOIN `tabDozer Production` d ON d.parent = h.name
+        WHERE h.prod_date BETWEEN %(start)s AND %(end)s AND d.bcm_hour > 0
+            AND d.asset_name IN %(assets)s
+        """,
+		values,
+	)
+	return slots_by_asset(rows, values["assets"])
+
+
+def _fetch_lost_hours(values):
+	if not report._has("Daily Lost Hours Assets", "Daily Lost Hours Recon"):
+		return None
+	return report._sql(
+		"""
+        SELECT c.asset_name AS asset, r.shift_date, r.shift,
+            c.total_plant_specific_lost_hours AS plant_specific,
+            c.absenteeism_no_replacement_hours AS absenteeism
+        FROM `tabDaily Lost Hours Recon` r
+        JOIN `tabDaily Lost Hours Assets` c ON c.parent = r.name
+        WHERE r.shift_date BETWEEN %(start)s AND %(end)s AND r.docstatus < 2
+            AND c.asset_name IN %(assets)s
+        """,
+		values,
+	)
+
+
+def _fetch_bell_counters(values):
+	if not report._has("Bell Results"):
+		return None
+	return report._sql(
+		"""
+        SELECT asset, COUNT(*) AS readings,
+            MIN(idle_hours) AS idle_min, MAX(idle_hours) AS idle_max,
+            MIN(operating_hours) AS hours_min, MAX(operating_hours) AS hours_max
+        FROM `tabBell Results`
+        WHERE asset IN %(assets)s AND idle_hours IS NOT NULL AND operating_hours IS NOT NULL
+            AND fleet_snapshot_timestamp BETWEEN %(start_dt)s AND %(end_dt)s
+        GROUP BY asset
+        """,
+		values,
+	)
+
+
+def _fetch_faults(values):
+	if not report._has("Bell Equipment Fault Codes"):
+		return []
+	return report._sql(
+		"""
+        SELECT asset, fault_code, severity, fault_source, description, occurred_at
+        FROM `tabBell Equipment Fault Codes`
+        WHERE asset IN %(assets)s AND record_type = 'Fault Event'
+            AND occurred_at BETWEEN %(start_dt)s AND %(end_dt)s
+        """,
+		values,
+	)
+
+
+def _fetch_breakdowns(values):
+	return report._sql(
+		"""
+        SELECT asset_name, name, breakdown_start_datetime, downtime_type, breakdown_hours,
+            breakdown_reason, failure_classification, open_closed
+        FROM `tabPlant Breakdown or Maintenance`
+        WHERE asset_name IN %(assets)s AND docstatus < 2
+            AND breakdown_start_datetime BETWEEN %(start_dt)s AND %(end_dt)s
+        """,
+		values,
+	)
+
+
+def _fetch_last_service(values):
+	"""Planned maintenance up to the end date; _latest_services() keeps each machine's latest."""
+	return report._sql(
+		"""
+        SELECT asset_name, name, breakdown_start_datetime, breakdown_reason, breakdown_hours
+        FROM `tabPlant Breakdown or Maintenance`
+        WHERE asset_name IN %(assets)s AND docstatus < 2 AND downtime_type = 'Planned Maintenance'
+            AND breakdown_start_datetime <= %(end_dt)s
+        ORDER BY breakdown_start_datetime DESC
+        """,
+		values,
+	)
+
+
+def _fetch_oil_samples(values):
+	return report._sql(
+		"""
+        SELECT asset, name, component, sampledate, status, actiontext
+        FROM `tabWearCheck Results`
+        WHERE asset IN %(assets)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
+        ORDER BY sampledate DESC
+        """,
+		{**values, "oil_start": values["end"] - timedelta(days=report.OIL_LOOKBACK_DAYS)},
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +445,55 @@ def clean_filters(filters=None, today=None):
 		"show_settled": filters.get("show_settled") in (1, "1", True, "true"),
 		"today": today,
 	}
+
+
+def _group(rows, field="asset"):
+	grouped = defaultdict(list)
+	for row in rows or []:
+		grouped[row[field]].append(row)
+	return grouped
+
+
+def _group_or_none(rows):
+	return None if rows is None else _group(rows)
+
+
+def slots_by_asset(rows, assets):
+	"""Productive hour slots per machine and (date, shift), as the Machine Report keeps them."""
+	wanted = set(assets)
+	slots = {}
+	for row in rows:
+		for name in {row.get("truck"), row.get("shovel"), row.get("dozer")} & wanted:
+			slots.setdefault(name, {}).setdefault(report._shift_key(row), set()).add(row.get("slot"))
+	return slots
+
+
+def burn_rate(rates, model):
+	"""The model's OEM burn rate: latest effective date first, undated last (as MariaDB sorts DESC)."""
+	model = str(model or "").strip().lower()
+	if not model or not rates:
+		return None
+	matches = [rate for rate in rates if str(rate.get("model") or "").strip().lower() == model]
+	if not matches:
+		return None
+	matches.sort(
+		key=lambda rate: (
+			rate.get("effective_from") is not None,
+			_date(rate.get("effective_from")) or date.min,
+		),
+		reverse=True,
+	)
+	return matches[0].get("burn_rate_lph")
+
+
+def _latest_services(rows):
+	latest = {}
+	for row in rows or []:
+		when = _datetime(row.get("breakdown_start_datetime")) or datetime.min
+		current = latest.get(row["asset_name"])
+		if current is None or when > (_datetime(current.get("breakdown_start_datetime")) or datetime.min):
+			latest[row["asset_name"]] = row
+	return latest
 
 
 def summarize(rows, data):
@@ -450,6 +731,15 @@ def _float(value):
 		return float(str(value or 0))
 	except ValueError:
 		return 0.0
+
+
+def _datetime(value):
+	if isinstance(value, datetime):
+		return value
+	try:
+		return datetime.fromisoformat(str(value)) if value else None
+	except ValueError:
+		return None
 
 
 def _date(value):
