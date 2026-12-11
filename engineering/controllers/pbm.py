@@ -120,7 +120,8 @@ def get_pbm_records(
 
 
 def get_adt_availability_segments(
-    production_adts, assets, breakdowns, start, end, now, *, all_adts=None
+    production_adts, assets, breakdowns, start, end, now, *,
+    all_adts=None, include_excluded=False
 ):
     """Calculate two exact, time-weighted 30-minute ADT availability blocks."""
     start = get_datetime(start)
@@ -161,8 +162,7 @@ def get_adt_availability_segments(
     events = {asset: [] for asset in all_adts}
 
     for row in breakdowns:
-        # Excluded, cancelled and non-availability events never reduce A&U.
-        if row.get("exclude_from_au"):
+        if not include_excluded and row.get("exclude_from_au"):
             continue
 
         if int(row.get("docstatus") or 0) >= 2:

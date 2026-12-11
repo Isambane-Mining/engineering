@@ -196,12 +196,17 @@ def get_data(filters, assets=None):
         row.get("plant_no") or "",
     ))
 
-    availability = get_adt_hourly_availability(
-        assets, pbm_records, hour_start, hour_end, now_datetime()
-    )
+    availability_by_site = {
+        site: get_adt_hourly_availability(site, hour_start)
+        for site in sorted({
+            row["site"] for row in data
+            if row.get("asset_category") == "ADT" and row.get("site")
+        })
+    }
 
     for row in data:
-        if row.get("asset_category") == "ADT":
+        if row.get("asset_category") == "ADT" and row.get("site") in availability_by_site:
+            availability = availability_by_site[row["site"]]
             row["adt_average_available"] = availability["available"]
             row["adt_fleet_total"] = availability["fleet_total"]
             row["adt_availability_verified"] = availability["verified"]
@@ -277,50 +282,27 @@ def get_pbm_records_for_hour(
     )
 
 
-def get_adt_hourly_availability(assets, records, start, end, now):
-    """Use the same time-weighted calculation as ADT Avail."""
-    from engineering.controllers.pbm import get_adt_availability_segments
+def get_adt_hourly_availability(site, hour_start):
+    """Read the same MPP fleet and hourly PBM timeline as ADT Avail."""
+    unverified = {"available": None, "fleet_total": None, "verified": False}
+    if "is_production" not in frappe.get_installed_apps():
+        return unverified
 
-    adt_assets = [
-        asset for asset in assets
-        if asset.get("asset_category") == "ADT"
-    ]
-    all_adts = {
-        asset.get("name") for asset in adt_assets
-        if asset.get("name")
-    }
-
-    if not all_adts:
-        return {"available": None, "fleet_total": 0, "verified": False}
-
-    segments = get_adt_availability_segments(
-        all_adts, adt_assets, records, start, end, now,
-        all_adts=all_adts,
+    from is_production.production.page.hourly_productivity_analysis.hourly_productivity_analysis import (
+        get_machine_availability,
     )
 
-    weighted = 0.0
-    minutes = 0.0
-    unknown = False
+    report_date = (hour_start - timedelta(hours=6)).date().isoformat()
+    result = get_machine_availability(site, report_date, report_date, "all")
+    if not result.get("rows"):
+        return unverified
 
-    for segment in segments:
-        duration = (
-            float(segment["end_minute"])
-            - float(segment["start_minute"])
-        )
-        if duration <= 0:
-            continue
-        if segment.get("unknown") or segment.get("available") is None:
-            unknown = True
-        else:
-            weighted += float(segment["available"]) * duration
-            minutes += duration
-
-    verified = not unknown and abs(minutes - 60) < 0.001
-
+    row = result["rows"][0]
+    cell = row["cells"][(hour_start.hour - 6) % 24]
     return {
-        "available": weighted / 60 if verified else None,
-        "fleet_total": len(all_adts),
-        "verified": verified,
+        "available": cell["available"],
+        "fleet_total": row["fleet_total"],
+        "verified": cell["availability_verified"],
     }
 
 
