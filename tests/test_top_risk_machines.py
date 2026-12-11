@@ -81,6 +81,8 @@ def summary(
 	hours=0.0,
 	breakdowns=0,
 	has_iot=True,
+	risk="High",
+	iot_level="",
 ):
 	return {
 		"critical": iot_critical,
@@ -97,8 +99,9 @@ def summary(
 		"more_findings": 0,
 		"breakdowns": breakdowns,
 		"breakdown_hours": hours,
-		"risk": "High",
+		"risk": risk,
 		"has_iot": has_iot,
+		"iot_level": iot_level,
 	}
 
 
@@ -159,6 +162,7 @@ class SummarizeTests(unittest.TestCase):
 		self.assertEqual((result["breakdowns"], result["breakdown_hours"]), (2, 4.2))
 		self.assertEqual(result["risk"], "Critical")
 		self.assertTrue(result["has_iot"])
+		self.assertEqual(result["iot_level"], "Critical")
 		# Main findings follow the ranking order: high IoT, then paper, then condition.
 		self.assertEqual(result["findings"], ["Engine overheat", "Brake pressure", "Diesel vs benchmark"])
 		self.assertEqual(result["more_findings"], 1)
@@ -166,6 +170,7 @@ class SummarizeTests(unittest.TestCase):
 	def test_machine_without_iot_data(self):
 		result = top.summarize([row(report.SECTION_SHIFT, "High")], {})
 		self.assertFalse(result["has_iot"])
+		self.assertEqual(result["iot_level"], "")
 		self.assertEqual((result["paper"], result["breakdowns"]), (1, 0))
 
 
@@ -187,14 +192,53 @@ class RankingTests(unittest.TestCase):
 		)
 		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6, 7])
 		totals = result["totals"]
-		self.assertEqual((totals["checked"], totals["at_risk"], totals["no_iot"]), (7, 6, 4))
-		self.assertEqual((totals["iot"], totals["paper"]), (2, 1))
+		self.assertEqual((totals["checked"], totals["high"], totals["no_iot"]), (7, 7, 4))
 
-	def test_machines_without_iot_or_findings_stay_listed(self):
-		result = run({"NO-IOT": summary(has_iot=False)})
-		self.assertEqual([m["asset"] for m in result["machines"]], ["NO-IOT"])
-		rows = top.build_rows(result, filters())
-		self.assertEqual((rows[0]["high_iot"], rows[0]["other_iot"]), ("No IoT data", "—"))
+	def test_only_high_and_critical_by_default(self):
+		grades = {
+			"CRIT": summary(iot_critical=1, risk="Critical", iot_level="Critical"),
+			"HIGH": summary(paper=1, risk="High", has_iot=False),
+			"MEDIUM": summary(iot_other=1, risk="Medium", iot_level="Medium"),
+			"CLEAN": summary(risk="OK"),
+			"NO-DATA": summary(risk="No data", has_iot=False),
+		}
+		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["CRIT", "HIGH"])
+		every = run(grades, risk_level="All")
+		self.assertEqual(
+			[m["asset"] for m in every["machines"]], ["CRIT", "HIGH", "MEDIUM", "CLEAN", "NO-DATA"]
+		)
+		totals = every["totals"]
+		self.assertEqual((totals["checked"], totals["critical"], totals["high"]), (5, 1, 1))
+		self.assertIn("Set Risk Level to All", top.build_message(run(grades), filters()))
+		self.assertNotIn("Risk Level", top.build_message(every, filters(risk_level="All")))
+
+	def test_row_columns_and_iot_level(self):
+		grades = {
+			"A1": summary(
+				iot_critical=1, paper=1, risk="Critical", iot_level="Critical", hours=6.5, breakdowns=2
+			),
+			"NO-IOT": summary(paper=1, has_iot=False),
+			"QUIET": summary(paper=1),
+		}
+		for machine in grades.values():
+			machine["findings"] = ["Engine overheat", "Diesel vs benchmark"]
+		rows = top.build_rows(run(grades), filters())
+		self.assertEqual(
+			[column["fieldname"] for column in top.get_columns()],
+			["asset", "category", "breakdowns", "breakdown_hours", "findings", "risk", "iot", "status"],
+		)
+		first = rows[0]
+		self.assertEqual(
+			(first["asset"], first["category"], first["breakdowns"], first["breakdown_hours"]),
+			("A1", "ADT", 2, 6.5),
+		)
+		self.assertEqual(
+			(first["findings"], first["risk"]), ("Engine overheat · Diesel vs benchmark", "Critical")
+		)
+		self.assertEqual((first["iot"], first["iot_level"]), ("Critical", "Critical"))
+		by_asset = {row["asset"]: row for row in rows}
+		self.assertEqual((by_asset["NO-IOT"]["iot"], by_asset["NO-IOT"]["iot_level"]), ("No IoT data", ""))
+		self.assertEqual((by_asset["QUIET"]["iot"], by_asset["QUIET"]["iot_level"]), ("No faults", ""))
 
 	def test_ties_within_a_step_go_to_the_next_step(self):
 		grades = {
@@ -209,7 +253,7 @@ class RankingTests(unittest.TestCase):
 		result = run(grades, show_top="10")
 		self.assertEqual([m["asset"] for m in result["machines"]][:2], ["M12", "M11"])
 		self.assertEqual(len(result["machines"]), 10)
-		self.assertEqual(result["totals"]["at_risk"], 12)
+		self.assertEqual(result["totals"]["high"], 12)
 
 
 class SettledTests(unittest.TestCase):
@@ -256,7 +300,7 @@ class SettledTests(unittest.TestCase):
 		rows = top.build_rows(run(grades, settlements, show_settled=1), shown_filters)
 		self.assertEqual([r["asset"] for r in rows], ["A2", "A1"])
 		self.assertEqual(
-			(rows[1]["rank"], rows[1]["risk"], rows[1]["settlement"], rows[1]["findings"]),
+			(rows[1]["iot"], rows[1]["risk"], rows[1]["settlement"], rows[1]["findings"]),
 			("", "Settled", "MRS-00001", "Fixed"),
 		)
 		self.assertEqual(rows[1]["status"], "Settled 01 Dec by Test User")
@@ -467,6 +511,7 @@ class FilterTests(unittest.TestCase):
 		self.assertEqual((result["from_date"], result["to_date"]), (date(2026, 11, 11), TODAY))
 		self.assertEqual((result["iot_faults"], result["iot_threshold"]), ("Medium and up", 2))
 		self.assertEqual((result["show_top"], result["show_settled"]), (None, False))
+		self.assertEqual((result["risk_level"], result["min_risk"]), ("High and up", 3))
 
 	def test_rejects_bad_filters(self):
 		for values in (
@@ -475,6 +520,7 @@ class FilterTests(unittest.TestCase):
 			{"site": "S", "from_date": "2025-01-01", "to_date": "2026-12-11"},
 			{"site": "S", "iot_faults": "Some"},
 			{"site": "S", "show_top": "7"},
+			{"site": "S", "risk_level": "Some"},
 		):
 			with self.subTest(values=values), self.assertRaises(FrappeError):
 				top.clean_filters(values, today=TODAY)

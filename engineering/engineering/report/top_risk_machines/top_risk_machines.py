@@ -8,8 +8,9 @@ severity here always matches that report. Machines rank in this order:
 2. paper shift checks (High, then Medium),
 3. other IoT faults (Medium),
 then condition findings (breakdowns, oil), other Medium findings and
-breakdown hours. Machines without IoT data are ranked on the same steps and
-stay in the list even with no findings, at the bottom.
+breakdown hours. Machines without IoT data are ranked on the same steps. By
+default only machines the Machine Report rates High or Critical are shown;
+Risk Level "All" lists every machine, the rest at the bottom.
 
 A settled machine is hidden until it gets a new Critical or High finding from
 the day after it was settled.
@@ -62,6 +63,9 @@ PLANT_CATEGORIES = (
 )
 SHOW_TOP = {"All": None, "10": 10, "20": 20, "50": 50}
 DEFAULT_SHOW_TOP = "All"
+# "Risk Level" filter: lowest Machine Report risk level shown.
+RISK_LEVELS = {"High and up": 3, "All": 0}
+DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
@@ -87,20 +91,14 @@ def execute(filters=None):
 
 def get_columns():
 	return [
-		{"fieldname": "rank", "label": _("#"), "fieldtype": "Data", "width": 50},
-		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Data", "width": 140},
-		{"fieldname": "machine_name", "label": _("Name"), "fieldtype": "Data", "width": 160},
-		{"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 90},
-		{"fieldname": "high_iot", "label": _("1. High IoT (C / H)"), "fieldtype": "Data", "width": 120},
-		{"fieldname": "paper", "label": _("2. Paper High"), "fieldtype": "Int", "width": 100},
-		{"fieldname": "paper_medium", "label": _("2. Paper Medium"), "fieldtype": "Int", "width": 115},
-		{"fieldname": "other_iot", "label": _("3. Other IoT"), "fieldtype": "Data", "width": 95},
-		{"fieldname": "condition", "label": _("Condition High"), "fieldtype": "Int", "width": 110},
-		{"fieldname": "breakdowns", "label": _("Breakdowns"), "fieldtype": "Int", "width": 95},
-		{"fieldname": "breakdown_hours", "label": _("Breakdown Hours"), "fieldtype": "Float", "width": 120},
-		{"fieldname": "findings", "label": _("Main Findings"), "fieldtype": "Data", "width": 300},
-		{"fieldname": "risk", "label": _("Machine Report"), "fieldtype": "Data", "width": 120},
-		{"fieldname": "status", "label": _("Settled"), "fieldtype": "Data", "width": 220},
+		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Data", "width": 120},
+		{"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 100},
+		{"fieldname": "breakdowns", "label": _("Breakdowns"), "fieldtype": "Int", "width": 100},
+		{"fieldname": "breakdown_hours", "label": _("Breakdown Hrs"), "fieldtype": "Float", "width": 115},
+		{"fieldname": "findings", "label": _("Main Findings"), "fieldtype": "Data", "width": 320},
+		{"fieldname": "risk", "label": _("Report"), "fieldtype": "Data", "width": 100},
+		{"fieldname": "iot", "label": _("IoT"), "fieldtype": "Data", "width": 300},
+		{"fieldname": "status", "label": _("Settle"), "fieldtype": "Data", "width": 220},
 	]
 
 
@@ -432,6 +430,9 @@ def clean_filters(filters=None, today=None):
 	iot_faults = str(filters.get("iot_faults") or report.DEFAULT_IOT_FILTER)
 	if iot_faults not in report.IOT_FILTERS:
 		frappe.throw(_("Invalid IoT faults filter."))
+	risk_level = str(filters.get("risk_level") or DEFAULT_RISK_LEVEL)
+	if risk_level not in RISK_LEVELS:
+		frappe.throw(_("Invalid Risk Level filter."))
 	show_top = str(filters.get("show_top") or DEFAULT_SHOW_TOP)
 	if show_top not in SHOW_TOP:
 		frappe.throw(_("Invalid Show Top filter."))
@@ -441,6 +442,8 @@ def clean_filters(filters=None, today=None):
 		"to_date": to_date,
 		"iot_faults": iot_faults,
 		"iot_threshold": report.IOT_FILTERS[iot_faults],
+		"risk_level": risk_level,
+		"min_risk": RISK_LEVELS[risk_level],
 		"show_top": SHOW_TOP[show_top],
 		"show_settled": filters.get("show_settled") in (1, "1", True, "true"),
 		"today": today,
@@ -510,11 +513,13 @@ def summarize(rows, data):
 		"condition_critical": 0,
 		"condition": 0,
 	}
-	findings = []
+	findings, iot_faults = [], []
 	for row in rows:
 		severity = row.get("severity")
 		rank = report.SEVERITY_RANK.get(severity, 0)
 		section = row.get("section")
+		if section == report.SECTION_IOT and rank >= report.SEVERITY_RANK["Medium"]:
+			iot_faults.append(severity)
 		if severity in ("Medium", "Watch"):
 			summary["medium"] += 1
 			if section == report.SECTION_IOT:
@@ -532,12 +537,15 @@ def summarize(rows, data):
 			summary["condition"] += 1
 			summary["condition_critical"] += severity == "Critical"
 		findings.append({"section": section, "indicator": row.get("indicator") or "", "severity": severity})
+	# Same order as the ranking: IoT, then paper, then condition.
 	findings.sort(key=lambda f: (SECTION_ORDER.get(f["section"], 2), -report.SEVERITY_RANK[f["severity"]]))
 	breakdowns = [r for r in (data.get("breakdowns") or []) if (r.get("downtime_type") or "") == "Breakdown"]
 	summary.update(
 		{
 			"findings": [finding["indicator"] for finding in findings[:MAX_FINDINGS]],
 			"more_findings": max(0, len(findings) - MAX_FINDINGS),
+			# Level of the highest IoT finding (Medium and up), shown in the IoT column.
+			"iot_level": max(iot_faults, key=report.SEVERITY_RANK.get) if iot_faults else "",
 			"breakdowns": len(breakdowns),
 			"breakdown_hours": round(sum(_float(r.get("breakdown_hours")) for r in breakdowns), 1),
 			"risk": report.risk_level(rows),
@@ -545,10 +553,6 @@ def summarize(rows, data):
 		}
 	)
 	return summary
-
-
-def at_risk(machine):
-	return bool(machine["critical"] + machine["high"] + machine["medium"])
 
 
 def rank_key(machine):
@@ -606,14 +610,14 @@ def collect(assets, settlements, filters, grade_machine):
 	ranked.sort(key=rank_key)
 	for position, machine in enumerate(ranked, 1):
 		machine["rank"] = position
+	shown = [m for m in ranked if report.SEVERITY_RANK.get(m["risk"], 0) >= filters["min_risk"]]
 	return {
-		"machines": ranked if filters["show_top"] is None else ranked[: filters["show_top"]],
+		"machines": shown if filters["show_top"] is None else shown[: filters["show_top"]],
 		"settled": settled,
 		"totals": {
 			"checked": len(assets),
-			"at_risk": sum(1 for machine in ranked if at_risk(machine)),
-			"iot": sum(machine["iot_critical"] + machine["iot_high"] for machine in ranked),
-			"paper": sum(machine["paper"] for machine in ranked),
+			"critical": sum(1 for machine in ranked if machine["risk"] == "Critical"),
+			"high": sum(1 for machine in ranked if machine["risk"] == "High"),
 			"no_iot": sum(1 for machine in ranked if not machine["has_iot"]),
 			"settled": len(settled),
 		},
@@ -630,31 +634,30 @@ def machine_report_url(asset, filters):
 	return "/app/query-report/{0}?{1}".format(quote("Machine Report"), urlencode(query))
 
 
+def iot_text(machine):
+	if not machine["has_iot"]:
+		return _("No IoT data")
+	return machine["iot_level"] or _("No faults")
+
+
 def build_rows(result, filters):
 	rows = []
 	for m in result["machines"]:
 		findings = " · ".join(m["findings"])
 		if m["more_findings"]:
 			findings += " · " + _("+{0} more").format(m["more_findings"])
-		settlement = m["settlement"]
 		rows.append(
 			{
-				"rank": str(m["rank"]),
 				"asset": m["asset"],
 				"machine_name": m["label"],
 				"category": m["category"],
-				"high_iot": "{0} / {1}".format(m["iot_critical"], m["iot_high"])
-				if m["has_iot"]
-				else _("No IoT data"),
-				"paper": m["paper"],
-				"paper_medium": m["paper_medium"],
-				"other_iot": str(m["iot_other"]) if m["has_iot"] else "—",
-				"condition": m["condition"],
 				"breakdowns": m["breakdowns"],
 				"breakdown_hours": m["breakdown_hours"],
 				"findings": findings,
 				"risk": m["risk"],
-				"status": _("New finding since {0}").format(_day(m["since"])) if settlement else "",
+				"iot": iot_text(m),
+				"iot_level": m["iot_level"],
+				"status": _("New finding since {0}").format(_day(m["since"])) if m["settlement"] else "",
 				"report_url": machine_report_url(m["asset"], filters),
 				"settlement": "",
 			}
@@ -665,12 +668,13 @@ def build_rows(result, filters):
 			by = settlement.get("settled_by_name") or settlement.get("settled_by") or ""
 			rows.append(
 				{
-					"rank": "",
 					"asset": entry["name"],
 					"machine_name": entry.get("asset_name") or entry.get("item_name") or entry["name"],
 					"category": entry.get("asset_category") or "",
 					"findings": settlement.get("note") or "",
 					"risk": "Settled",
+					"iot": "",
+					"iot_level": "",
 					"status": _("Settled {0} by {1}").format(_day(settlement["settled_on"]), by),
 					"report_url": machine_report_url(entry["name"], filters),
 					"settlement": settlement["name"],
@@ -687,6 +691,12 @@ def build_message(result, filters):
 			"3. other IoT faults, then condition and breakdown hours."
 		)
 	]
+	if filters["min_risk"]:
+		lines.append(
+			_(
+				"Showing machines the Machine Report rates High or Critical. Set Risk Level to All for every machine."
+			)
+		)
 	if totals["settled"] and not filters["show_settled"]:
 		lines.append(
 			_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
@@ -699,22 +709,16 @@ def build_summary(result):
 	return [
 		{"label": _("Machines"), "value": totals["checked"], "datatype": "Int", "indicator": "Blue"},
 		{
-			"label": _("At risk"),
-			"value": totals["at_risk"],
+			"label": _("Critical"),
+			"value": totals["critical"],
 			"datatype": "Int",
-			"indicator": "Red" if totals["at_risk"] else "Green",
+			"indicator": "Red" if totals["critical"] else "Green",
 		},
 		{
-			"label": _("High IoT faults"),
-			"value": totals["iot"],
+			"label": _("High"),
+			"value": totals["high"],
 			"datatype": "Int",
-			"indicator": "Red" if totals["iot"] else "Green",
-		},
-		{
-			"label": _("Paper findings (High)"),
-			"value": totals["paper"],
-			"datatype": "Int",
-			"indicator": "Orange" if totals["paper"] else "Green",
+			"indicator": "Red" if totals["high"] else "Green",
 		},
 		{"label": _("Without IoT data"), "value": totals["no_iot"], "datatype": "Int", "indicator": "Grey"},
 		{"label": _("Settled"), "value": totals["settled"], "datatype": "Int", "indicator": "Grey"},

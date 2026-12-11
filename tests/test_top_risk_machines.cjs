@@ -58,16 +58,19 @@ function loadReport({ canSettle = true } = {}) {
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const RANKED = {
-	rank: "1",
 	asset: "TEST-ADT-01",
+	machine_name: "Test Truck 1",
 	risk: "Critical",
+	iot: "High",
+	iot_level: "High",
 	status: "",
 	settlement: "",
 	report_url: "/app/query-report/Machine%20Report?asset=TEST-ADT-01&from_date=2026-11-11",
 };
 const SETTLED = {
-	rank: "",
 	asset: "TEST-<DOZ>-01",
+	iot: "",
+	iot_level: "",
 	risk: "Settled",
 	status: "Settled 01 Dec by Test User",
 	settlement: "MRS-00001",
@@ -78,7 +81,7 @@ test("filters, defaults and only Site required", () => {
 	const { definition } = loadReport();
 	assert.deepEqual(
 		Array.from(definition.filters, (f) => f.fieldname),
-		["site", "from_date", "to_date", "iot_faults", "show_top", "show_settled"]
+		["site", "from_date", "to_date", "iot_faults", "risk_level", "show_top", "show_settled"]
 	);
 	assert.deepEqual(
 		Array.from(definition.filters.filter((f) => f.reqd), (f) => f.fieldname),
@@ -87,17 +90,22 @@ test("filters, defaults and only Site required", () => {
 	const defaults = Object.fromEntries(definition.filters.map((f) => [f.fieldname, f.default]));
 	assert.equal(defaults.from_date, "2026-11-11");
 	assert.equal(defaults.iot_faults, "Medium and up");
+	assert.equal(defaults.risk_level, "High and up");
 	assert.equal(defaults.show_top, "All");
 	assert.equal(defaults.show_settled, 0);
 });
 
-test("machine opens the Machine Report; risk uses Frappe's indicator pills", () => {
+test("machine opens the Machine Report; Report and IoT levels use Frappe's indicator pills", () => {
 	const { format } = loadReport();
 	assert.equal(
 		format("asset", RANKED),
-		'<a href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" title="Open Machine Report">TEST-ADT-01</a>'
+		'<a href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" title="Test Truck 1 · Open Machine Report">TEST-ADT-01</a>'
 	);
 	assert.equal(format("risk", RANKED), '<span class="indicator-pill red">Critical</span>');
+	assert.equal(format("iot", RANKED), '<span class="indicator-pill red">High</span>');
+	assert.equal(format("iot", { ...RANKED, iot: "Medium", iot_level: "Medium" }), '<span class="indicator-pill orange">Medium</span>');
+	// No IoT data or no faults: plain text.
+	assert.equal(format("iot", { ...RANKED, iot: "No IoT data", iot_level: "" }), "No IoT data");
 	assert.equal(format("risk", SETTLED), '<span class="indicator-pill gray">Settled</span>');
 	// Anything that isn't a desk link stays plain text.
 	assert.equal(format("asset", { ...RANKED, report_url: "https://example.com" }), "TEST-ADT-01");

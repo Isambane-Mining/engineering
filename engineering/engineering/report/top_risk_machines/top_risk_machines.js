@@ -71,6 +71,13 @@
 				default: "Medium and up",
 			},
 			{
+				fieldname: "risk_level",
+				label: __("Risk Level"),
+				fieldtype: "Select",
+				options: "High and up\nAll",
+				default: "High and up",
+			},
+			{
 				fieldname: "show_top",
 				label: __("Show Top"),
 				fieldtype: "Select",
@@ -105,10 +112,15 @@
 				return formatted;
 			}
 			if (column.fieldname === "asset" && desk_link(data.report_url)) {
-				return `<a href="${esc(data.report_url)}" title="${__("Open Machine Report")}">${esc(data.asset)}</a>`;
+				const title = data.machine_name && data.machine_name !== data.asset ? `${data.machine_name} · ` : "";
+				return `<a href="${esc(data.report_url)}" title="${esc(title)}${__("Open Machine Report")}">${esc(data.asset)}</a>`;
 			}
 			if (column.fieldname === "risk" && data.risk) {
 				return `<span class="indicator-pill ${PILLS[data.risk] || "gray"}">${esc(data.risk)}</span>`;
+			}
+			// Level of the highest IoT fault.
+			if (column.fieldname === "iot" && data.iot_level) {
+				return `<span class="indicator-pill ${PILLS[data.iot_level] || "gray"}">${esc(data.iot_level)}</span>`;
 			}
 			if (column.fieldname === "status") {
 				const text = data.status ? `${esc(data.status)} ` : "";
