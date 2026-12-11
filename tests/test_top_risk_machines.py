@@ -1,4 +1,4 @@
-"""Bench-free tests for the Top Risk Machines ranking.
+"""Bench-free tests for the Top Risk Machines report rules.
 
 Run from the app root: python -m unittest tests.test_top_risk_machines
 A stand-in frappe module replaces the real one; all machines and rows are made up.
@@ -11,6 +11,7 @@ import unittest
 from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 
 class FrappeError(Exception):
@@ -25,7 +26,6 @@ stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
 stand_in.whitelist = lambda **kwargs: lambda fn: fn
-stand_in.PermissionError = FrappeError
 stand_in.db = types.SimpleNamespace()
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-11"
@@ -57,9 +57,9 @@ with patch.dict(sys.modules, modules):
 		"engineering/engineering/report/machine_report/machine_report.py",
 	)
 	report_package.machine_report = report
-	page = _load(
+	top = _load(
 		"top_risk_machines_under_test",
-		"engineering/engineering/page/top_risk_machines/top_risk_machines.py",
+		"engineering/engineering/report/top_risk_machines/top_risk_machines.py",
 	)
 
 TODAY = date(2026, 12, 11)
@@ -70,7 +70,6 @@ def row(section, severity, indicator="Test finding"):
 
 
 def summary(
-	asset,
 	iot_critical=0,
 	iot_high=0,
 	paper=0,
@@ -80,6 +79,7 @@ def summary(
 	medium=0,
 	hours=0.0,
 	breakdowns=0,
+	has_iot=True,
 ):
 	return {
 		"critical": iot_critical,
@@ -97,24 +97,36 @@ def summary(
 		"breakdowns": breakdowns,
 		"breakdown_hours": hours,
 		"risk": "High",
-		"has_iot": bool(iot_critical or iot_high),
+		"has_iot": has_iot,
 	}
 
 
 def filters(**overrides):
-	return page.clean_filters(
-		**{
-			"site": "Test Site",
-			"from_date": "2026-11-11",
-			"to_date": "2026-12-11",
-			"today": TODAY,
-			**overrides,
-		}
-	)
+	values = {"site": "Test Site", "from_date": "2026-11-11", "to_date": "2026-12-11", **overrides}
+	return top.clean_filters(values, today=TODAY)
 
 
 def asset(name):
 	return {"name": name, "asset_name": f"Machine {name}", "asset_category": "ADT"}
+
+
+def run(grades, settlements=None, **filter_values):
+	return top.collect(
+		[asset(name) for name in grades],
+		settlements or {},
+		filters(**filter_values),
+		lambda name, *args: grades[name],
+	)
+
+
+def settlement(settled_on):
+	return {
+		"name": "MRS-00001",
+		"settled_on": settled_on,
+		"settled_by": "tester",
+		"settled_by_name": "Test User",
+		"note": "Fixed",
+	}
 
 
 class SummarizeTests(unittest.TestCase):
@@ -138,7 +150,7 @@ class SummarizeTests(unittest.TestCase):
 				{"downtime_type": "Planned Maintenance", "breakdown_hours": 9},
 			],
 		}
-		result = page.summarize(rows, data)
+		result = top.summarize(rows, data)
 		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 2, 3))
 		self.assertEqual((result["iot_critical"], result["iot_high"], result["iot_other"]), (1, 1, 1))
 		self.assertEqual((result["paper"], result["paper_medium"]), (1, 1))
@@ -147,14 +159,11 @@ class SummarizeTests(unittest.TestCase):
 		self.assertEqual(result["risk"], "Critical")
 		self.assertTrue(result["has_iot"])
 		# Main findings follow the ranking order: high IoT, then paper, then condition.
-		self.assertEqual(
-			[f["indicator"] for f in result["findings"]],
-			["Engine overheat", "Brake pressure", "Diesel vs benchmark"],
-		)
+		self.assertEqual(result["findings"], ["Engine overheat", "Brake pressure", "Diesel vs benchmark"])
 		self.assertEqual(result["more_findings"], 1)
 
 	def test_machine_without_iot_data(self):
-		result = page.summarize([row(report.SECTION_SHIFT, "High")], {})
+		result = top.summarize([row(report.SECTION_SHIFT, "High")], {})
 		self.assertFalse(result["has_iot"])
 		self.assertEqual((result["paper"], result["breakdowns"]), (1, 0))
 
@@ -162,124 +171,136 @@ class SummarizeTests(unittest.TestCase):
 class RankingTests(unittest.TestCase):
 	def test_high_iot_then_paper_then_other_iot(self):
 		grades = {
-			"OTHER-IOT": summary("OTHER-IOT", iot_other=5),
-			"PAPER-MEDIUM": summary("PAPER-MEDIUM", paper_medium=1),
-			"PAPER-HIGH": summary("PAPER-HIGH", paper=1, condition=4, hours=72),
-			"IOT-HIGH": summary("IOT-HIGH", iot_high=1),
-			"IOT-CRIT": summary("IOT-CRIT", iot_critical=1),
-			"CONDITION": summary("CONDITION", condition=3),
-			"CLEAN": summary("CLEAN"),
+			"OTHER-IOT": summary(iot_other=5),
+			"PAPER-MEDIUM": summary(paper_medium=1, has_iot=False),
+			"PAPER-HIGH": summary(paper=1, condition=4, hours=72, has_iot=False),
+			"IOT-HIGH": summary(iot_high=1),
+			"IOT-CRIT": summary(iot_critical=1),
+			"CONDITION": summary(condition=3, has_iot=False),
+			"CLEAN": summary(has_iot=False),
 		}
-		result = page.collect(
-			[asset(name) for name in grades], {}, filters(), lambda name, *args: grades[name]
-		)
+		result = run(grades)
 		self.assertEqual(
 			[m["asset"] for m in result["machines"]],
-			["IOT-CRIT", "IOT-HIGH", "PAPER-HIGH", "PAPER-MEDIUM", "OTHER-IOT", "CONDITION"],
+			["IOT-CRIT", "IOT-HIGH", "PAPER-HIGH", "PAPER-MEDIUM", "OTHER-IOT", "CONDITION", "CLEAN"],
 		)
-		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6])
-		self.assertEqual(result["totals"]["checked"], 7)
-		self.assertEqual(result["totals"]["at_risk"], 6)
-		self.assertEqual((result["totals"]["iot"], result["totals"]["paper"]), (2, 1))
+		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6, 7])
+		totals = result["totals"]
+		self.assertEqual((totals["checked"], totals["at_risk"], totals["no_iot"]), (7, 6, 4))
+		self.assertEqual((totals["iot"], totals["paper"]), (2, 1))
+
+	def test_machines_without_iot_or_findings_stay_listed(self):
+		result = run({"NO-IOT": summary(has_iot=False)})
+		self.assertEqual([m["asset"] for m in result["machines"]], ["NO-IOT"])
+		rows = top.build_rows(result, filters())
+		self.assertEqual((rows[0]["high_iot"], rows[0]["other_iot"]), ("No IoT data", "—"))
 
 	def test_ties_within_a_step_go_to_the_next_step(self):
 		grades = {
-			"A": summary("A", iot_high=2, paper=0, iot_other=3),
-			"B": summary("B", iot_high=2, paper=1),
-			"C": summary("C", iot_high=2, paper=1, iot_other=1),
+			"A": summary(iot_high=2, iot_other=3),
+			"B": summary(iot_high=2, paper=1),
+			"C": summary(iot_high=2, paper=1, iot_other=1),
 		}
-		result = page.collect(
-			[asset(name) for name in grades], {}, filters(), lambda name, *args: grades[name]
-		)
-		self.assertEqual([m["asset"] for m in result["machines"]], ["C", "B", "A"])
+		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["C", "B", "A"])
 
 	def test_show_top_cuts_the_list_but_not_the_totals(self):
-		grades = {f"M{i}": summary(f"M{i}", paper=i) for i in range(1, 8)}
-		result = page.collect(
-			[asset(name) for name in grades],
-			{},
-			filters(show_top=5),
-			lambda name, *args: grades[name],
-		)
-		self.assertEqual([m["asset"] for m in result["machines"]], ["M7", "M6", "M5", "M4", "M3"])
-		self.assertEqual(result["totals"]["at_risk"], 7)
+		grades = {f"M{i}": summary(paper=i) for i in range(1, 13)}
+		result = run(grades, show_top="10")
+		self.assertEqual([m["asset"] for m in result["machines"]][:2], ["M12", "M11"])
+		self.assertEqual(len(result["machines"]), 10)
+		self.assertEqual(result["totals"]["at_risk"], 12)
 
 
 class SettledTests(unittest.TestCase):
-	def settlement(self, settled_on):
-		return {"name": "MRS-00001", "settled_on": settled_on, "settled_by": "tester", "note": "Fixed"}
-
 	def test_settled_machine_checks_only_after_the_settled_day(self):
 		calls = []
 
 		def grade(name, start, end, threshold, today):
 			calls.append((name, start, end))
-			return summary(name)
+			return summary()
 
-		result = page.collect(
-			[asset("A1")], {"A1": self.settlement(datetime(2026, 12, 1, 9, 30))}, filters(), grade
+		result = top.collect(
+			[asset("A1")], {"A1": settlement(datetime(2026, 12, 1, 9, 30))}, filters(), grade
 		)
 		self.assertEqual(calls, [("A1", date(2026, 12, 2), date(2026, 12, 11))])
 		self.assertEqual(result["machines"], [])
-		self.assertEqual(len(result["settled"]), 1)
-		self.assertFalse(result["settled"][0]["back"])
 		self.assertEqual(result["totals"]["settled"], 1)
 
 	def test_settled_today_is_not_checked_again(self):
 		def grade(*args):
 			raise AssertionError("no dates left to check")
 
-		result = page.collect([asset("A1")], {"A1": self.settlement("2026-12-11 07:00:00")}, filters(), grade)
-		self.assertEqual(result["machines"], [])
-		self.assertEqual(len(result["settled"]), 1)
+		result = top.collect([asset("A1")], {"A1": settlement("2026-12-11 07:00:00")}, filters(), grade)
+		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
 
 	def test_new_high_finding_puts_it_back_on_the_list(self):
-		result = page.collect(
-			[asset("A1")],
-			{"A1": self.settlement(datetime(2026, 12, 1, 9, 30))},
-			filters(),
-			lambda name, *args: summary(name, paper=1),
-		)
-		self.assertEqual(result["machines"][0]["since"], "2026-12-02")
-		self.assertTrue(result["settled"][0]["back"])
+		result = run({"A1": summary(paper=1)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		self.assertEqual(result["machines"][0]["since"], date(2026, 12, 2))
 		self.assertEqual(result["totals"]["settled"], 0)
+		rows = top.build_rows(result, filters())
+		self.assertEqual(rows[0]["status"], "New finding since 02 Dec")
+		self.assertEqual(rows[0]["settlement"], "")
 
 	def test_new_medium_finding_keeps_it_settled(self):
-		result = page.collect(
-			[asset("A1")],
-			{"A1": self.settlement(datetime(2026, 12, 1, 9, 30))},
-			filters(),
-			lambda name, *args: summary(name, paper_medium=3),
+		result = run({"A1": summary(paper_medium=3)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
+
+	def test_settled_rows_only_with_show_settled(self):
+		grades = {"A1": summary(), "A2": summary(iot_high=1)}
+		settlements = {"A1": settlement(datetime(2026, 12, 1, 9, 30))}
+		hidden = run(grades, settlements)
+		self.assertEqual([r["asset"] for r in top.build_rows(hidden, filters())], ["A2"])
+		self.assertIn("1 settled machines are hidden", top.build_message(hidden, filters()))
+		shown_filters = filters(show_settled=1)
+		rows = top.build_rows(run(grades, settlements, show_settled=1), shown_filters)
+		self.assertEqual([r["asset"] for r in rows], ["A2", "A1"])
+		self.assertEqual(
+			(rows[1]["rank"], rows[1]["risk"], rows[1]["settlement"], rows[1]["findings"]),
+			("", "Settled", "MRS-00001", "Fixed"),
 		)
-		self.assertEqual(result["machines"], [])
-		self.assertFalse(result["settled"][0]["back"])
+		self.assertEqual(rows[1]["status"], "Settled 01 Dec by Test User")
 
 	def test_old_settlement_uses_the_whole_period(self):
 		self.assertEqual(
-			page.settled_start(date(2026, 11, 11), date(2026, 12, 11), datetime(2026, 8, 1)),
+			top.settled_start(date(2026, 11, 11), date(2026, 12, 11), datetime(2026, 8, 1)),
 			date(2026, 11, 11),
+		)
+
+
+class LinkTests(unittest.TestCase):
+	def test_machine_report_link_keeps_the_period_and_iot_filter(self):
+		url = top.machine_report_url("TEST ADT/01", filters(iot_faults="High and up"))
+		parts = urlsplit(url)
+		self.assertEqual(parts.path, "/app/query-report/Machine%20Report")
+		self.assertEqual(
+			parse_qs(parts.query),
+			{
+				"asset": ["TEST ADT/01"],
+				"from_date": ["2026-11-11"],
+				"to_date": ["2026-12-11"],
+				"iot_faults": ["High and up"],
+			},
 		)
 
 
 class FilterTests(unittest.TestCase):
 	def test_defaults(self):
-		result = page.clean_filters(site=" Test Site ", today=TODAY)
+		result = top.clean_filters({"site": " Test Site "}, today=TODAY)
 		self.assertEqual(result["site"], "Test Site")
 		self.assertEqual((result["from_date"], result["to_date"]), (date(2026, 11, 11), TODAY))
 		self.assertEqual((result["iot_faults"], result["iot_threshold"]), ("Medium and up", 2))
-		self.assertEqual(result["show_top"], 10)
+		self.assertEqual((result["show_top"], result["show_settled"]), (None, False))
 
 	def test_rejects_bad_filters(self):
-		for kwargs in (
+		for values in (
 			{"site": ""},
 			{"site": "S", "from_date": "2026-12-11", "to_date": "2026-12-01"},
 			{"site": "S", "from_date": "2025-01-01", "to_date": "2026-12-11"},
 			{"site": "S", "iot_faults": "Some"},
 			{"site": "S", "show_top": "7"},
-			{"site": "S", "show_top": "ten"},
 		):
-			with self.subTest(kwargs=kwargs), self.assertRaises(FrappeError):
-				page.clean_filters(today=TODAY, **kwargs)
+			with self.subTest(values=values), self.assertRaises(FrappeError):
+				top.clean_filters(values, today=TODAY)
 
 
 if __name__ == "__main__":

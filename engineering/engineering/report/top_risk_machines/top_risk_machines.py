@@ -1,6 +1,6 @@
 # Copyright (c) 2026, Isambane Mining and contributors
 # For license information, please see license.txt
-"""Top Risk Machines: a site's machines ranked by their Machine Report findings.
+"""Top Risk Machines: every machine at a site, ranked by its Machine Report findings.
 
 Each machine is graded with the Machine Report's own fetch and rules, so a
 severity here always matches that report. Machines rank in this order:
@@ -8,17 +8,20 @@ severity here always matches that report. Machines rank in this order:
 2. paper shift checks (High, then Medium),
 3. other IoT faults (Medium),
 then condition findings (breakdowns, oil), other Medium findings and
-breakdown hours.
+breakdown hours. Machines without IoT data are ranked on the same steps and
+stay in the list even with no findings, at the bottom.
 
-A settled machine stays off the list until it gets a new Critical or High
-finding from the day after it was settled. Results per machine are cached for
-ten minutes, so opening the page again doesn't query every machine again.
+A settled machine is hidden until it gets a new Critical or High finding from
+the day after it was settled. Results per machine are cached for ten minutes,
+so running the report again doesn't query every machine again.
 
 Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
 """
 
+import html
 from datetime import date, datetime, timedelta
+from urllib.parse import quote, urlencode
 
 import frappe
 from frappe import _
@@ -27,7 +30,6 @@ from frappe.utils import get_fullname, nowdate
 from engineering.engineering.report.machine_report import machine_report as report
 
 SETTLEMENT = "Machine Risk Settlement"
-REPORT = "Machine Report"
 # Same categories as the Machine Report's Asset filter.
 PLANT_CATEGORIES = (
 	"ADT",
@@ -51,8 +53,8 @@ PLANT_CATEGORIES = (
 	"Water Bowser",
 	"Water pump",
 )
-SHOW_TOP = (5, 10, 20, 50)
-DEFAULT_SHOW_TOP = 10
+SHOW_TOP = {"All": None, "10": 10, "20": 20, "50": 50}
+DEFAULT_SHOW_TOP = "All"
 MAX_MACHINES = 80
 CACHE_SECONDS = 600
 MAX_FINDINGS = 3
@@ -60,25 +62,50 @@ MAX_FINDINGS = 3
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
 
 
-# ---------------------------------------------------------------------------
-# Page API
-# ---------------------------------------------------------------------------
-
-
-@frappe.whitelist()
-def get_top_risk_machines(site=None, from_date=None, to_date=None, iot_faults=None, show_top=None):
-	check_access()
-	filters = clean_filters(site, from_date, to_date, iot_faults, show_top)
+def execute(filters=None):
+	filters = clean_filters(filters)
 	assets = site_machines(filters["site"])
 	if len(assets) > MAX_MACHINES:
 		frappe.throw(
 			_("{0} has more than {1} machines. Pick a smaller site.").format(filters["site"], MAX_MACHINES)
 		)
 	settlements = latest_settlements([asset["name"] for asset in assets])
+	for settlement in settlements.values():
+		settlement["settled_by_name"] = (
+			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
+		)
 	result = collect(assets, settlements, filters, grade)
-	for entry in result["settled"]:
-		entry["settled_by_name"] = get_fullname(entry["settled_by"]) if entry["settled_by"] else ""
-	return result
+	return (
+		get_columns(),
+		build_rows(result, filters),
+		build_message(result, filters),
+		None,
+		build_summary(result),
+	)
+
+
+def get_columns():
+	return [
+		{"fieldname": "rank", "label": _("#"), "fieldtype": "Data", "width": 50},
+		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Data", "width": 140},
+		{"fieldname": "machine_name", "label": _("Name"), "fieldtype": "Data", "width": 160},
+		{"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 90},
+		{"fieldname": "high_iot", "label": _("1. High IoT (C / H)"), "fieldtype": "Data", "width": 120},
+		{"fieldname": "paper", "label": _("2. Paper High"), "fieldtype": "Int", "width": 100},
+		{"fieldname": "paper_medium", "label": _("2. Paper Medium"), "fieldtype": "Int", "width": 115},
+		{"fieldname": "other_iot", "label": _("3. Other IoT"), "fieldtype": "Data", "width": 95},
+		{"fieldname": "condition", "label": _("Condition High"), "fieldtype": "Int", "width": 110},
+		{"fieldname": "breakdowns", "label": _("Breakdowns"), "fieldtype": "Int", "width": 95},
+		{"fieldname": "breakdown_hours", "label": _("Breakdown Hours"), "fieldtype": "Float", "width": 120},
+		{"fieldname": "findings", "label": _("Main Findings"), "fieldtype": "Data", "width": 300},
+		{"fieldname": "risk", "label": _("Machine Report"), "fieldtype": "Data", "width": 120},
+		{"fieldname": "status", "label": _("Settled"), "fieldtype": "Data", "width": 220},
+	]
+
+
+# ---------------------------------------------------------------------------
+# Settling
+# ---------------------------------------------------------------------------
 
 
 @frappe.whitelist(methods=["POST"])
@@ -102,11 +129,6 @@ def put_back_machine(settlement):
 # ---------------------------------------------------------------------------
 # Fetching
 # ---------------------------------------------------------------------------
-
-
-def check_access():
-	if not frappe.get_cached_doc("Report", REPORT).is_permitted():
-		frappe.throw(_("You need access to the Machine Report to see this page."), frappe.PermissionError)
 
 
 def site_machines(site):
@@ -135,7 +157,7 @@ def latest_settlements(assets):
 	)
 	latest = {}
 	for row in rows:
-		latest.setdefault(row["asset"], row)
+		latest.setdefault(row["asset"], dict(row))
 	return latest
 
 
@@ -163,33 +185,32 @@ def grade(asset, from_date, to_date, iot_threshold, today):
 # ---------------------------------------------------------------------------
 
 
-def clean_filters(site=None, from_date=None, to_date=None, iot_faults=None, show_top=None, today=None):
+def clean_filters(filters=None, today=None):
+	filters = dict(filters or {})
 	today = today or date.fromisoformat(nowdate())
-	site = str(site or "").strip()
+	site = str(filters.get("site") or "").strip()
 	if not site:
 		frappe.throw(_("Select a site."))
-	to_date = _date(to_date) or today
-	from_date = _date(from_date) or to_date - timedelta(days=report.DEFAULT_RANGE_DAYS)
+	to_date = _date(filters.get("to_date")) or today
+	from_date = _date(filters.get("from_date")) or to_date - timedelta(days=report.DEFAULT_RANGE_DAYS)
 	if from_date > to_date:
 		frappe.throw(_("From Date must not be later than To Date."))
 	if (to_date - from_date).days > report.MAX_RANGE_DAYS:
 		frappe.throw(_("Pick a range of at most {0} days.").format(report.MAX_RANGE_DAYS))
-	iot_faults = str(iot_faults or report.DEFAULT_IOT_FILTER)
+	iot_faults = str(filters.get("iot_faults") or report.DEFAULT_IOT_FILTER)
 	if iot_faults not in report.IOT_FILTERS:
 		frappe.throw(_("Invalid IoT faults filter."))
-	try:
-		show_top = int(str(show_top or DEFAULT_SHOW_TOP))
-	except ValueError:
-		show_top = 0
+	show_top = str(filters.get("show_top") or DEFAULT_SHOW_TOP)
 	if show_top not in SHOW_TOP:
-		frappe.throw(_("Show Top must be one of {0}.").format(", ".join(map(str, SHOW_TOP))))
+		frappe.throw(_("Invalid Show Top filter."))
 	return {
 		"site": site,
 		"from_date": from_date,
 		"to_date": to_date,
 		"iot_faults": iot_faults,
 		"iot_threshold": report.IOT_FILTERS[iot_faults],
-		"show_top": show_top,
+		"show_top": SHOW_TOP[show_top],
+		"show_settled": filters.get("show_settled") in (1, "1", True, "true"),
 		"today": today,
 	}
 
@@ -229,19 +250,12 @@ def summarize(rows, data):
 		else:
 			summary["condition"] += 1
 			summary["condition_critical"] += severity == "Critical"
-		findings.append(
-			{
-				"section": section,
-				"indicator": row.get("indicator") or "",
-				"value": row.get("value") or "",
-				"severity": severity,
-			}
-		)
+		findings.append({"section": section, "indicator": row.get("indicator") or "", "severity": severity})
 	findings.sort(key=lambda f: (SECTION_ORDER.get(f["section"], 2), -report.SEVERITY_RANK[f["severity"]]))
 	breakdowns = [r for r in (data.get("breakdowns") or []) if (r.get("downtime_type") or "") == "Breakdown"]
 	summary.update(
 		{
-			"findings": findings[:MAX_FINDINGS],
+			"findings": [finding["indicator"] for finding in findings[:MAX_FINDINGS]],
 			"more_findings": max(0, len(findings) - MAX_FINDINGS),
 			"breakdowns": len(breakdowns),
 			"breakdown_hours": round(sum(_float(r.get("breakdown_hours")) for r in breakdowns), 1),
@@ -250,6 +264,10 @@ def summarize(rows, data):
 		}
 	)
 	return summary
+
+
+def at_risk(machine):
+	return bool(machine["critical"] + machine["high"] + machine["medium"])
 
 
 def rank_key(machine):
@@ -291,13 +309,8 @@ def collect(assets, settlements, filters, grade_machine):
 			summary = grade_machine(
 				name, start, filters["to_date"], filters["iot_threshold"], filters["today"]
 			)
-		back = bool(summary and settlement and summary["critical"] + summary["high"])
-		if settlement and not back:
-			settled.append(settled_entry(asset, settlement, back=False))
-			continue
-		if settlement:
-			settled.append(settled_entry(asset, settlement, back=True))
-		if not summary or not summary["critical"] + summary["high"] + summary["medium"]:
+		if settlement and not (summary and summary["critical"] + summary["high"]):
+			settled.append({**asset, "settlement": settlement})
 			continue
 		ranked.append(
 			{
@@ -305,43 +318,131 @@ def collect(assets, settlements, filters, grade_machine):
 				"asset": name,
 				"label": asset.get("asset_name") or asset.get("item_name") or name,
 				"category": asset.get("asset_category") or "",
-				"since": str(start) if settlement else None,
+				"settlement": settlement,
+				"since": start if settlement else None,
 			}
 		)
 	ranked.sort(key=rank_key)
-	shown = ranked[: filters["show_top"]]
-	for position, machine in enumerate(shown, 1):
+	for position, machine in enumerate(ranked, 1):
 		machine["rank"] = position
 	return {
-		"machines": shown,
+		"machines": ranked if filters["show_top"] is None else ranked[: filters["show_top"]],
 		"settled": settled,
 		"totals": {
 			"checked": len(assets),
-			"at_risk": len(ranked),
+			"at_risk": sum(1 for machine in ranked if at_risk(machine)),
 			"iot": sum(machine["iot_critical"] + machine["iot_high"] for machine in ranked),
 			"paper": sum(machine["paper"] for machine in ranked),
-			"settled": sum(1 for entry in settled if not entry["back"]),
-		},
-		"scope": {
-			"site": filters["site"],
-			"from_date": str(filters["from_date"]),
-			"to_date": str(filters["to_date"]),
-			"iot_faults": filters["iot_faults"],
-			"show_top": filters["show_top"],
+			"no_iot": sum(1 for machine in ranked if not machine["has_iot"]),
+			"settled": len(settled),
 		},
 	}
 
 
-def settled_entry(asset, settlement, back):
-	return {
-		"settlement": settlement["name"],
-		"asset": asset["name"],
-		"label": asset.get("asset_name") or asset.get("item_name") or asset["name"],
-		"settled_on": str(settlement["settled_on"] or ""),
-		"settled_by": settlement.get("settled_by") or "",
-		"note": settlement.get("note") or "",
-		"back": back,
+def machine_report_url(asset, filters):
+	query = {
+		"asset": asset,
+		"from_date": filters["from_date"].isoformat(),
+		"to_date": filters["to_date"].isoformat(),
+		"iot_faults": filters["iot_faults"],
 	}
+	return "/app/query-report/{0}?{1}".format(quote("Machine Report"), urlencode(query))
+
+
+def build_rows(result, filters):
+	rows = []
+	for m in result["machines"]:
+		findings = " · ".join(m["findings"])
+		if m["more_findings"]:
+			findings += " · " + _("+{0} more").format(m["more_findings"])
+		settlement = m["settlement"]
+		rows.append(
+			{
+				"rank": str(m["rank"]),
+				"asset": m["asset"],
+				"machine_name": m["label"],
+				"category": m["category"],
+				"high_iot": "{0} / {1}".format(m["iot_critical"], m["iot_high"])
+				if m["has_iot"]
+				else _("No IoT data"),
+				"paper": m["paper"],
+				"paper_medium": m["paper_medium"],
+				"other_iot": str(m["iot_other"]) if m["has_iot"] else "—",
+				"condition": m["condition"],
+				"breakdowns": m["breakdowns"],
+				"breakdown_hours": m["breakdown_hours"],
+				"findings": findings,
+				"risk": m["risk"],
+				"status": _("New finding since {0}").format(_day(m["since"])) if settlement else "",
+				"report_url": machine_report_url(m["asset"], filters),
+				"settlement": "",
+			}
+		)
+	if filters["show_settled"]:
+		for entry in result["settled"]:
+			settlement = entry["settlement"]
+			by = settlement.get("settled_by_name") or settlement.get("settled_by") or ""
+			rows.append(
+				{
+					"rank": "",
+					"asset": entry["name"],
+					"machine_name": entry.get("asset_name") or entry.get("item_name") or entry["name"],
+					"category": entry.get("asset_category") or "",
+					"findings": settlement.get("note") or "",
+					"risk": "Settled",
+					"status": _("Settled {0} by {1}").format(_day(settlement["settled_on"]), by),
+					"report_url": machine_report_url(entry["name"], filters),
+					"settlement": settlement["name"],
+				}
+			)
+	return rows
+
+
+def build_message(result, filters):
+	totals = result["totals"]
+	lines = [
+		_(
+			"Ranked by: 1. High IoT faults (Critical, then High), 2. paper checks (High, then Medium), "
+			"3. other IoT faults, then condition and breakdown hours."
+		)
+	]
+	if totals["settled"] and not filters["show_settled"]:
+		lines.append(
+			_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
+		)
+	return "".join("<p>{0}</p>".format(html.escape(line)) for line in lines)
+
+
+def build_summary(result):
+	totals = result["totals"]
+	return [
+		{"label": _("Machines"), "value": totals["checked"], "datatype": "Int", "indicator": "Blue"},
+		{
+			"label": _("At risk"),
+			"value": totals["at_risk"],
+			"datatype": "Int",
+			"indicator": "Red" if totals["at_risk"] else "Green",
+		},
+		{
+			"label": _("High IoT faults"),
+			"value": totals["iot"],
+			"datatype": "Int",
+			"indicator": "Red" if totals["iot"] else "Green",
+		},
+		{
+			"label": _("Paper findings (High)"),
+			"value": totals["paper"],
+			"datatype": "Int",
+			"indicator": "Orange" if totals["paper"] else "Green",
+		},
+		{"label": _("Without IoT data"), "value": totals["no_iot"], "datatype": "Int", "indicator": "Grey"},
+		{"label": _("Settled"), "value": totals["settled"], "datatype": "Int", "indicator": "Grey"},
+	]
+
+
+def _day(value):
+	day = _date(value)
+	return day.strftime("%d %b") if day else ""
 
 
 def _float(value):

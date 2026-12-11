@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "MRS-.#####",
  "creation": "2026-12-11 08:30:00.000000",
- "description": "A machine marked as dealt with on the Top Risk Machines page. It stays off the list until it gets a new Critical or High finding after the day it was settled.",
+ "description": "A machine marked as dealt with on the Top Risk Machines report. It stays off the list until it gets a new Critical or High finding after the day it was settled.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
