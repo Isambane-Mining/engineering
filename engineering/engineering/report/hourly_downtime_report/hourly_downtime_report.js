@@ -339,6 +339,21 @@ function render_hourly_downtime_html() {
         }
     });
 
+    const adtBySite = new Map();
+    for (const row of grouped.ADT || []) {
+        adtBySite.set(row.site, row);
+    }
+    const adtRows = Array.from(adtBySite.values());
+    const adtVerified = adtRows.length > 0 && adtRows.every(row =>
+        row.adt_availability_verified && row.adt_average_available != null
+    );
+    const adtAverage = adtVerified
+        ? adtRows.reduce((sum, row) => sum + Number(row.adt_average_available), 0)
+        : null;
+    const adtFleet = adtVerified
+        ? adtRows.reduce((sum, row) => sum + Number(row.adt_fleet_total), 0)
+        : null;
+
     let html = `
         <div class="hourly-downtime-wrapper">
             <div class="hourly-downtime-title">${frappe.utils.escape_html(site)} Fleet Downtime Status</div>
@@ -353,6 +368,11 @@ function render_hourly_downtime_html() {
 
             <div class="hourly-available-by-category">
                 <div class="hourly-available-title">Available by Type</div>
+                ${adtRows.length ? `
+                    <div class="hourly-available-line">
+                        <span>ADT Average Available During Hour (MPP)</span>
+                        <strong>${adtAverage == null ? "—" : `${adtAverage.toFixed(2)} / ${adtFleet}`}</strong>
+                    </div>` : ""}
                 ${category_order.map(function (category) {
                     const item = available_by_category[category];
 
@@ -362,7 +382,7 @@ function render_hourly_downtime_html() {
 
                     return `
                         <div class="hourly-available-line">
-                            <span>${frappe.utils.escape_html(category)}</span>
+                            <span>${category === "ADT" ? "ADT Available at End (A&amp;U)" : frappe.utils.escape_html(category)}</span>
                             <strong>${item.available} / ${item.total}</strong>
                         </div>
                     `;
