@@ -45,6 +45,8 @@ def get_context(context):
     if frappe.request.method == "POST":
         _handle_post(context)
 
+    context.legals_csrf_token = frappe.sessions.get_csrf_token()
+
     context.sections_options = _get_sections_options()
     context.asset_options = _get_asset_options()
     context.site_options = supplier_sites()
@@ -114,10 +116,7 @@ def _handle_post(context):
     doc.start_date = start_date
     # The draft controller calculates expiry; never trust the browser's preview.
 
-    if draft_name:
-        doc.save(ignore_permissions=True)
-    else:
-        doc.insert(ignore_permissions=True)
+    _save_portal_draft(doc, draft_name)
 
     frappe.local.flags.redirect_location = "/engineering_legals_list"
     raise frappe.Redirect
@@ -126,6 +125,21 @@ def _handle_post(context):
 
 
 
+
+
+def _save_portal_draft(doc, draft_name):
+    """Keep the parent save and attachment linkage atomic."""
+
+    try:
+        if draft_name:
+            doc.save(ignore_permissions=True)
+        else:
+            doc.insert(ignore_permissions=True)
+    except Exception:
+        # Website rendering may handle the exception internally.
+        # Never leave a partially saved parent or attachment link.
+        frappe.db.rollback()
+        raise
 
 
 def _get_user_suppliers():

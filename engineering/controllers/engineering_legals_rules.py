@@ -809,3 +809,100 @@ def get_capture_preview(values=None, docname=None, draft_name=None):
     result = calculate(inputs, partial=True)
     result.update(sections=sections, preserved=False)
     return result
+
+
+def is_legals_supplier_user(user=None):
+    user = user or frappe.session.user
+
+    return (
+        user not in ("Administrator", "Guest")
+        and "Supplier" in frappe.get_roles(user)
+    )
+
+
+def is_legals_supplier_restricted(user=None):
+    user = user or frappe.session.user
+
+    return (
+        is_legals_supplier_user(user)
+        and not {
+            "System Manager",
+            "Engineering Manager",
+        }.intersection(frappe.get_roles(user))
+    )
+
+
+def get_legals_supplier_ids(user=None):
+    """Use the existing ERPNext portal assignment mechanism."""
+    user = user or frappe.session.user
+
+    if not is_legals_supplier_user(user):
+        return []
+
+    from erpnext.controllers.website_list_for_contact import (
+        get_customers_suppliers,
+    )
+
+    _, suppliers = get_customers_suppliers(
+        "Request for Quotation Supplier",
+        user,
+    )
+
+    return sorted({
+        supplier
+        for supplier in (suppliers or [])
+        if supplier
+    })
+
+
+def has_legals_supplier_asset_access(asset_name, user=None):
+    suppliers = get_legals_supplier_ids(user)
+
+    if not suppliers or not asset_name:
+        return False
+
+    return bool(frappe.db.exists("Asset", {
+        "name": asset_name,
+        "asset_owner": "Supplier",
+        "supplier": ["in", suppliers],
+    }))
+
+
+def legals_supplier_asset_condition(asset_column, user=None):
+    suppliers = get_legals_supplier_ids(user)
+
+    if not suppliers:
+        return "1 = 0"
+
+    supplier_values = ", ".join(
+        frappe.db.escape(supplier)
+        for supplier in suppliers
+    )
+
+    return (
+        "EXISTS (SELECT 1 FROM `tabAsset` AS legal_asset "
+        f"WHERE legal_asset.name = {asset_column} "
+        "AND legal_asset.asset_owner = 'Supplier' "
+        f"AND legal_asset.supplier IN ({supplier_values}))"
+    )
+
+
+def deny_legals_supplier_permission(doc, user):
+    """Prevent an existing explicit share from overriding a denial."""
+    if doc.name and (
+        frappe.db.exists("DocShare", {
+            "share_doctype": doc.doctype,
+            "share_name": doc.name,
+            "user": user,
+        })
+        or frappe.db.exists("DocShare", {
+            "share_doctype": doc.doctype,
+            "share_name": doc.name,
+            "everyone": 1,
+        })
+    ):
+        raise frappe.PermissionError(
+            "This record is outside your supplier access."
+        )
+
+    return False

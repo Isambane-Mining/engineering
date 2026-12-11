@@ -61,6 +61,46 @@ def configuration(**changes):
 class TestSiteRules(TestCase):
     def setUp(self):
         self.rules = importlib.import_module(MODULE)
+
+        # Initialize isolated Frappe request context.
+        frappe = self.rules.frappe
+
+        for name, value in (
+            ("flags", frappe._dict()),
+            ("response", frappe._dict()),
+            ("message_log", []),
+        ):
+            context = patch.object(
+                frappe.local, name, value, create=True
+            )
+            context.start()
+            self.addCleanup(context.stop)
+
+
+        previous_session = getattr(
+            frappe.local, "session", None
+        )
+
+        frappe.local.session = frappe._dict(
+            user="Administrator"
+        )
+
+        def restore_session():
+            if previous_session is not None:
+                frappe.local.session = previous_session
+            elif hasattr(frappe.local, "session"):
+                del frappe.local.session
+
+        self.addCleanup(restore_session)
+
+        roles = patch.object(
+            frappe,
+            "get_roles",
+            return_value=["System Manager"],
+        )
+        roles.start()
+        self.addCleanup(roles.stop)
+
         self.actual_loader = self.rules.load_configuration
         self.loader = patch.object(self.rules, "load_configuration", return_value=None)
         self.loader.start()
@@ -82,6 +122,15 @@ class TestSiteRules(TestCase):
             )
 
     def test_controller_preserves_historical_expiry_and_hsec_contract(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         from engineering.engineering.doctype.engineering_legals.engineering_legals import (
             EngineeringLegals,
         )

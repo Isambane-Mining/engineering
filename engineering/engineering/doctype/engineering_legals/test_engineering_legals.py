@@ -30,6 +30,15 @@ class TestEngineeringLegals(TestCase):
         )
 
     def test_saved_in_month_sections_do_not_require_expiry(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         for section in (
             "Equipment Technical Information",
             "Maintenance Inspections",
@@ -44,6 +53,15 @@ class TestEngineeringLegals(TestCase):
             self.assertIsNone(doc.expiry_date)
 
     def test_unknown_section_still_rejected(self):
+        # Isolate attachment validation for business-rule tests.
+        from unittest.mock import patch as attachment_patch
+        attachment_validator = attachment_patch(
+            "engineering.controllers.engineering_legals_attachments.validate_private_attachment",
+            autospec=True,
+        )
+        attachment_validator.start()
+        self.addCleanup(attachment_validator.stop)
+
         doc = self._doc("Definitely Unknown Section")
 
         with self.assertRaises(frappe.ValidationError):

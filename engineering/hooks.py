@@ -174,6 +174,9 @@ scheduler_events = {
 # DocType event hooks
 # ---------------------------------------------------------------------
 doc_events = {
+    "DocShare": {
+        "validate": "engineering.controllers.engineering_legals_attachments.validate_legals_supplier_share",
+    },
     "Scheduled Job Log": {
         "on_change": "engineering.controllers.kobelco.sanitize_scheduled_job_log",
     },
@@ -181,4 +184,32 @@ doc_events = {
         "on_submit": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
         "on_cancel": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
     },
+}
+
+
+# Engineering Legals supplier permission enforcement.
+has_permission = {
+    "Engineering Legals": (
+        "engineering.engineering.doctype.engineering_legals."
+        "engineering_legals.supplier_has_permission"
+    ),
+    "Engineering Legals supplier Portal Draft": (
+        "engineering.engineering.doctype."
+        "engineering_legals_supplier_portal_draft."
+        "engineering_legals_supplier_portal_draft."
+        "supplier_has_permission"
+    ),
+}
+
+permission_query_conditions = {
+    "Engineering Legals": (
+        "engineering.engineering.doctype.engineering_legals."
+        "engineering_legals.supplier_permission_query_conditions"
+    ),
+    "Engineering Legals supplier Portal Draft": (
+        "engineering.engineering.doctype."
+        "engineering_legals_supplier_portal_draft."
+        "engineering_legals_supplier_portal_draft."
+        "supplier_permission_query_conditions"
+    ),
 }

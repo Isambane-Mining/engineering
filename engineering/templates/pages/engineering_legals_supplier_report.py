@@ -4,7 +4,6 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.utils import getdate, today
-from erpnext.controllers.website_list_for_contact import get_customers_suppliers
 
 
 EXCLUDED_SITES = ("Duplicate Assets",)
@@ -54,37 +53,12 @@ def get_context(context):
 
 
 def _get_user_suppliers():
-    user = frappe.session.user
-
-    customers, suppliers = get_customers_suppliers(
-        "Request for Quotation Supplier",
-        user
+    from engineering.controllers.engineering_legals_rules import (
+        get_legals_supplier_ids,
     )
 
-    out = list(suppliers or [])
+    return get_legals_supplier_ids()
 
-    contact_names = frappe.get_all(
-        "Contact Email",
-        filters={"email_id": user},
-        pluck="parent",
-        limit_page_length=0,
-    )
-
-    if contact_names:
-        supplier_links = frappe.get_all(
-            "Dynamic Link",
-            filters={
-                "parenttype": "Contact",
-                "parent": ["in", contact_names],
-                "link_doctype": "Supplier",
-            },
-            pluck="link_name",
-            limit_page_length=0,
-        )
-
-        out.extend(supplier_links or [])
-
-    return sorted(set(out))
 
 def _get_asset_site_field():
     meta = frappe.get_meta("Asset")
