@@ -1,3 +1,5 @@
+from collections import defaultdict
+from datetime import timedelta
 from importlib import import_module
 
 import frappe
@@ -14,6 +16,7 @@ CATEGORIES = {"excavator": "excavators", "dozer": "dozers", "adt": "adts"}
 DAILY_SUMMARY = "Daily Production Summary"
 DIESEL_SHEET = "Daily Diesel Sheet"
 INCIDENT = "Incident Report"
+AU_REPORT = "Availability and Utilisation Engine (24)"
 
 
 def can_read(doctype):
@@ -65,8 +68,49 @@ def production_metrics(site, start, end):
     }
 
 
+def production_trend(site, start, last_snapshot):
+    """Return seven calendar slots ending at the latest available daily snapshot."""
+    if not last_snapshot:
+        return []
+    end = getdate(last_snapshot)
+    start = max(start, end - timedelta(days=6))
+    rows = frappe.get_list(
+        DAILY_SUMMARY,
+        filters={"site": site, "report_date": ["between", [start, end]], "source_hour_count": [">", 0]},
+        fields=["report_date", "daily_bcm", "daily_target", "source_data_missing"],
+        order_by="report_date desc, name desc",
+        limit_page_length=0,
+    )
+    by_date = {}
+    for row in rows:
+        by_date.setdefault(getdate(row["report_date"]), row)
+
+    trend = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        row = by_date.get(day, {})
+        trend.append({"date": day, "actual": row.get("daily_bcm"), "target": row.get("daily_target"),
+                      "partial": bool(row.get("source_data_missing"))})
+    return trend
+
+
+def top_breakdowns(rows):
+    hours_by_fleet = defaultdict(float)
+    category_by_fleet = {}
+    for row in rows:
+        fleet = row.get("fleet_number")
+        hours = row.get("breakdown_hours")
+        if row.get("is_atomic") and fleet and hours and hours > 0:
+            hours_by_fleet[fleet] += hours
+            category_by_fleet[fleet] = row.get("asset_type")
+
+    fleets = sorted(hours_by_fleet, key=lambda fleet: (-hours_by_fleet[fleet], fleet))
+    return [{"fleet": fleet, "category": category_by_fleet[fleet], "hours": hours_by_fleet[fleet]}
+            for fleet in fleets[:5]]
+
+
 def engineering_metrics(site, start, end):
-    if not all(can_read(doctype) for doctype in (
+    if not frappe.db.exists("Report", AU_REPORT) or not all(can_read(doctype) for doctype in (
         "Monthly Production Planning", "Asset", "Pre-Use Hours", "Plant Breakdown or Maintenance",
     )):
         return {}
@@ -99,6 +143,8 @@ def engineering_metrics(site, start, end):
                 "utilisation": row.get("utilisation_percent"),
             }
     metrics["reporting_fleet"] = len(fleets) if fleets else None
+    if fleets:
+        metrics["top_breakdowns"] = top_breakdowns(rows)
     return metrics
 
 
@@ -185,9 +231,11 @@ def get_dashboard_data():
     if start > cutoff:
         result["message"] = _("The selected reporting period has not started.")
         return result
+    production = production_metrics(settings.site, start, cutoff)
     result.update(
         through_date=cutoff,
-        production=production_metrics(settings.site, start, cutoff),
+        production=production,
+        production_trend=production_trend(settings.site, start, production.get("date")),
         engineering=engineering_metrics(settings.site, start, cutoff),
         safety=safety_metrics(settings.site, start, cutoff),
         diesel_issued=diesel_issued(settings.site, start, cutoff),
