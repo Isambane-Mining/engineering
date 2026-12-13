@@ -1,0 +1,181 @@
+// Bench-free test for the Top Risk Machines report script: node --test tests/test_top_risk_machines.cjs
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+
+// A stand-in jQuery: records delegated click handlers on the report wrapper.
+function fakeJquery(handlers) {
+	const element = (attrs = {}) => ({ attr: (name) => attrs[name] });
+	const $ = (target) => {
+		if (target && target.__element) {
+			return element(target.attrs);
+		}
+		const chain = {
+			off: () => chain,
+			on: (event, selector, handler) => {
+				handlers[`${event} ${selector}`] = handler;
+				return chain;
+			},
+		};
+		return chain;
+	};
+	return $;
+}
+
+function loadReport({ canSettle = true } = {}) {
+	const calls = [];
+	const dialogs = [];
+	const handlers = {};
+	const frappe = {
+		query_reports: {},
+		datetime: {
+			get_today: () => "2026-12-11",
+			add_days: (day, days) => (day === "2026-12-11" && days === -30 ? "2026-11-11" : "?"),
+		},
+		utils: {
+			escape_html: (text) =>
+				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+		},
+		model: { can_create: () => canSettle, can_write: () => canSettle },
+		call: async (options) => {
+			calls.push({ method: options.method.split(".").pop(), args: options.args });
+			return { message: "MRS-00003" };
+		},
+		prompt: (fields, callback, title, label) => dialogs.push({ fields, callback, title, label }),
+		confirm: (message, callback) => dialogs.push({ message, callback }),
+		show_alert: () => {},
+	};
+	const source = fs.readFileSync("engineering/engineering/report/top_risk_machines/top_risk_machines.js", "utf8");
+	const __ = (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i]);
+	vm.runInNewContext(source, { frappe, __, $: fakeJquery(handlers) });
+	const definition = frappe.query_reports["Top Risk Machines"];
+	const format = (fieldname, data, value = data[fieldname]) =>
+		definition.formatter(value, 0, { fieldname }, data, (v) => String(v ?? ""));
+	return { definition, calls, dialogs, handlers, format };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const RANKED = {
+	asset: "TEST-ADT-01",
+	machine_name: "Test Truck 1",
+	risk: "Critical",
+	iot: "High",
+	iot_level: "High",
+	status: "",
+	settlement: "",
+	report_url: "/app/query-report/Machine%20Report?asset=TEST-ADT-01&from_date=2026-11-11",
+};
+const SETTLED = {
+	asset: "TEST-<DOZ>-01",
+	iot: "",
+	iot_level: "",
+	risk: "Settled",
+	status: "Settled 01 Dec by Test User",
+	settlement: "MRS-00001",
+	report_url: "/app/query-report/Machine%20Report?asset=TEST-DOZ-01",
+};
+
+test("filters, defaults and only Site required", () => {
+	const { definition } = loadReport();
+	assert.deepEqual(
+		Array.from(definition.filters, (f) => f.fieldname),
+		["site", "from_date", "to_date", "iot_faults", "risk_level", "show_top", "show_settled"]
+	);
+	assert.deepEqual(
+		Array.from(definition.filters.filter((f) => f.reqd), (f) => f.fieldname),
+		["site"]
+	);
+	const defaults = Object.fromEntries(definition.filters.map((f) => [f.fieldname, f.default]));
+	assert.equal(defaults.from_date, "2026-11-11");
+	assert.equal(defaults.iot_faults, "Medium and up");
+	assert.equal(defaults.risk_level, "High and up");
+	assert.equal(defaults.show_top, "All");
+	assert.equal(defaults.show_settled, 0);
+});
+
+test("machine is a button that opens the Machine Report; Report and IoT levels use Frappe's indicator pills", () => {
+	const { format } = loadReport();
+	assert.equal(
+		format("asset", RANKED),
+		'<a class="btn btn-xs btn-default" href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" target="_blank" rel="noopener" title="Test Truck 1 · Open Machine Report">TEST-ADT-01 ↗</a>'
+	);
+	assert.equal(format("risk", RANKED), '<span class="indicator-pill red">Critical</span>');
+	assert.equal(format("iot", RANKED), '<span class="indicator-pill red">High</span>');
+	assert.equal(format("iot", { ...RANKED, iot: "Medium", iot_level: "Medium" }), '<span class="indicator-pill orange">Medium</span>');
+	// No IoT data or no faults: plain text.
+	assert.equal(format("iot", { ...RANKED, iot: "No IoT data", iot_level: "" }), "No IoT data");
+	assert.equal(format("risk", SETTLED), '<span class="indicator-pill gray">Settled</span>');
+	// Anything that isn't a desk link stays plain text.
+	assert.equal(format("asset", { ...RANKED, report_url: "https://example.com" }), "TEST-ADT-01");
+});
+
+test("Settle and Put back are Frappe's small buttons only, escaped, with no inline styles", () => {
+	const { format } = loadReport();
+	assert.equal(
+		format("status", RANKED),
+		'<button type="button" class="btn btn-xs btn-default" data-settle="TEST-ADT-01">Settle</button>'
+	);
+	// A machine back on the list keeps "new finding since" in the button's tooltip.
+	assert.equal(
+		format("status", { ...RANKED, status: "New finding since 02 Dec" }),
+		'<button type="button" class="btn btn-xs btn-default" data-settle="TEST-ADT-01" title="New finding since 02 Dec">Settle</button>'
+	);
+	const settled = format("status", SETTLED);
+	assert.equal(
+		settled,
+		'<button type="button" class="btn btn-xs btn-default" data-put-back="MRS-00001" data-asset="TEST-&lt;DOZ&gt;-01" title="Settled 01 Dec by Test User">Put back</button>'
+	);
+	for (const html of [settled, format("status", RANKED), format("asset", RANKED), format("risk", RANKED)]) {
+		assert.doesNotMatch(html, /style=/);
+	}
+});
+
+test("settled rows leave Breakdowns and Breakdown Hrs empty", () => {
+	const { format } = loadReport();
+	assert.equal(format("breakdown_hours", SETTLED, undefined), "");
+	assert.equal(format("breakdowns", SETTLED, undefined), "");
+	assert.equal(format("breakdown_hours", { ...RANKED, breakdown_hours: 22 }), "22");
+});
+
+test("no buttons without permission", () => {
+	const { format } = loadReport({ canSettle: false });
+	assert.equal(format("status", RANKED), "");
+	assert.equal(format("status", SETTLED), "Settled 01 Dec by Test User");
+});
+
+test("Settle asks for a note, saves it and refreshes the report", async () => {
+	const { definition, calls, dialogs, handlers } = loadReport();
+	let refreshes = 0;
+	definition.onload({ page: { wrapper: {} }, refresh: () => (refreshes += 1) });
+	handlers["click.top_risk [data-settle]"]({
+		preventDefault() {},
+		currentTarget: { __element: true, attrs: { "data-settle": "TEST-ADT-01" } },
+	});
+	assert.equal(dialogs[0].title, "Settle TEST-ADT-01");
+	assert.equal(dialogs[0].fields[0].reqd, 1);
+	await dialogs[0].callback({ note: "Cooling fan replaced" });
+	await settle();
+	assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+		{ method: "settle_machine", args: { asset: "TEST-ADT-01", note: "Cooling fan replaced" } },
+	]);
+	assert.equal(refreshes, 1);
+});
+
+test("Put back confirms, reopens the settlement and refreshes", async () => {
+	const { definition, calls, dialogs, handlers } = loadReport();
+	let refreshes = 0;
+	definition.onload({ page: { wrapper: {} }, refresh: () => (refreshes += 1) });
+	handlers["click.top_risk [data-put-back]"]({
+		preventDefault() {},
+		currentTarget: { __element: true, attrs: { "data-put-back": "MRS-00001", "data-asset": "TEST-DOZ-01" } },
+	});
+	assert.equal(dialogs[0].message, "Put TEST-DOZ-01 back on the list?");
+	await dialogs[0].callback();
+	await settle();
+	assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+		{ method: "put_back_machine", args: { settlement: "MRS-00001" } },
+	]);
+	assert.equal(refreshes, 1);
+});

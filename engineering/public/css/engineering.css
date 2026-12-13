@@ -3723,3 +3723,11 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     min-height: 24px;
     white-space: nowrap;
 }
+
+/* Machine Report and Top Risk Machines: centre the report table */
+body[data-route="query-report/Machine Report"] .report-wrapper .datatable,
+body[data-route="query-report/Top Risk Machines"] .report-wrapper .datatable {
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+}
