@@ -1,0 +1,10 @@
+{
+ "doctype": "Page",
+ "module": "Engineering",
+ "name": "site-dashboard",
+ "page_name": "site-dashboard",
+ "roles": [],
+ "standard": "Yes",
+ "system_page": 0,
+ "title": "Site dashboard"
+}

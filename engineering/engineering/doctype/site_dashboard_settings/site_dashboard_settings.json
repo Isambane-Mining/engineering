@@ -1,0 +1,26 @@
+{
+ "doctype": "DocType",
+ "name": "Site Dashboard Settings",
+ "module": "Engineering",
+ "issingle": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "site", "mpp_period", "override_dates", "from_date", "to_date",
+  "announcement_section", "announcement_title", "announcement_message"
+ ],
+ "fields": [
+  {"fieldname": "site", "fieldtype": "Link", "label": "Site", "options": "Location", "reqd": 1},
+  {"fieldname": "mpp_period", "fieldtype": "HTML", "label": "Current MPP period"},
+  {"fieldname": "override_dates", "fieldtype": "Check", "label": "Override reporting dates", "default": "0"},
+  {"fieldname": "from_date", "fieldtype": "Date", "label": "From Date", "depends_on": "override_dates", "mandatory_depends_on": "override_dates"},
+  {"fieldname": "to_date", "fieldtype": "Date", "label": "To Date", "depends_on": "override_dates", "mandatory_depends_on": "override_dates"},
+  {"fieldname": "announcement_section", "fieldtype": "Section Break", "label": "Employee announcements"},
+  {"fieldname": "announcement_title", "fieldtype": "Data", "label": "Announcement title"},
+  {"fieldname": "announcement_message", "fieldtype": "Small Text", "label": "Announcement message"}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1},
+  {"role": "Engineering Manager", "read": 1, "write": 1},
+  {"role": "Engineering Area Manager", "read": 1, "write": 1}
+ ]
+}
