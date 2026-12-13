@@ -1,0 +1,598 @@
+"""Bench-free tests for the Top Risk Machines report rules.
+
+Run from the app root: python -m unittest tests.test_top_risk_machines
+A stand-in frappe module replaces the real one; all machines and rows are made up.
+"""
+
+import importlib.util
+import re
+import sys
+import types
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+
+class FrappeError(Exception):
+	pass
+
+
+def _throw(message, exc=None):
+	raise FrappeError(message)
+
+
+stand_in = types.ModuleType("frappe")
+stand_in._ = lambda text: text
+stand_in.throw = _throw
+stand_in.whitelist = lambda **kwargs: lambda fn: fn
+stand_in.db = types.SimpleNamespace()
+stand_in_utils = types.ModuleType("frappe.utils")
+stand_in_utils.nowdate = lambda: "2026-12-11"
+stand_in_utils.get_fullname = lambda user: user
+stand_in.utils = stand_in_utils
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name, relative):
+	spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+	module = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(module)
+	return module
+
+
+report_package = types.ModuleType("engineering.engineering.report.machine_report")
+modules = {
+	"frappe": stand_in,
+	"frappe.utils": stand_in_utils,
+	"engineering": types.ModuleType("engineering"),
+	"engineering.engineering": types.ModuleType("engineering.engineering"),
+	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
+	"engineering.engineering.report.machine_report": report_package,
+}
+with patch.dict(sys.modules, modules):
+	report = _load(
+		"engineering.engineering.report.machine_report.machine_report",
+		"engineering/engineering/report/machine_report/machine_report.py",
+	)
+	report_package.machine_report = report
+	top = _load(
+		"top_risk_machines_under_test",
+		"engineering/engineering/report/top_risk_machines/top_risk_machines.py",
+	)
+
+TODAY = date(2026, 12, 11)
+
+
+def row(section, severity, indicator="Test finding"):
+	return {"section": section, "indicator": indicator, "value": "1", "severity": severity}
+
+
+def summary(
+	iot_critical=0,
+	iot_high=0,
+	paper=0,
+	paper_medium=0,
+	iot_other=0,
+	condition=0,
+	medium=0,
+	hours=0.0,
+	breakdowns=0,
+	has_iot=True,
+	risk="High",
+	iot_level="",
+):
+	return {
+		"critical": iot_critical,
+		"high": iot_high + paper + condition,
+		"medium": medium + paper_medium + iot_other,
+		"iot_critical": iot_critical,
+		"iot_high": iot_high,
+		"iot_other": iot_other,
+		"paper": paper,
+		"paper_medium": paper_medium,
+		"condition_critical": 0,
+		"condition": condition,
+		"findings": [],
+		"more_findings": 0,
+		"breakdowns": breakdowns,
+		"breakdown_hours": hours,
+		"risk": risk,
+		"has_iot": has_iot,
+		"iot_level": iot_level,
+	}
+
+
+def filters(**overrides):
+	values = {"site": "Test Site", "from_date": "2026-11-11", "to_date": "2026-12-11", **overrides}
+	return top.clean_filters(values, today=TODAY)
+
+
+def asset(name):
+	return {"name": name, "asset_name": f"Machine {name}", "asset_category": "ADT"}
+
+
+def run(grades, settlements=None, **filter_values):
+	return top.collect(
+		[asset(name) for name in grades],
+		settlements or {},
+		filters(**filter_values),
+		lambda name, *args: grades[name],
+	)
+
+
+def settlement(settled_on):
+	return {
+		"name": "MRS-00001",
+		"settled_on": settled_on,
+		"settled_by": "tester",
+		"settled_by_name": "Test User",
+		"note": "Fixed",
+	}
+
+
+class SummarizeTests(unittest.TestCase):
+	def test_counts_by_severity_and_section(self):
+		rows = [
+			row(report.SECTION_CONDITION, "Critical", "Oil: Engine"),
+			row(report.SECTION_SHIFT, "High", "Diesel vs benchmark"),
+			row(report.SECTION_IOT, "High", "Brake pressure"),
+			row(report.SECTION_IOT, "Critical", "Engine overheat"),
+			row(report.SECTION_IOT, "Medium"),
+			row(report.SECTION_SHIFT, "Watch"),
+			row(report.SECTION_CONDITION, "Watch"),
+			row(report.SECTION_SHIFT, "Data issue"),
+			row(report.SECTION_CONDITION, "OK"),
+		]
+		data = {
+			"faults": [{"fault_code": "1"}],
+			"breakdowns": [
+				{"downtime_type": "Breakdown", "breakdown_hours": 4.25},
+				{"downtime_type": "Breakdown", "breakdown_hours": None},
+				{"downtime_type": "Planned Maintenance", "breakdown_hours": 9},
+			],
+		}
+		result = top.summarize(rows, data)
+		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 2, 3))
+		self.assertEqual((result["iot_critical"], result["iot_high"], result["iot_other"]), (1, 1, 1))
+		self.assertEqual((result["paper"], result["paper_medium"]), (1, 1))
+		self.assertEqual((result["condition_critical"], result["condition"]), (1, 1))
+		self.assertEqual((result["breakdowns"], result["breakdown_hours"]), (2, 4.2))
+		self.assertEqual(result["risk"], "Critical")
+		self.assertTrue(result["has_iot"])
+		self.assertEqual(result["iot_level"], "Critical")
+		# Main findings follow the ranking order: high IoT, then paper, then condition.
+		self.assertEqual(result["findings"], ["Engine overheat", "Brake pressure", "Diesel vs benchmark"])
+		self.assertEqual(result["more_findings"], 1)
+
+	def test_machine_without_iot_data(self):
+		result = top.summarize([row(report.SECTION_SHIFT, "High")], {})
+		self.assertFalse(result["has_iot"])
+		self.assertEqual(result["iot_level"], "")
+		self.assertEqual((result["paper"], result["breakdowns"]), (1, 0))
+
+
+class RankingTests(unittest.TestCase):
+	def test_high_iot_then_paper_then_other_iot(self):
+		grades = {
+			"OTHER-IOT": summary(iot_other=5),
+			"PAPER-MEDIUM": summary(paper_medium=1, has_iot=False),
+			"PAPER-HIGH": summary(paper=1, condition=4, hours=72, has_iot=False),
+			"IOT-HIGH": summary(iot_high=1),
+			"IOT-CRIT": summary(iot_critical=1),
+			"CONDITION": summary(condition=3, has_iot=False),
+			"CLEAN": summary(has_iot=False),
+		}
+		result = run(grades)
+		self.assertEqual(
+			[m["asset"] for m in result["machines"]],
+			["IOT-CRIT", "IOT-HIGH", "PAPER-HIGH", "PAPER-MEDIUM", "OTHER-IOT", "CONDITION", "CLEAN"],
+		)
+		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6, 7])
+		totals = result["totals"]
+		self.assertEqual((totals["checked"], totals["high"], totals["no_iot"]), (7, 7, 4))
+
+	def test_only_high_and_critical_by_default(self):
+		grades = {
+			"CRIT": summary(iot_critical=1, risk="Critical", iot_level="Critical"),
+			"HIGH": summary(paper=1, risk="High", has_iot=False),
+			"MEDIUM": summary(iot_other=1, risk="Medium", iot_level="Medium"),
+			"CLEAN": summary(risk="OK"),
+			"NO-DATA": summary(risk="No data", has_iot=False),
+		}
+		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["CRIT", "HIGH"])
+		every = run(grades, risk_level="All")
+		self.assertEqual(
+			[m["asset"] for m in every["machines"]], ["CRIT", "HIGH", "MEDIUM", "CLEAN", "NO-DATA"]
+		)
+		totals = every["totals"]
+		self.assertEqual((totals["checked"], totals["critical"], totals["high"]), (5, 1, 1))
+		self.assertIn("Set Risk Level to All", top.build_message(run(grades), filters()))
+		self.assertNotIn("Risk Level", top.build_message(every, filters(risk_level="All")))
+
+	def test_row_columns_and_iot_level(self):
+		grades = {
+			"A1": summary(
+				iot_critical=1, paper=1, risk="Critical", iot_level="Critical", hours=6.5, breakdowns=2
+			),
+			"NO-IOT": summary(paper=1, has_iot=False),
+			"QUIET": summary(paper=1),
+		}
+		for machine in grades.values():
+			machine["findings"] = ["Engine overheat", "Diesel vs benchmark"]
+		rows = top.build_rows(run(grades), filters())
+		self.assertEqual(
+			[column["fieldname"] for column in top.get_columns()],
+			["asset", "category", "breakdowns", "breakdown_hours", "findings", "risk", "iot", "status"],
+		)
+		self.assertEqual(top.get_columns()[3]["precision"], 1)
+		first = rows[0]
+		self.assertEqual(
+			(first["asset"], first["category"], first["breakdowns"], first["breakdown_hours"]),
+			("A1", "ADT", 2, 6.5),
+		)
+		self.assertEqual(
+			(first["findings"], first["risk"]), ("Engine overheat · Diesel vs benchmark", "Critical")
+		)
+		self.assertEqual((first["iot"], first["iot_level"]), ("Critical", "Critical"))
+		by_asset = {row["asset"]: row for row in rows}
+		self.assertEqual((by_asset["NO-IOT"]["iot"], by_asset["NO-IOT"]["iot_level"]), ("No IoT data", ""))
+		self.assertEqual((by_asset["QUIET"]["iot"], by_asset["QUIET"]["iot_level"]), ("No faults", ""))
+
+	def test_ties_within_a_step_go_to_the_next_step(self):
+		grades = {
+			"A": summary(iot_high=2, iot_other=3),
+			"B": summary(iot_high=2, paper=1),
+			"C": summary(iot_high=2, paper=1, iot_other=1),
+		}
+		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["C", "B", "A"])
+
+	def test_show_top_cuts_the_list_but_not_the_totals(self):
+		grades = {f"M{i}": summary(paper=i) for i in range(1, 13)}
+		result = run(grades, show_top="10")
+		self.assertEqual([m["asset"] for m in result["machines"]][:2], ["M12", "M11"])
+		self.assertEqual(len(result["machines"]), 10)
+		self.assertEqual(result["totals"]["high"], 12)
+
+
+class SettledTests(unittest.TestCase):
+	def test_settled_machine_checks_only_after_the_settled_day(self):
+		calls = []
+
+		def grade(name, start, end, threshold, today):
+			calls.append((name, start, end))
+			return summary()
+
+		result = top.collect(
+			[asset("A1")], {"A1": settlement(datetime(2026, 12, 1, 9, 30))}, filters(), grade
+		)
+		self.assertEqual(calls, [("A1", date(2026, 12, 2), date(2026, 12, 11))])
+		self.assertEqual(result["machines"], [])
+		self.assertEqual(result["totals"]["settled"], 1)
+
+	def test_settled_today_is_not_checked_again(self):
+		def grade(*args):
+			raise AssertionError("no dates left to check")
+
+		result = top.collect([asset("A1")], {"A1": settlement("2026-12-11 07:00:00")}, filters(), grade)
+		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
+
+	def test_new_high_finding_puts_it_back_on_the_list(self):
+		result = run({"A1": summary(paper=1)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		self.assertEqual(result["machines"][0]["since"], date(2026, 12, 2))
+		self.assertEqual(result["totals"]["settled"], 0)
+		rows = top.build_rows(result, filters())
+		self.assertEqual(rows[0]["status"], "New finding since 02 Dec")
+		self.assertEqual(rows[0]["settlement"], "")
+
+	def test_new_medium_finding_keeps_it_settled(self):
+		result = run({"A1": summary(paper_medium=3)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
+
+	def test_settled_rows_only_with_show_settled(self):
+		grades = {"A1": summary(), "A2": summary(iot_high=1)}
+		settlements = {"A1": settlement(datetime(2026, 12, 1, 9, 30))}
+		hidden = run(grades, settlements)
+		self.assertEqual([r["asset"] for r in top.build_rows(hidden, filters())], ["A2"])
+		self.assertIn(
+			"1 settled machine is hidden. Tick Show Settled to see it.", top.build_message(hidden, filters())
+		)
+		two = run(
+			{"A1": summary(), "A3": summary()},
+			{"A1": settlements["A1"], "A3": {**settlements["A1"], "name": "MRS-00002"}},
+		)
+		self.assertIn(
+			"2 settled machines are hidden. Tick Show Settled to see them.", top.build_message(two, filters())
+		)
+		shown_filters = filters(show_settled=1)
+		rows = top.build_rows(run(grades, settlements, show_settled=1), shown_filters)
+		self.assertEqual([r["asset"] for r in rows], ["A2", "A1"])
+		self.assertEqual(
+			(rows[1]["iot"], rows[1]["risk"], rows[1]["settlement"], rows[1]["findings"]),
+			("", "Settled", "MRS-00001", "Fixed"),
+		)
+		self.assertEqual(rows[1]["status"], "Settled 01 Dec by Test User")
+
+	def test_old_settlement_uses_the_whole_period(self):
+		self.assertEqual(
+			top.settled_start(date(2026, 11, 11), date(2026, 12, 11), datetime(2026, 8, 1)),
+			date(2026, 11, 11),
+		)
+
+
+class LinkTests(unittest.TestCase):
+	def test_machine_report_link_keeps_the_period_and_iot_filter(self):
+		url = top.machine_report_url("TEST ADT/01", filters(iot_faults="High and up"))
+		parts = urlsplit(url)
+		self.assertEqual(parts.path, "/app/query-report/Machine%20Report")
+		self.assertEqual(
+			parse_qs(parts.query),
+			{
+				"asset": ["TEST ADT/01"],
+				"from_date": ["2026-11-11"],
+				"to_date": ["2026-12-11"],
+				"iot_faults": ["High and up"],
+			},
+		)
+
+
+def capture_sql(call, rows_for=lambda query: [], tables=True):
+	"""Run call() with a stand-in frappe.db; returns (result, [normalised queries])."""
+	queries = []
+
+	def sql(query, values=None, as_dict=False):
+		queries.append(" ".join(query.split()))
+		return rows_for(" ".join(query.split()))
+
+	stand_in.db.sql = sql
+	stand_in.db.table_exists = tables if callable(tables) else (lambda doctype: tables)
+	stand_in.db.get_value = lambda *args, **kwargs: {}
+	return call(), queries
+
+
+def where_clauses(query):
+	return re.findall(r"WHERE (.*?)(?= ORDER BY| GROUP BY| LIMIT| UNION|$)", query)
+
+
+def joins(query):
+	return re.findall(r"FROM (.*?) WHERE", query)
+
+
+def column_names(query):
+	names = []
+	for select in re.findall(r"SELECT (.*?) FROM", query):
+		for column in select.split(", "):
+			names.append(column.split(" AS ")[-1].split(".")[-1].strip())
+	return names
+
+
+VALUES = {
+	"asset": "X",
+	"assets": ("X",),
+	"start": date(2026, 11, 11),
+	"end": date(2026, 12, 11),
+	"start_dt": datetime(2026, 11, 11),
+	"end_dt": datetime(2026, 12, 11, 23, 59, 59),
+}
+# Machine Report fetch -> Top Risk Machines batched fetch.
+PAIRS = {
+	"_fetch_bell_hours": "_fetch_bell_hours",
+	"_fetch_pre_use": "_fetch_pre_use",
+	"_fetch_diesel": "_fetch_diesel",
+	"_fetch_burn_rate": "_fetch_burn_rates",
+	"_fetch_productive_slots": "_fetch_productive_slots",
+	"_fetch_lost_hours": "_fetch_lost_hours",
+	"_fetch_bell_counters": "_fetch_bell_counters",
+	"_fetch_faults": "_fetch_faults",
+	"_fetch_breakdowns": "_fetch_breakdowns",
+	"_fetch_last_service": "_fetch_last_service",
+	"_fetch_oil_samples": "_fetch_oil_samples",
+}
+
+
+class BatchedQueryTests(unittest.TestCase):
+	"""The batched queries must stay the Machine Report's, with IN instead of = for the asset."""
+
+	def test_every_machine_report_fetch_has_a_batched_copy(self):
+		fetches = {name for name in vars(report) if name.startswith("_fetch_")}
+		self.assertEqual(fetches, set(PAIRS))
+		data, _ = capture_sql(
+			lambda: report.fetch_machine_data(
+				{"asset": "X", "from_date": VALUES["start"], "to_date": VALUES["end"]}
+			)
+		)
+		site, _ = capture_sql(
+			lambda: top.fetch_site_data(
+				[{"name": "X", "item_name": "M"}], filters(from_date="2026-11-11", to_date="2026-12-11")
+			)
+		)
+		self.assertEqual(set(site["X"]), set(data))
+
+	def test_same_tables_conditions_and_columns(self):
+		for theirs, ours in PAIRS.items():
+			with self.subTest(fetch=theirs):
+				if theirs == "_fetch_burn_rate":
+					_, (expected,) = capture_sql(lambda: report._fetch_burn_rate("M", VALUES))
+					expected = expected.replace("LOWER(TRIM(model)) = LOWER(TRIM(%(model)s)) AND ", "")
+				else:
+					_, (expected,) = capture_sql(lambda name=theirs: getattr(report, name)(VALUES))
+				_, (actual,) = capture_sql(lambda name=ours: getattr(top, name)(VALUES))
+				self.assertEqual(
+					where_clauses(actual),
+					[clause.replace("= %(asset)s", "IN %(assets)s") for clause in where_clauses(expected)],
+				)
+				self.assertEqual(joins(actual), joins(expected))
+				self.assertLessEqual(set(column_names(expected)), set(column_names(actual)))
+
+
+class SiteDataTests(unittest.TestCase):
+	def rows_for(self, query):
+		if "`tabTruck Loads`" in query:
+			return [
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 3,
+					"truck": "A1",
+					"shovel": "E1",
+					"dozer": None,
+				},
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 4,
+					"truck": "Z9",
+					"shovel": "E1",
+					"dozer": None,
+				},
+				{
+					"shift_date": "2026-12-01",
+					"shift": "Day",
+					"slot": 4,
+					"truck": None,
+					"shovel": None,
+					"dozer": "D1",
+				},
+			]
+		if "`tabOEM Diesel Burn Rate`" in query:
+			return [
+				{"model": " B45E ", "burn_rate_lph": 30, "effective_from": date(2026, 6, 1)},
+				{"model": "b45e", "burn_rate_lph": 25, "effective_from": date(2025, 1, 1)},
+				{"model": "B45E", "burn_rate_lph": 20, "effective_from": None},
+			]
+		if "downtime_type = 'Planned Maintenance'" in query:
+			return [
+				{"asset_name": "A1", "name": "PBM-2", "breakdown_start_datetime": datetime(2026, 10, 1)},
+				{"asset_name": "A1", "name": "PBM-1", "breakdown_start_datetime": datetime(2026, 11, 1)},
+			]
+		if "`tabBell Equipment Fault Codes`" in query:
+			return [{"asset": "A1", "fault_code": "1"}, {"asset": "E1", "fault_code": "2"}]
+		return []
+
+	def test_rows_go_to_each_machine(self):
+		assets = [
+			{"name": "A1", "item_name": "B45E"},
+			{"name": "E1", "item_name": "Excavator"},
+			{"name": "D1", "item_name": ""},
+		]
+		site, queries = capture_sql(lambda: top.fetch_site_data(assets, filters()), self.rows_for)
+		self.assertEqual(len(queries), 11)
+		self.assertTrue(all("%(assets)s" in query for query in queries if "Burn Rate" not in query))
+		key = (date(2026, 12, 1), "Day")
+		self.assertEqual(site["A1"]["productive_slots"], {key: {3}})
+		self.assertEqual(site["E1"]["productive_slots"], {key: {3, 4}})
+		self.assertEqual(site["D1"]["productive_slots"], {key: {4}})
+		self.assertEqual((site["A1"]["burn_rate"], site["E1"]["burn_rate"]), (30, None))
+		self.assertEqual(site["A1"]["last_service"]["name"], "PBM-1")
+		self.assertIsNone(site["E1"]["last_service"])
+		self.assertEqual([f["fault_code"] for f in site["E1"]["faults"]], ["2"])
+		self.assertEqual((site["D1"]["pre_use"], site["D1"]["bell_counters"]), ([], None))
+
+	def test_missing_is_production_tables_stay_none(self):
+		site, _ = capture_sql(
+			lambda: top.fetch_site_data([{"name": "A1"}], filters()),
+			tables=lambda doctype: doctype.startswith("Bell"),
+		)
+		for key in ("pre_use", "diesel", "productive_slots", "lost_hours", "burn_rate"):
+			self.assertIsNone(site["A1"][key], key)
+
+	def test_settled_machines_checked_again_use_the_machine_report_fetch(self):
+		site = {"A1": {"asset": "A1", "breakdowns": [{"downtime_type": "Breakdown", "breakdown_hours": 2}]}}
+		grade = top.grader(site, filters())
+		calls = []
+		with (
+			patch.object(
+				report, "fetch_machine_data", side_effect=lambda f: calls.append(f) or {"asset": "A1"}
+			),
+			patch.object(report, "build_rows", return_value=[]),
+		):
+			self.assertEqual(grade("A1", date(2026, 11, 11), date(2026, 12, 11), 2, TODAY)["breakdowns"], 1)
+			self.assertEqual(calls, [])
+			grade("A1", date(2026, 12, 2), date(2026, 12, 11), 2, TODAY)
+			self.assertEqual(calls[0]["from_date"], date(2026, 12, 2))
+
+
+class AccessTests(unittest.TestCase):
+	def test_every_engineering_role_can_open_it(self):
+		import json
+
+		settings = json.loads(
+			(ROOT / "engineering/engineering/report/top_risk_machines/top_risk_machines.json").read_text()
+		)
+		self.assertEqual(
+			{row["role"] for row in settings["roles"]},
+			{
+				"System Manager",
+				"Engineering Manager",
+				"Engineering Area Manager",
+				"Engineering Plant Manager",
+				"Engineering Supervisor",
+				"Engineering Foreman",
+				"Engineering User",
+				"Fleet Manager",
+			},
+		)
+		# Frappe also needs Report permission on the report's doctype: our own, so every role
+		# that can open the report has it (Fleet Manager has none on Plant Breakdown or Maintenance).
+		self.assertEqual(settings["ref_doctype"], "Machine Risk Settlement")
+		doctype = json.loads(
+			(
+				ROOT / "engineering/engineering/doctype/machine_risk_settlement/machine_risk_settlement.json"
+			).read_text()
+		)
+		can_report = {row["role"] for row in doctype["permissions"] if row.get("read") and row.get("report")}
+		self.assertLessEqual({row["role"] for row in settings["roles"]}, can_report)
+		can_settle = {row["role"] for row in doctype["permissions"] if row.get("create")}
+		self.assertEqual(can_settle, {"System Manager", "Engineering Manager", "Fleet Manager"})
+
+
+class PutBackTests(unittest.TestCase):
+	def test_reopens_every_open_settlement_for_the_machine(self):
+		saved = []
+
+		class Settlement:
+			def __init__(self, name):
+				self.name, self.asset, self.reopened = name, "TEST-ADT-01", 0
+
+			def check_permission(self, ptype):
+				pass
+
+			def save(self):
+				saved.append(self.name)
+
+		stand_in.get_doc = lambda doctype, name: Settlement(name)
+		stand_in.get_all = lambda doctype, filters=None, pluck=None, **kwargs: (
+			["MRS-00002", "MRS-00001"] if doctype == top.SETTLEMENT and filters["reopened"] == 0 else []
+		)
+		with patch.object(report, "check_access") as check:
+			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")
+		check.assert_called_once_with("Asset", "TEST-ADT-01")
+		self.assertEqual(saved, ["MRS-00002", "MRS-00001"])
+
+
+class FilterTests(unittest.TestCase):
+	def test_defaults(self):
+		result = top.clean_filters({"site": " Test Site "}, today=TODAY)
+		self.assertEqual(result["site"], "Test Site")
+		self.assertEqual((result["from_date"], result["to_date"]), (date(2026, 11, 11), TODAY))
+		self.assertEqual((result["iot_faults"], result["iot_threshold"]), ("Medium and up", 2))
+		self.assertEqual((result["show_top"], result["show_settled"]), (None, False))
+		self.assertEqual((result["risk_level"], result["min_risk"]), ("High and up", 3))
+
+	def test_rejects_bad_filters(self):
+		for values in (
+			{"site": ""},
+			{"site": "S", "from_date": "2026-12-11", "to_date": "2026-12-01"},
+			{"site": "S", "from_date": "2025-01-01", "to_date": "2026-12-11"},
+			{"site": "S", "iot_faults": "Some"},
+			{"site": "S", "show_top": "7"},
+			{"site": "S", "risk_level": "Some"},
+		):
+			with self.subTest(values=values), self.assertRaises(FrappeError):
+				top.clean_filters(values, today=TODAY)
+
+
+if __name__ == "__main__":
+	unittest.main()
