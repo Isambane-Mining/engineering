@@ -104,18 +104,33 @@
                 ${panel("Employee announcements", announcement, "accent")}</div>`;
     }
 
+    // SVG path through the points that have a value; a missing value breaks the line.
+    function linePath(values, y) {
+        let pen = "M";
+        return values.map((value, index) => {
+            if (!Number.isFinite(value)) {
+                pen = "M";
+                return "";
+            }
+            const step = `${pen}${index * 100 + 50} ${y(value)}`;
+            pen = "L";
+            return step;
+        }).filter(Boolean).join(" ");
+    }
+
     function productionTrend(days) {
         if (!days.length) return panel("Production trend", empty("No daily production snapshots are available for this period."));
         const maximum = Math.max(1, ...days.flatMap(({ actual, target }) => [actual ?? 0, target ?? 0]));
-        const columns = days.map(({ date: day, actual, target, partial }) => {
+        const y = (value) => Math.round((100 - (clamp(value, maximum) / maximum) * 92) * 10) / 10;
+        const actuals = days.map(({ actual }) => actual);
+        const points = days.map(({ actual, partial }, index) => Number.isFinite(actual)
+            ? `<path class="eng-line-chart__point eng-line-chart__point--${partial ? "partial" : "actual"}"
+                d="M${index * 100 + 50} ${y(actual)} h0" vector-effect="non-scaling-stroke"></path>` : "");
+        const labels = days.map(({ date: day, actual, target, partial }) => {
             const tip = __("{0}. Actual {1} BCM. Target {2} BCM.", [date(day), number(actual), number(target)])
                 + (partial ? ` ${__("Partial snapshot.")}` : "");
             return `<li title="${escape(tip)}" aria-label="${escape(tip)}">
                 <span class="eng-columns__value">${escape(Number.isFinite(actual) ? compact.format(actual) : dash)}</span>
-                <div class="eng-columns__bars" aria-hidden="true">
-                    ${meter(actual, maximum, "", partial ? "partial" : "actual")}
-                    ${meter(target, maximum, "", "target")}
-                </div>
                 <time datetime="${escape(day)}">${escape(shortDate.format(new Date(`${day}T00:00:00Z`)))}</time>
             </li>`;
         });
@@ -124,7 +139,16 @@
                 <span class="eng-legend"><span class="eng-legend__item eng-legend__item--actual">${t("Actual")}</span>
                     <span class="eng-legend__item eng-legend__item--target">${t("Target")}</span>
                     <span class="eng-legend__item eng-legend__item--partial">${t("Partial")}</span></span></div>
-            <ol class="eng-columns">${columns.join("")}</ol>`);
+            <div class="eng-line-chart" aria-hidden="true">
+                <svg viewBox="0 0 ${days.length * 100} 100" preserveAspectRatio="none">
+                    <path class="eng-line-chart__series eng-line-chart__series--target"
+                        d="${linePath(days.map(({ target }) => target), y)}" vector-effect="non-scaling-stroke"></path>
+                    <path class="eng-line-chart__series eng-line-chart__series--actual"
+                        d="${linePath(actuals, y)}" vector-effect="non-scaling-stroke"></path>
+                    ${points.join("")}
+                </svg>
+            </div>
+            <ol class="eng-columns">${labels.join("")}</ol>`);
     }
 
     function breakdowns(data) {

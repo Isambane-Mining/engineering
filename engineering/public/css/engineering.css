@@ -3748,6 +3748,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-meter (--good --bad)   <progress> bar
      .eng-columns                vertical bar chart: <ol> of <li> with
                                  __value, __bars (<progress>), <time>
+     .eng-line-chart             line chart: <svg> of __series (<path>) and
+                                 __point; label it with an .eng-columns <ol>
      .eng-legend                 __item with --actual --target --partial
      .eng-rank-list              <ol> of label/value rows with a meter
      .eng-note / .eng-empty      muted text / empty message box
@@ -4119,17 +4121,21 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 }
 
 .eng-legend__item--actual,
-.eng-columns .eng-meter--actual {
+.eng-columns .eng-meter--actual,
+.eng-line-chart__series--actual,
+.eng-line-chart__point--actual {
     --eng-meter-color: var(--eng-good);
 }
 
 .eng-legend__item--target,
-.eng-columns .eng-meter--target {
+.eng-columns .eng-meter--target,
+.eng-line-chart__series--target {
     --eng-meter-color: var(--eng-neutral);
 }
 
 .eng-legend__item--partial,
-.eng-columns .eng-meter--partial {
+.eng-columns .eng-meter--partial,
+.eng-line-chart__point--partial {
     --eng-meter-color: var(--eng-highlight);
 }
 
@@ -4157,15 +4163,19 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     font-weight: 700;
 }
 
+.eng-columns__bars,
+.eng-line-chart {
+    width: 100%;
+    height: clamp(95px, 13vw, 165px);
+    background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--eng-edge) 0 25%);
+    border-bottom: 1px solid var(--eng-edge);
+}
+
 .eng-columns__bars {
     display: flex;
     justify-content: center;
     align-items: end;
     gap: 3px;
-    width: 100%;
-    height: clamp(95px, 13vw, 165px);
-    background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--eng-edge) 0 25%);
-    border-bottom: 1px solid var(--eng-edge);
 }
 
 .eng-columns__bars .eng-meter {
@@ -4179,6 +4189,33 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-columns__bars .eng-meter::-webkit-progress-bar {
     background: transparent;
+}
+
+.eng-line-chart svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.eng-line-chart__series,
+.eng-line-chart__point {
+    fill: none;
+    stroke: var(--eng-meter-color);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.eng-line-chart__series {
+    stroke-width: 3px;
+}
+
+.eng-line-chart__series--target {
+    stroke-dasharray: 6 5;
+}
+
+.eng-line-chart__point {
+    stroke-width: 10px;
 }
 
 /* Ranked list */
@@ -4272,7 +4309,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
         padding-block: 5px;
     }
 
-    .eng-columns__bars {
+    .eng-columns__bars,
+    .eng-line-chart {
         height: 110px;
     }
 }

@@ -65,6 +65,18 @@ test("overview uses the eng-board components", () => {
 	assert.match(html, /eng-panel eng-panel--accent/);
 });
 
+test("a missing value breaks the line", () => {
+	const days = [
+		{ date: "2026-12-11", actual: 5000, target: 10000 },
+		{ date: "2026-12-12", target: 10000 },
+		{ date: "2026-12-13", actual: 6000, target: 10000 },
+	];
+	const html = loadPage().markup.briefing({ ...data, production_trend: days });
+	assert.match(html, /eng-line-chart__series--actual"\s+d="M50 54 M250 44\.8"/);
+	assert.equal((html.match(/eng-line-chart__point /g) || []).length, 2);
+	assert.match(html, /<span class="eng-columns__value">—<\/span>/);
+});
+
 test("values are escaped", () => {
 	const page = loadPage();
 	assert.match(page.markup.overview(data), /&lt;b&gt;Shutdown&lt;\/b&gt;/);
@@ -77,9 +89,12 @@ test("briefing flags fleet groups below target and draws the trend", () => {
 	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Fleet groups below availability target<\/dt><dd>1 of 2</);
 	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Excavators<\/dt><dd>-5 pp</);
 	assert.match(html, /eng-stat--flag eng-stat--good"><dt>Dozers<\/dt><dd>\+5 pp</);
-	assert.equal((html.match(/<li title=/g) || []).length, 2, "one column per day");
-	assert.match(html, /eng-meter eng-meter--partial/);
-	assert.match(html, /eng-meter eng-meter--target/);
+	assert.equal((html.match(/<li title=/g) || []).length, 2, "one label per day");
+	assert.match(html, /<svg viewBox="0 0 200 100" preserveAspectRatio="none">/);
+	assert.match(html, /eng-line-chart__series--target"\s+d="M50 8 L150 8"/, "target is the maximum");
+	assert.match(html, /eng-line-chart__series--actual"\s+d="M50 12\.6 L150 17\.2"/);
+	assert.match(html, /eng-line-chart__point--actual"\s+d="M50 12\.6 h0"/);
+	assert.match(html, /eng-line-chart__point--partial"\s+d="M150 17\.2 h0"/);
 	assert.match(html, /class="eng-rank-list"/);
 });
 
@@ -92,7 +107,7 @@ test("no inline styles or old classes; components live in engineering.css", () =
 		assert.doesNotMatch(html, /style=/);
 	}
 	const sheet = fs.readFileSync(css, "utf8");
-	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-rank-list"]) {
+	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-line-chart", "eng-rank-list"]) {
 		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
 	}
 	assert.doesNotMatch(sheet, /\.site-dashboard/);
