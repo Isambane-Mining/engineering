@@ -65,15 +65,18 @@ test("overview uses the eng-board components", () => {
 	assert.match(html, /eng-panel eng-panel--accent/);
 });
 
-test("a missing value breaks the line", () => {
+test("each series joins its own days and skips the others", () => {
 	const days = [
-		{ date: "2026-12-11", actual: 5000, target: 10000 },
+		{ date: "2026-12-10", actual: 5000, target: 10000 },
+		{ date: "2026-12-11", actual: 4000, target: 10000, partial: true },
 		{ date: "2026-12-12", target: 10000 },
 		{ date: "2026-12-13", actual: 6000, target: 10000 },
 	];
 	const html = loadPage().markup.briefing({ ...data, production_trend: days });
-	assert.match(html, /eng-line-chart__series--actual"\s+d="M50 54 M250 44\.8"/);
-	assert.equal((html.match(/eng-line-chart__point /g) || []).length, 2);
+	assert.match(html, /eng-line-chart__series--actual" d="M50 54 L350 44\.8"/);
+	assert.match(html, /eng-line-chart__series--partial" d="M150 63\.2"/);
+	assert.match(html, /eng-line-chart__series--target" d="M50 8 L150 8 L250 8 L350 8"/);
+	assert.equal((html.match(/eng-line-chart__point /g) || []).length, 7, "4 target, 2 actual, 1 partial dots");
 	assert.match(html, /<span class="eng-columns__value">—<\/span>/);
 });
 
@@ -91,10 +94,10 @@ test("briefing flags fleet groups below target and draws the trend", () => {
 	assert.match(html, /eng-stat--flag eng-stat--good"><dt>Dozers<\/dt><dd>\+5 pp</);
 	assert.equal((html.match(/<li title=/g) || []).length, 2, "one label per day");
 	assert.match(html, /<svg viewBox="0 0 200 100" preserveAspectRatio="none">/);
-	assert.match(html, /eng-line-chart__series--target"\s+d="M50 8 L150 8"/, "target is the maximum");
-	assert.match(html, /eng-line-chart__series--actual"\s+d="M50 12\.6 L150 17\.2"/);
-	assert.match(html, /eng-line-chart__point--actual"\s+d="M50 12\.6 h0"/);
-	assert.match(html, /eng-line-chart__point--partial"\s+d="M150 17\.2 h0"/);
+	assert.match(html, /eng-line-chart__series--target" d="M50 8 L150 8"/, "target on every day, at the top");
+	assert.match(html, /eng-line-chart__series--actual" d="M50 12\.6"/, "actual on complete days only");
+	assert.match(html, /eng-line-chart__series--partial" d="M150 17\.2"/, "partial on partial days only");
+	assert.match(html, /eng-line-chart__point--partial" d="M150 17\.2 h0"/);
 	assert.match(html, /class="eng-rank-list"/);
 });
 

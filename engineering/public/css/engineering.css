@@ -3748,8 +3748,9 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-meter (--good --bad)   <progress> bar
      .eng-columns                vertical bar chart: <ol> of <li> with
                                  __value, __bars (<progress>), <time>
-     .eng-line-chart             line chart: <svg> of __series (<path>) and
-                                 __point; label it with an .eng-columns <ol>
+     .eng-line-chart             line chart: <svg> with one __series <path> and
+                                 its __point dots per series (--actual --target
+                                 --partial); label it with an .eng-columns <ol>
      .eng-legend                 __item with --actual --target --partial
      .eng-rank-list              <ol> of label/value rows with a meter
      .eng-note / .eng-empty      muted text / empty message box
@@ -4129,12 +4130,14 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-legend__item--target,
 .eng-columns .eng-meter--target,
-.eng-line-chart__series--target {
+.eng-line-chart__series--target,
+.eng-line-chart__point--target {
     --eng-meter-color: var(--eng-neutral);
 }
 
 .eng-legend__item--partial,
 .eng-columns .eng-meter--partial,
+.eng-line-chart__series--partial,
 .eng-line-chart__point--partial {
     --eng-meter-color: var(--eng-highlight);
 }
@@ -4208,10 +4211,6 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-line-chart__series {
     stroke-width: 3px;
-}
-
-.eng-line-chart__series--target {
-    stroke-dasharray: 6 5;
 }
 
 .eng-line-chart__point {
