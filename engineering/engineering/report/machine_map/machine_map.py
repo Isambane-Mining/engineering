@@ -36,14 +36,20 @@ def execute(filters=None):
 
 @frappe.whitelist()
 def site_view(site):
-	"""Where to open the map when the range has no points: the site's machines at their
-	last known Bell position, else the site's own coordinates if they're filled in."""
+	"""Where to open the map when the range has no points: the site's Location
+	coordinates, else its parent Location's (the Plot 22 sub-locations), else where the
+	site's machines were last seen in Bell."""
 	if not frappe.get_cached_doc("Report", "Machine Map").is_permitted():
 		frappe.throw(_("Not permitted."), frappe.PermissionError)
 	report.check_access("Location", site)
+	fields = ["latitude", "longitude", "parent_location"]
+	location = frappe.db.get_value("Location", site, fields, as_dict=True)
+	parent = location and location.parent_location
+	for place in (location, parent and frappe.db.get_value("Location", parent, fields, as_dict=True)):
+		if site_point(place):
+			return [site_point(place)]
 	assets = site_machines({"site": site, "asset": ""})
-	location = frappe.db.get_value("Location", site, ["latitude", "longitude"], as_dict=True)
-	return view_points(last_positions(assets) if assets else [], location)
+	return machine_points(last_positions(assets) if assets else [])
 
 
 def get_columns():
@@ -163,18 +169,21 @@ def route_points(rows, zone):
 	return points
 
 
-def view_points(rows, location=None):
-	"""[lat, lng] pairs to fit the map to: the machines' positions, else the site's own."""
-	points = [
+def site_point(location):
+	"""A Location's [lat, lng], or None while it still has 0,0 or Frappe's default."""
+	if not location or not is_position(location["latitude"], location["longitude"]):
+		return None
+	position = (float(location["latitude"]), float(location["longitude"]))
+	return None if position == FRAPPE_DEFAULT_POSITION else list(position)
+
+
+def machine_points(rows):
+	"""[lat, lng] of each machine position that is a real position."""
+	return [
 		[float(r["latitude"]), float(r["longitude"])]
 		for r in rows
 		if is_position(r["latitude"], r["longitude"])
 	]
-	if not points and location and is_position(location["latitude"], location["longitude"]):
-		position = (float(location["latitude"]), float(location["longitude"]))
-		if position != FRAPPE_DEFAULT_POSITION:
-			points = [list(position)]
-	return points
 
 
 def is_position(lat, lng):

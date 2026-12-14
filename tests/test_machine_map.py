@@ -123,21 +123,25 @@ class RoutePoints(unittest.TestCase):
 		self.assertEqual(row["engine"], "")
 
 
-class ViewPoints(unittest.TestCase):
-	def test_uses_the_machines_last_positions(self):
-		rows = [{"latitude": -26.1, "longitude": 28.9}, {"latitude": 0, "longitude": 0}]
-		location = {"latitude": -25.0, "longitude": 29.0}
-		self.assertEqual(machine_map.view_points(rows, location), [[-26.1, 28.9]])
+class SitePoint(unittest.TestCase):
+	def test_a_filled_in_location(self):
+		self.assertEqual(machine_map.site_point({"latitude": -25.0, "longitude": 29.0}), [-25.0, 29.0])
 
-	def test_falls_back_to_the_site_coordinates(self):
-		location = {"latitude": -25.0, "longitude": 29.0}
-		self.assertEqual(machine_map.view_points([], location), [[-25.0, 29.0]])
-
-	def test_ignores_empty_and_frappe_default_site_coordinates(self):
+	def test_ignores_empty_and_frappe_default_coordinates(self):
 		for lat, lng in ((0, 0), (19.08, 72.8961), (None, None)):
 			with self.subTest(lat=lat, lng=lng):
-				self.assertEqual(machine_map.view_points([], {"latitude": lat, "longitude": lng}), [])
-		self.assertEqual(machine_map.view_points([], None), [])
+				self.assertIsNone(machine_map.site_point({"latitude": lat, "longitude": lng}))
+		self.assertIsNone(machine_map.site_point(None))
+
+
+class MachinePoints(unittest.TestCase):
+	def test_keeps_only_real_positions(self):
+		rows = [
+			{"latitude": -26.1, "longitude": 28.9},
+			{"latitude": 0, "longitude": 0},
+			{"latitude": -90, "longitude": 180},
+		]
+		self.assertEqual(machine_map.machine_points(rows), [[-26.1, 28.9]])
 
 
 if __name__ == "__main__":
