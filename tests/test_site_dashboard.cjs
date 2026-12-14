@@ -119,7 +119,9 @@ test("fleet status shows utilisation against target, machines down, risk and mon
 	assert.match(html, /1 critical · 3 high/);
 	assert.match(html, /eng-text--bad">Critical</);
 	assert.match(html, /eng-text--warn">High</);
-	assert.match(html, /Coolant &lt;low&gt;/);
+	assert.match(html, /eng-note eng-note--line" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;</);
+	assert.equal((html.match(/<h4>[^<]+<\/h4><div class="eng-stat-grid eng-stat-grid--2">/g) || []).length, 3,
+		"availability and utilisation side by side in each fleet card");
 	assert.match(html, /eng-stat--bad"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/);
 	assert.match(html, /eng-stat--bad"><dt>Month forecast<\/dt>/);
 	assert.doesNotMatch(html, /style=/);

@@ -3754,6 +3754,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-legend                 __item with --actual --target --partial
      .eng-rank-list              <ol> of label/value rows with a meter
      .eng-note / .eng-empty      muted text / empty message box
+     .eng-note--line             note cut to one line with an ellipsis
      .eng-text--good/--warn/--bad/--muted   colour for a bit of text
      .eng-board-footer           last line
    ========================================================= */
@@ -4248,6 +4249,12 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 }
 
 /* Text */
+.eng-note--line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .eng-text--good {
     color: var(--eng-good);
 }

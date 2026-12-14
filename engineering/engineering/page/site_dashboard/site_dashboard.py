@@ -22,7 +22,7 @@ BREAKDOWNS = "Plant Breakdown or Maintenance"
 TOP_RISK = "Top Risk Machines"
 RISK_CACHE_SECONDS = 15 * 60
 DOWN_FLAG_HOURS = 24
-DOWN_LIMIT = 8
+DOWN_LIMIT = 5
 RISK_LIMIT = 5
 
 

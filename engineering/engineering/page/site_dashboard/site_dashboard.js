@@ -202,21 +202,21 @@
 
     // Availability or utilisation of one fleet group against its target.
     function fleetMeasure(label, value, target) {
-        if (!Number.isFinite(value)) return `<dl>${stat(label, dash, "", "plain")}</dl>`;
+        if (!Number.isFinite(value)) return `<div><dl>${stat(label, dash, "", "plain")}</dl></div>`;
         const below = Number.isFinite(target) && value < target;
         const gap = Number.isFinite(target)
             ? note(t("{0} pp against {1}", [signed((value - target) * 100, 1), percent(target)])) : "";
-        return `<dl>${stat(label, percent(value), "", "plain", "lg", below ? "bad" : "good")}</dl>
-            ${meter(value, 1, __("{0} against target", [__(label)]), below ? "bad" : "good")}${gap}`;
+        return `<div><dl>${stat(label, percent(value), "", "plain", "lg", below ? "bad" : "good")}</dl>
+            ${meter(value, 1, __("{0} against target", [__(label)]), below ? "bad" : "good")}${gap}</div>`;
     }
 
     function fleetCards(data) {
         const cards = fleetGroups.map(([label, key]) => {
             const row = data[key] ?? {};
-            return `<div class="eng-stat"><h4>${t(label)}</h4>
+            return `<div class="eng-stat"><h4>${t(label)}</h4><div class="eng-stat-grid eng-stat-grid--2">
                 ${fleetMeasure("Availability", row.availability, data.availability_target)}
                 ${fleetMeasure("Utilisation", row.utilisation, data.utilisation_target)}
-            </div>`;
+            </div></div>`;
         });
         return panel("Availability and utilisation", note(t("Targets: availability {0}, utilisation {1}",
             [percent(data.availability_target), percent(data.utilisation_target)]))
@@ -246,7 +246,7 @@
         const items = risk.machines.map(({ machine, category, risk: level, findings }) => `<li>
             <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}</span>
                 <strong class="eng-text--${riskTone[level] ?? "muted"}">${t(level)}</strong></div>
-            <p class="eng-note">${escape(findings)}</p>
+            <p class="eng-note eng-note--line" title="${escape(findings)}">${escape(findings)}</p>
         </li>`);
         return panel("Top risk machines", note(t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
             [risk.critical, risk.high])) + `<ol class="eng-rank-list">${items.join("")}</ol>`);
