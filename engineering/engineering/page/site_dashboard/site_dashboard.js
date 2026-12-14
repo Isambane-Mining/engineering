@@ -252,7 +252,11 @@
             chart = null;
             if (data.message) {
                 controls.hidden = true;
-                content.innerHTML = `<p class="text-muted" role="status">${escape(data.message)}</p>`;
+                const actions = data.can_edit
+                    ? [{ label: __("Open Site Dashboard Settings"), href: "/app/site-dashboard-settings" }] : [];
+                content.replaceChildren(frappe.ui.empty_state({
+                    icon: "settings", title: __("Site dashboard"), description: data.message, actions,
+                })[0]);
                 return;
             }
             if (controls.hidden) deadline = Date.now() + rotationMs;
