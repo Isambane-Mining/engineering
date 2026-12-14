@@ -23,6 +23,8 @@ DEFAULT_RANGE_DAYS = 7
 MAX_RANGE_DAYS = 31
 # Frappe's default Location coordinates (Mumbai): not a real site position.
 FRAPPE_DEFAULT_POSITION = (19.08, 72.8961)
+# Locations that aren't sites.
+HIDDEN_LOCATIONS = ("Duplicate Assets", "Sold Assets")
 
 
 def execute(filters=None):
@@ -50,6 +52,24 @@ def site_view(site):
 			return [site_point(place)]
 	assets = site_machines({"site": site, "asset": ""})
 	return machine_points(last_positions(assets) if assets else [])
+
+
+@frappe.whitelist()
+def located_sites():
+	"""The sites the map can open over (as in site_view): the Site filter offers only these."""
+	if not frappe.get_cached_doc("Report", "Machine Map").is_permitted():
+		frappe.throw(_("Not permitted."), frappe.PermissionError)
+	locations = frappe.get_all("Location", fields=["name", "latitude", "longitude", "parent_location"])
+	with_machines = frappe.db.sql_list(
+		"""
+		SELECT DISTINCT a.location
+		FROM `tabAsset` a
+		JOIN `tabBell Results` b ON b.asset = a.name
+		WHERE a.docstatus = 1 AND ABS(b.latitude) < 90 AND ABS(b.longitude) < 180
+			AND NOT (b.latitude = 0 AND b.longitude = 0)
+		"""
+	)
+	return located(locations, with_machines)
 
 
 def get_columns():
@@ -167,6 +187,22 @@ def route_points(rows, zone):
 			}
 		)
 	return points
+
+
+def located(locations, with_machines):
+	"""Names of the sites with a position of their own, their parent's, or their machines'."""
+	by_name = {location["name"]: location for location in locations}
+	with_machines = set(with_machines)
+	return sorted(
+		location["name"]
+		for location in locations
+		if location["name"] not in HIDDEN_LOCATIONS
+		and (
+			location["name"] in with_machines
+			or site_point(location)
+			or site_point(by_name.get(location["parent_location"]))
+		)
+	)
 
 
 def site_point(location):

@@ -37,7 +37,7 @@ function fakeLeaflet(drawn) {
 	};
 }
 
-function loadReport({ siteView = [] } = {}) {
+function loadReport({ siteView = [], sites = [] } = {}) {
 	const drawn = {};
 	const required = [];
 	const calls = [];
@@ -45,7 +45,7 @@ function loadReport({ siteView = [] } = {}) {
 		query_reports: {},
 		call: async (options) => {
 			calls.push({ method: options.method.split(".").pop(), args: options.args });
-			return { message: siteView };
+			return { message: options.method.endsWith(".located_sites") ? sites : siteView };
 		},
 		require: async (items) => required.push(...items),
 		datetime: {
@@ -133,4 +133,12 @@ test("no points and no site position: the map stays where it was", async () => {
 	const { definition, drawn } = loadReport({ siteView: [] });
 	await definition.after_refresh(reportWith([]));
 	assert.equal(drawn.map.fitted, null);
+});
+
+test("the Site filter offers only the sites the server can locate", async () => {
+	const { definition, calls } = loadReport({ sites: ["Test Site"] });
+	const site = definition.filters.find((f) => f.fieldname === "site");
+	await definition.onload();
+	assert.deepEqual(plain(calls), [{ method: "located_sites" }]);
+	assert.deepEqual(plain(site.get_query()), { filters: { name: ["in", ["Test Site"]] } });
 });

@@ -3,8 +3,8 @@
 
 (() => {
 	const METHOD = "engineering.engineering.report.machine_map.machine_map";
-	// Locations that aren't sites.
-	const HIDDEN_LOCATIONS = ["Duplicate Assets", "Sold Assets"];
+	// Sites the map can open over (located_sites); others have no position to show.
+	let located_sites = [];
 	const esc = (value) => frappe.utils.escape_html(String(value == null ? "" : value));
 
 	// The report rows grouped per machine, oldest point first (the server sorts them).
@@ -61,7 +61,7 @@
 				fieldtype: "Link",
 				options: "Location",
 				reqd: 1,
-				get_query: () => ({ filters: { name: ["not in", HIDDEN_LOCATIONS] } }),
+				get_query: () => ({ filters: { name: ["in", located_sites] } }),
 			},
 			{
 				fieldname: "asset",
@@ -85,6 +85,11 @@
 				default: frappe.datetime.get_today(),
 			},
 		],
+
+		async onload() {
+			const { message } = await frappe.call({ method: `${METHOD}.located_sites` });
+			located_sites = message || [];
+		},
 
 		async after_refresh(report) {
 			await frappe.require(["leaflet.bundle.js", "leaflet.bundle.css"]);

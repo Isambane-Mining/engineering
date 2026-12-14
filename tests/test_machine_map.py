@@ -134,6 +134,26 @@ class SitePoint(unittest.TestCase):
 		self.assertIsNone(machine_map.site_point(None))
 
 
+class Located(unittest.TestCase):
+	def test_own_parent_or_machine_position(self):
+		def place(name, lat=0, lng=0, parent=None):
+			return {"name": name, "latitude": lat, "longitude": lng, "parent_location": parent}
+
+		locations = [
+			place("Own", -25.8, 29.4),
+			place("Parent", -25.8, 29.4),
+			place("Child", 19.08, 72.8961, parent="Parent"),
+			place("Machines"),
+			place("Nowhere"),
+			place("Default", 19.08, 72.8961),
+			place("Sold Assets"),
+		]
+		self.assertEqual(
+			machine_map.located(locations, ["Machines", "Sold Assets"]),
+			["Child", "Machines", "Own", "Parent"],
+		)
+
+
 class MachinePoints(unittest.TestCase):
 	def test_keeps_only_real_positions(self):
 		rows = [
