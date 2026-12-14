@@ -138,7 +138,8 @@ def fetch_locations(assets, start, end):
 			["location_timestamp", "<", end],
 		],
 		fields=["asset", "location_timestamp", "latitude", "longitude", "engine_running"],
-		order_by="asset asc, location_timestamp asc",
+		# Newest first in the grid; machine_map.js puts each route back in time order.
+		order_by="location_timestamp desc, asset asc",
 		limit_page_length=0,
 	)
 
