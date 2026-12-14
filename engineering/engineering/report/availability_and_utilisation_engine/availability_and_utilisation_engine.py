@@ -1127,6 +1127,7 @@ def get_data(filters):
     shift_rows = []
 
     industry_startup_fatigue_cache = {}
+    planned_downtime_cache = {}
 
     current_date = getdate(
         filters.from_date
@@ -1267,6 +1268,7 @@ def get_data(filters):
                                 location,
                                 current_date,
                                 shift,
+                                cache=planned_downtime_cache,
                             )
                         ),
                         "required_hours": max(
@@ -2244,6 +2246,7 @@ def get_shift_planned_downtime(
     location,
     shift_date,
     shift,
+    cache=None,
 ):
     day_of_week = getdate(
         shift_date
@@ -2255,6 +2258,14 @@ def get_shift_planned_downtime(
         day_type = "Sunday"
     else:
         day_type = "Weekday"
+
+    if cache is None:
+        cache = {}
+
+    cache_key = (location, shift, day_type)
+
+    if cache_key in cache:
+        return cache[cache_key]
 
     configuration = frappe.db.get_value(
         "Startup and Fatigue spesification",
@@ -2280,7 +2291,8 @@ def get_shift_planned_downtime(
                 f"{location}-{shift}-{day_type}"
             ),
         )
-        return 0.0
+        cache[cache_key] = 0.0
+        return cache[cache_key]
 
     startup_hours = get_time_window_hours(
         configuration.startup_start,
@@ -2292,7 +2304,8 @@ def get_shift_planned_downtime(
         configuration.fatigue_end,
     )
 
-    return startup_hours + fatigue_hours
+    cache[cache_key] = startup_hours + fatigue_hours
+    return cache[cache_key]
 
 
 def get_time_window_hours(
