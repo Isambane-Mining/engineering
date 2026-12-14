@@ -55,6 +55,11 @@ class TestWorkspaceLinks(unittest.TestCase):
 		self.assertEqual(lengths, sorted(lengths))
 		self.assertTrue(all(b["col"] == 6 for b in blocks))
 
+	def test_engineering_shortcuts_same_width(self):
+		content = json.loads(load("engineering")["content"])
+		widths = {b["data"]["col"] for b in content if b["type"] == "shortcut"}
+		self.assertEqual(widths, {6})
+
 	def test_every_shortcut_block_has_a_shortcut(self):
 		for name in WORKSPACES:
 			doc = load(name)
