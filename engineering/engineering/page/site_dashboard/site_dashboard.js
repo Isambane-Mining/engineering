@@ -181,7 +181,7 @@
 
     frappe.pages[route].on_page_load = (wrapper) => {
         const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Site dashboard"), single_column: true });
-        const board = $(`<div class="eng-board eng-board--dark">
+        const board = $(`<div class="eng-board">
             <header class="eng-board-header">
                 <div class="eng-board-header__identity">
                     <span class="eng-board-header__brand">${t("Isambane Mining")}</span>
@@ -221,7 +221,11 @@
             const slides = [...content.querySelectorAll("[data-slide]")];
             const moveFocus = slides.some((slide, index) => index !== active && slide.contains(document.activeElement));
             slides.forEach((slide, index) => { slide.hidden = index !== active; });
-            switches.forEach((button, index) => button.setAttribute("aria-pressed", String(index === active)));
+            switches.forEach((button, index) => {
+                button.setAttribute("aria-pressed", String(index === active));
+                button.classList.toggle("btn-primary", index === active);
+                button.classList.toggle("btn-default", index !== active);
+            });
             if (moveFocus) switches[active].focus();
         }
 

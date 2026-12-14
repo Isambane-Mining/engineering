@@ -92,7 +92,7 @@ test("no inline styles or old classes; components live in engineering.css", () =
 		assert.doesNotMatch(html, /style=/);
 	}
 	const sheet = fs.readFileSync(css, "utf8");
-	for (const name of ["eng-board", "eng-board--dark", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-rank-list"]) {
+	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-rank-list"]) {
 		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
 	}
 	assert.doesNotMatch(sheet, /\.site-dashboard/);
