@@ -1,0 +1,85 @@
+// Copyright (c) 2026, Isambane Mining and contributors
+// For license information, please see license.txt
+
+(() => {
+	// Locations that aren't sites.
+	const HIDDEN_LOCATIONS = ["Duplicate Assets", "Sold Assets"];
+	const esc = (value) => frappe.utils.escape_html(String(value == null ? "" : value));
+
+	// The report rows grouped per machine, oldest point first (the server sorts them).
+	function routes(data) {
+		const by_machine = {};
+		for (const row of data || []) {
+			if (row.latitude == null || row.longitude == null) continue;
+			(by_machine[row.asset] = by_machine[row.asset] || []).push(row);
+		}
+		return by_machine;
+	}
+
+	// One line per machine through its points, the machine's name at its last point.
+	// Frappe's Leaflet, tiles and map-view-container class, as in its own Map View.
+	function draw(report) {
+		if (!report.machine_map) {
+			const $map = $('<div class="map-view-container"></div>').insertBefore(report.$report);
+			const tile = frappe.utils.map_defaults.tiles.default_tile;
+			report.machine_map = L.map($map[0]).setView(frappe.utils.map_defaults.center, 13);
+			L.tileLayer(tile.url, tile.options).addTo(report.machine_map);
+			report.machine_layer = L.featureGroup().addTo(report.machine_map);
+		}
+		const layer = report.machine_layer;
+		layer.clearLayers();
+		for (const [asset, rows] of Object.entries(routes(report.data))) {
+			const points = rows.map((row) => [row.latitude, row.longitude]);
+			L.polyline(points).addTo(layer);
+			rows.forEach((row, i) => {
+				const marker = L.circleMarker(points[i]).addTo(layer);
+				marker.bindPopup(`${esc(asset)}<br>${esc(frappe.datetime.str_to_user(row.time))}`);
+			});
+			L.circleMarker(points[points.length - 1])
+				.bindTooltip(esc(asset), { permanent: true })
+				.addTo(layer);
+		}
+		if (layer.getLayers().length) {
+			report.machine_map.fitBounds(layer.getBounds());
+		}
+	}
+
+	frappe.query_reports["Machine Map"] = {
+		filters: [
+			{
+				fieldname: "site",
+				label: __("Site"),
+				fieldtype: "Link",
+				options: "Location",
+				reqd: 1,
+				get_query: () => ({ filters: { name: ["not in", HIDDEN_LOCATIONS] } }),
+			},
+			{
+				fieldname: "asset",
+				label: __("Machine"),
+				fieldtype: "Link",
+				options: "Asset",
+				get_query: () => ({
+					filters: { docstatus: 1, location: frappe.query_report.get_filter_value("site") },
+				}),
+			},
+			{
+				fieldname: "from_date",
+				label: __("From Date"),
+				fieldtype: "Date",
+				default: frappe.datetime.add_days(frappe.datetime.get_today(), -7),
+			},
+			{
+				fieldname: "to_date",
+				label: __("To Date"),
+				fieldtype: "Date",
+				default: frappe.datetime.get_today(),
+			},
+		],
+
+		async after_refresh(report) {
+			await frappe.require(["leaflet.bundle.js", "leaflet.bundle.css"]);
+			draw(report);
+		},
+	};
+})();
