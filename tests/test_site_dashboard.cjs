@@ -113,13 +113,19 @@ test("fleet status shows utilisation against target, machines down, risk and mon
 	assert.match(html, /-5 pp against 75%/);
 	assert.match(html, /eng-stat--good"><dt>Availability<\/dt><dd>90%/);
 	assert.match(html, /9 open breakdowns · 7 down for 24 h or more · 7 more not shown/);
-	assert.match(html, /TEST&lt;9&gt;<\/strong> ADT\s+· Hose<\/span>/, "first line of the reason only");
+	assert.match(html, /TEST&lt;9&gt;<\/strong> ADT<\/span>/);
+	assert.match(html, /eng-note--line" title="Hose">Hose</, "first line of the reason only");
+	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its second line");
 	assert.match(html, /class="eng-text--bad">4 days</);
-	assert.match(html, /class="">12 h</);
+	assert.match(html, /class="eng-text--muted">12 h</);
 	assert.match(html, /1 critical · 3 high/);
 	assert.match(html, /eng-text--bad">Critical</);
 	assert.match(html, /eng-text--warn">High</);
 	assert.match(html, /eng-note eng-note--line" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;</);
+	const lists = html.match(/<ol class="eng-rank-list">[\s\S]*?<\/ol>/g);
+	const shape = (list) => list.replace(/>[^<]*</g, "><").replace(/class="eng-text--\w+"/g, "").replace(/title="[^"]*"/g, "");
+	assert.equal(lists.length, 2);
+	assert.equal(shape(lists[0]).split("<li>")[1], shape(lists[1]).split("<li>")[1], "down and risk rows have the same structure");
 	assert.equal((html.match(/<h4>[^<]+<\/h4><div class="eng-stat-grid eng-stat-grid--2">/g) || []).length, 3,
 		"availability and utilisation side by side in each fleet card");
 	assert.match(html, /eng-stat--bad"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/);

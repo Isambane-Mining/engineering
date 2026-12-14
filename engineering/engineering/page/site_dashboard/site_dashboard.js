@@ -225,31 +225,37 @@
 
     const duration = (hours) => hours < 48 ? t("{0} h", [number(hours, 1)]) : t("{0} days", [number(hours / 24, 1)]);
 
+    // One ranked row: machine and category, a value on the right, then one muted line. Every row has the
+    // same two lines, so lists side by side line up row for row.
+    function rankRow(machine, category, value, tone, detail) {
+        const text = detail?.trim() ? detail.trim().split("\n")[0] : dash;
+        return `<li>
+            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}</span>
+                <strong class="eng-text--${tone}">${value}</strong></div>
+            <p class="eng-note eng-note--line" title="${escape(text)}">${escape(text)}</p>
+        </li>`;
+    }
+
     function machinesDown(down) {
         if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."));
         if (!down.count) return panel("Machines down now", empty("No open breakdowns."));
-        const longest = down.machines[0].hours || 1;
-        const items = down.machines.map(({ machine, category, reason, hours, long }) => `<li>
-            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}
-                ${reason?.trim() ? `· ${escape(reason.trim().split("\n")[0])}` : ""}</span>
-                <strong class="${long ? "eng-text--bad" : ""}">${duration(hours)}</strong></div>
-            ${meter(hours, longest, __("{0} down for {1} hours", [machine, number(hours, 1)]), long ? "bad" : "neutral")}
-        </li>`);
+        const items = down.machines.map(({ machine, category, reason, hours, long }) =>
+            rankRow(machine, category, duration(hours), long ? "bad" : "muted", reason));
         const more = down.count > down.machines.length ? ` · ${t("{0} more not shown", [down.count - down.machines.length])}` : "";
-        return panel("Machines down now", note(t("{0} open breakdowns · {1} down for 24 h or more", [down.count, down.long]) + more)
+        return panel("Machines down now",
+            `<p class="eng-note eng-note--line">${t("{0} open breakdowns · {1} down for 24 h or more", [down.count, down.long])}${more}</p>`
             + `<ol class="eng-rank-list">${items.join("")}</ol>`);
     }
 
     function topRisk(risk) {
         if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."));
         if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."));
-        const items = risk.machines.map(({ machine, category, risk: level, findings }) => `<li>
-            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}</span>
-                <strong class="eng-text--${riskTone[level] ?? "muted"}">${t(level)}</strong></div>
-            <p class="eng-note eng-note--line" title="${escape(findings)}">${escape(findings)}</p>
-        </li>`);
-        return panel("Top risk machines", note(t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
-            [risk.critical, risk.high])) + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+        const items = risk.machines.map(({ machine, category, risk: level, findings }) =>
+            rankRow(machine, category, t(level), riskTone[level] ?? "muted", findings));
+        return panel("Top risk machines",
+            `<p class="eng-note eng-note--line">${t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
+                [risk.critical, risk.high])}</p>`
+            + `<ol class="eng-rank-list">${items.join("")}</ol>`);
     }
 
     function monthOutlook(outlook) {
