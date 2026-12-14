@@ -7,6 +7,7 @@
     const fleetGroups = [["Excavators", "excavators"], ["Dozers", "dozers"], ["ADTs", "adts"]];
     const views = ["Performance overview", "Operations briefing", "Fleet status"];
     const riskTone = { Critical: "bad", High: "warn" };
+    const downTone = { red: "bad", yellow: "warn", green: "good" };
     const escape = (value) => frappe.utils.escape_html(String(value ?? ""));
     const t = (label, args) => escape(__(label, args));
     const date = (value) => value ? frappe.datetime.str_to_user(value) : dash;
@@ -227,10 +228,12 @@
 
     // One ranked row: machine and category, a value on the right, then one muted line. Every row has the
     // same two lines, so lists side by side line up row for row.
-    function rankRow(machine, category, value, tone, detail) {
+    // indicator is a Frappe indicator colour (red, orange, yellow, green, gray) for the dot before the machine.
+    function rankRow(machine, category, value, tone, detail, indicator) {
         const text = detail?.trim() ? detail.trim().split("\n")[0] : dash;
         return `<li>
-            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}</span>
+            <div class="eng-rank-list__item"><span class="indicator ${escape(indicator || "gray")}"><strong>${escape(machine)}</strong>
+                &nbsp;${escape(category)}</span>
                 <strong class="eng-text--${tone}">${value}</strong></div>
             <p class="eng-note eng-note--line" title="${escape(text)}">${escape(text)}</p>
         </li>`;
@@ -239,19 +242,19 @@
     function machinesDown(down) {
         if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."));
         if (!down.count) return panel("Machines down now", empty("No open breakdowns."));
-        const items = down.machines.map(({ machine, category, reason, hours, long }) =>
-            rankRow(machine, category, duration(hours), long ? "bad" : "muted", reason));
+        const items = down.machines.map(({ machine, category, reason, hours, indicator }) =>
+            rankRow(machine, category, duration(hours), downTone[indicator] ?? "muted", reason, indicator));
         const more = down.count > down.machines.length ? ` · ${t("{0} more not shown", [down.count - down.machines.length])}` : "";
         return panel("Machines down now",
-            `<p class="eng-note eng-note--line">${t("{0} open breakdowns · {1} down for 24 h or more", [down.count, down.long])}${more}</p>`
+            `<p class="eng-note eng-note--line">${t("{0} open breakdowns · {1} down for {2} h or more", [down.count, down.red, down.red_hours])}${more}</p>`
             + `<ol class="eng-rank-list">${items.join("")}</ol>`);
     }
 
     function topRisk(risk) {
         if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."));
         if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."));
-        const items = risk.machines.map(({ machine, category, risk: level, findings }) =>
-            rankRow(machine, category, t(level), riskTone[level] ?? "muted", findings));
+        const items = risk.machines.map(({ machine, category, risk: level, findings, indicator }) =>
+            rankRow(machine, category, t(level), riskTone[level] ?? "muted", findings, indicator));
         return panel("Top risk machines",
             `<p class="eng-note eng-note--line">${t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
                 [risk.critical, risk.high])}</p>`

@@ -85,18 +85,19 @@ const fleetData = {
 	engineering: { ...data.engineering, utilisation_target: 0.75 },
 	machines_down: {
 		count: 9,
-		long: 7,
+		red: 7,
+		red_hours: 72,
 		machines: [
-			{ machine: "TEST<9>", category: "ADT", reason: " Hose\nOffsite", hours: 96, long: true },
-			{ machine: "TEST-2", category: "Dozer", reason: null, hours: 12, long: false },
+			{ machine: "TEST<9>", category: "ADT", reason: " Hose\nOffsite", hours: 96, indicator: "red" },
+			{ machine: "TEST-2", category: "Dozer", reason: null, hours: 30, indicator: "yellow" },
 		],
 	},
 	top_risk: {
 		critical: 1,
 		high: 3,
 		machines: [
-			{ machine: "TEST-R1", category: "ADT", risk: "Critical", findings: "Coolant <low>" },
-			{ machine: "TEST-R2", category: "ADT", risk: "High", findings: "Harsh braking" },
+			{ machine: "TEST-R1", category: "ADT", risk: "Critical", indicator: "red", findings: "Coolant <low>" },
+			{ machine: "TEST-R2", category: "ADT", risk: "High", indicator: "red", findings: "Harsh braking" },
 		],
 	},
 	month_outlook: {
@@ -112,15 +113,17 @@ test("fleet status shows utilisation against target, machines down, risk and mon
 	assert.match(html, /eng-stat--bad"><dt>Utilisation<\/dt><dd>70%/, "excavator utilisation below 75%");
 	assert.match(html, /-5 pp against 75%/);
 	assert.match(html, /eng-stat--good"><dt>Availability<\/dt><dd>90%/);
-	assert.match(html, /9 open breakdowns · 7 down for 24 h or more · 7 more not shown/);
-	assert.match(html, /TEST&lt;9&gt;<\/strong> ADT<\/span>/);
+	assert.match(html, /9 open breakdowns · 7 down for 72 h or more · 7 more not shown/);
+	assert.match(html, /<span class="indicator red"><strong>TEST&lt;9&gt;<\/strong>\s+&nbsp;ADT<\/span>/);
+	assert.match(html, /<span class="indicator yellow"><strong>TEST-2<\/strong>/);
+	assert.match(html, /class="eng-text--warn">30 h</);
 	assert.match(html, /eng-note--line" title="Hose">Hose</, "first line of the reason only");
 	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its second line");
 	assert.match(html, /class="eng-text--bad">4 days</);
-	assert.match(html, /class="eng-text--muted">12 h</);
 	assert.match(html, /1 critical · 3 high/);
 	assert.match(html, /eng-text--bad">Critical</);
 	assert.match(html, /eng-text--warn">High</);
+	assert.match(html, /<span class="indicator red"><strong>TEST-R2<\/strong>/, "dot uses the Machine Report colour");
 	assert.match(html, /eng-note eng-note--line" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;</);
 	const lists = html.match(/<ol class="eng-rank-list">[\s\S]*?<\/ol>/g);
 	const shape = (list) => list.replace(/>[^<]*</g, "><").replace(/class="eng-text--\w+"/g, "").replace(/title="[^"]*"/g, "");
@@ -138,7 +141,7 @@ test("fleet status without data says so", () => {
 	assert.match(html, /Breakdown records are unavailable\./);
 	assert.match(html, /Top Risk Machines is unavailable\./);
 	assert.match(html, /No month-to-date production is available\./);
-	const none = loadPage().markup.fleetStatus({ ...fleetData, machines_down: { count: 0, long: 0, machines: [] },
+	const none = loadPage().markup.fleetStatus({ ...fleetData, machines_down: { count: 0, red: 0, machines: [] },
 		top_risk: { critical: 0, high: 0, machines: [] } });
 	assert.match(none, /No open breakdowns\./);
 	assert.match(none, /No machines at high or critical risk\./);

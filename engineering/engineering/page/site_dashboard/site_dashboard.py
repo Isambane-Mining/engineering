@@ -21,7 +21,8 @@ DEFAULT_SITE = "Klipfontein"
 BREAKDOWNS = "Plant Breakdown or Maintenance"
 TOP_RISK = "Top Risk Machines"
 RISK_CACHE_SECONDS = 15 * 60
-DOWN_FLAG_HOURS = 24
+DOWN_YELLOW_HOURS = 24
+DOWN_RED_HOURS = 72
 DOWN_LIMIT = 5
 RISK_LIMIT = 5
 
@@ -230,8 +231,15 @@ def month_outlook(production, period_end):
     }
 
 
+def down_indicator(hours):
+    """Green inside a day, yellow from DOWN_YELLOW_HOURS, red from DOWN_RED_HOURS."""
+    if hours >= DOWN_RED_HOURS:
+        return "red"
+    return "yellow" if hours >= DOWN_YELLOW_HOURS else "green"
+
+
 def down_rows(records, now):
-    """Open breakdowns, longest first, with the hours down and whether that passes DOWN_FLAG_HOURS."""
+    """Open breakdowns, longest first, with the hours down and their indicator colour."""
     rows = []
     for record in records:
         started = record.get("breakdown_start_datetime")
@@ -241,21 +249,25 @@ def down_rows(records, now):
         rows.append({
             "machine": record.get("asset_name"), "category": record.get("asset_category"),
             "reason": record.get("breakdown_reason"), "since": started, "hours": hours,
-            "long": hours >= DOWN_FLAG_HOURS,
+            "indicator": down_indicator(hours),
         })
     rows.sort(key=lambda row: (-row["hours"], row["machine"] or ""))
     return rows
 
 
-def risk_rows(rows):
-    """The Top Risk Machines rows (already graded and ordered) cut to what the board shows."""
+def risk_rows(rows, indicators):
+    """The Top Risk Machines rows (already graded and ordered) cut to what the board shows.
+
+    indicators is the Machine Report's SUMMARY_INDICATOR (risk level -> colour).
+    """
     graded = [row for row in rows if row.get("risk") in ("Critical", "High")]
     return {
         "critical": sum(row["risk"] == "Critical" for row in graded),
         "high": sum(row["risk"] == "High" for row in graded),
         "machines": [
             {"machine": row.get("machine_name") or row.get("asset"), "category": row.get("category"),
-             "risk": row["risk"], "findings": row.get("findings")}
+             "risk": row["risk"], "indicator": (indicators.get(row["risk"]) or "gray").lower(),
+             "findings": row.get("findings")}
             for row in graded[:RISK_LIMIT]
         ],
     }
@@ -274,7 +286,10 @@ def machines_down(site):
     for record in records:
         record["breakdown_start_datetime"] = get_datetime(record["breakdown_start_datetime"])
     rows = down_rows(records, now_datetime())
-    return {"count": len(rows), "long": sum(row["long"] for row in rows), "machines": rows[:DOWN_LIMIT]}
+    return {
+        "count": len(rows), "red": sum(row["indicator"] == "red" for row in rows),
+        "red_hours": DOWN_RED_HOURS, "machines": rows[:DOWN_LIMIT],
+    }
 
 
 def top_risk(site):
@@ -290,7 +305,7 @@ def top_risk(site):
         except frappe.PermissionError:
             frappe.clear_last_message()
             return None
-        result = risk_rows(rows)
+        result = risk_rows(rows, module.report.SUMMARY_INDICATOR)
         frappe.cache.set_value(key, result, expires_in_sec=RISK_CACHE_SECONDS)
     return result
 

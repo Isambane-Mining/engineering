@@ -83,7 +83,7 @@ class MonthOutlookTest(unittest.TestCase):
 class DownRowsTest(unittest.TestCase):
 	now = datetime(2026, 12, 14, 12, 0)
 
-	def test_longest_first_with_hours_and_flag(self):
+	def test_longest_first_with_hours_and_indicator(self):
 		rows = dashboard.down_rows(
 			[
 				{
@@ -103,23 +103,26 @@ class DownRowsTest(unittest.TestCase):
 		)
 		self.assertEqual([row["machine"] for row in rows], ["TEST-EX-1", "TEST-ADT-1"])
 		self.assertEqual(rows[0]["hours"], 96.0)
-		self.assertTrue(rows[0]["long"])
+		self.assertEqual(rows[0]["indicator"], "red")
 		self.assertEqual(rows[0]["reason"], "Hydraulic hose")
 		self.assertEqual(rows[1]["hours"], 12.0)
-		self.assertFalse(rows[1]["long"])
+		self.assertEqual(rows[1]["indicator"], "green")
 
-	def test_flag_starts_at_24_hours(self):
-		rows = dashboard.down_rows(
-			[{"asset_name": "TEST-ADT-2", "breakdown_start_datetime": datetime(2026, 12, 13, 12, 0)}],
-			self.now,
-		)
-		self.assertTrue(rows[0]["long"])
+	def test_indicator_thresholds(self):
+		self.assertEqual(dashboard.down_indicator(0), "green")
+		self.assertEqual(dashboard.down_indicator(23.9), "green")
+		self.assertEqual(dashboard.down_indicator(24), "yellow")
+		self.assertEqual(dashboard.down_indicator(71.9), "yellow")
+		self.assertEqual(dashboard.down_indicator(72), "red")
 
 	def test_future_start_counts_as_zero(self):
 		rows = dashboard.down_rows(
 			[{"asset_name": "TEST-ADT-3", "breakdown_start_datetime": datetime(2026, 12, 15, 0, 0)}], self.now
 		)
 		self.assertEqual(rows[0]["hours"], 0.0)
+
+
+INDICATORS = {"Critical": "Red", "High": "Red", "Medium": "Orange"}
 
 
 class RiskRowsTest(unittest.TestCase):
@@ -135,7 +138,7 @@ class RiskRowsTest(unittest.TestCase):
 			{"asset": "TEST-2", "category": "Dozer", "risk": "High", "findings": "Breakdowns"},
 			{"asset": "TEST-3", "category": "ADT", "risk": "Medium", "findings": "Idle"},
 		] + [{"asset": f"TEST-H{i}", "category": "ADT", "risk": "High"} for i in range(6)]
-		result = dashboard.risk_rows(rows)
+		result = dashboard.risk_rows(rows, INDICATORS)
 		self.assertEqual(result["critical"], 1)
 		self.assertEqual(result["high"], 7)
 		self.assertEqual(len(result["machines"]), dashboard.RISK_LIMIT)
@@ -145,6 +148,7 @@ class RiskRowsTest(unittest.TestCase):
 				"machine": "Test One",
 				"category": "ADT",
 				"risk": "Critical",
+				"indicator": "red",
 				"findings": "Coolant",
 			},
 		)
@@ -152,7 +156,7 @@ class RiskRowsTest(unittest.TestCase):
 		self.assertNotIn("TEST-3", [row["machine"] for row in result["machines"]])
 
 	def test_no_graded_machines(self):
-		self.assertEqual(dashboard.risk_rows([]), {"critical": 0, "high": 0, "machines": []})
+		self.assertEqual(dashboard.risk_rows([], INDICATORS), {"critical": 0, "high": 0, "machines": []})
 
 
 if __name__ == "__main__":
