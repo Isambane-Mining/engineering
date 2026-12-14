@@ -25,6 +25,7 @@ def _throw(message, exc=None):
 stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
+stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-14"
 stand_in_utils.get_system_timezone = lambda: "Africa/Johannesburg"
@@ -110,6 +111,7 @@ class RoutePoints(unittest.TestCase):
 				point("TEST-01", stamp, lat=None),
 				point("TEST-02", stamp, lat=0, lng=0),
 				point("TEST-03", stamp, lat=95),
+				point("TEST-05", stamp, lat=-90, lng=180),
 				point("TEST-04", None),
 			],
 			ZONE,
@@ -119,6 +121,23 @@ class RoutePoints(unittest.TestCase):
 	def test_unknown_engine_status_is_blank(self):
 		[row] = machine_map.route_points([point("TEST-01", datetime(2026, 12, 6), engine=None)], ZONE)
 		self.assertEqual(row["engine"], "")
+
+
+class ViewPoints(unittest.TestCase):
+	def test_uses_the_machines_last_positions(self):
+		rows = [{"latitude": -26.1, "longitude": 28.9}, {"latitude": 0, "longitude": 0}]
+		location = {"latitude": -25.0, "longitude": 29.0}
+		self.assertEqual(machine_map.view_points(rows, location), [[-26.1, 28.9]])
+
+	def test_falls_back_to_the_site_coordinates(self):
+		location = {"latitude": -25.0, "longitude": 29.0}
+		self.assertEqual(machine_map.view_points([], location), [[-25.0, 29.0]])
+
+	def test_ignores_empty_and_frappe_default_site_coordinates(self):
+		for lat, lng in ((0, 0), (19.08, 72.8961), (None, None)):
+			with self.subTest(lat=lat, lng=lng):
+				self.assertEqual(machine_map.view_points([], {"latitude": lat, "longitude": lng}), [])
+		self.assertEqual(machine_map.view_points([], None), [])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ function fakeLeaflet(drawn) {
 		map: () => {
 			const map = { fitted: null };
 			map.setView = () => map;
-			map.fitBounds = (bounds) => (map.fitted = bounds);
+			map.fitBounds = (bounds, options) => (map.fitted = { bounds, options });
 			drawn.map = map;
 			return map;
 		},
@@ -33,14 +33,20 @@ function fakeLeaflet(drawn) {
 		},
 		polyline: (points) => shape("line", points),
 		circleMarker: (at) => shape("point", at),
+		latLngBounds: (points) => ({ points }),
 	};
 }
 
-function loadReport() {
+function loadReport({ siteView = [] } = {}) {
 	const drawn = {};
 	const required = [];
+	const calls = [];
 	const frappe = {
 		query_reports: {},
+		call: async (options) => {
+			calls.push({ method: options.method.split(".").pop(), args: options.args });
+			return { message: siteView };
+		},
 		require: async (items) => required.push(...items),
 		datetime: {
 			get_today: () => "2026-12-14",
@@ -60,11 +66,13 @@ function loadReport() {
 	const $ = (html) => ({ insertBefore: () => [{ html }] });
 	const source = fs.readFileSync("engineering/engineering/report/machine_map/machine_map.js", "utf8");
 	vm.runInNewContext(source, { frappe, __: (text) => text, $, L: fakeLeaflet(drawn) });
-	return { definition: frappe.query_reports["Machine Map"], drawn, required };
+	return { definition: frappe.query_reports["Machine Map"], drawn, required, calls };
 }
 
 // Arrays made inside the vm have another Array prototype; compare plain copies.
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+const reportWith = (data) => ({ data, $report: {}, get_filter_value: () => "Test Site" });
 
 const ROWS = [
 	{ asset: "TEST-01", time: "2026-12-06 08:00:00", latitude: -26.1, longitude: 28.9 },
@@ -82,7 +90,7 @@ test("filters: site required, last seven days by default", () => {
 
 test("draws one line per machine and labels its last point, escaped", async () => {
 	const { definition, drawn, required } = loadReport();
-	await definition.after_refresh({ data: ROWS, $report: {} });
+	await definition.after_refresh(reportWith(ROWS));
 	assert.deepEqual(plain(required), ["leaflet.bundle.js", "leaflet.bundle.css"]);
 	const lines = drawn.layer.items.filter((item) => item.kind === "line");
 	assert.deepEqual(plain(lines.map((line) => line.at)), [
@@ -99,16 +107,30 @@ test("draws one line per machine and labels its last point, escaped", async () =
 	]);
 	const popups = drawn.layer.items.filter((item) => item.popup).map((item) => item.popup);
 	assert.equal(popups[0], "TEST-01<br>user:2026-12-06 08:00:00");
-	assert.equal(drawn.map.fitted, "bounds");
+	assert.equal(drawn.map.fitted.bounds, "bounds");
+	assert.equal(drawn.map.fitted.options.maxZoom, 15);
 });
 
 test("a refresh redraws on the same map, and no data leaves it empty", async () => {
 	const { definition, drawn } = loadReport();
-	const report = { data: ROWS, $report: {} };
+	const report = reportWith(ROWS);
 	await definition.after_refresh(report);
 	const map = drawn.map;
 	report.data = [];
 	await definition.after_refresh(report);
 	assert.equal(drawn.map, map);
 	assert.equal(drawn.layer.items.length, 0);
+});
+
+test("no points in the range: opens over the site's last known positions", async () => {
+	const { definition, drawn, calls } = loadReport({ siteView: [[-26.1, 28.9]] });
+	await definition.after_refresh(reportWith([]));
+	assert.deepEqual(plain(calls), [{ method: "site_view", args: { site: "Test Site" } }]);
+	assert.deepEqual(plain(drawn.map.fitted.bounds), { points: [[-26.1, 28.9]] });
+});
+
+test("no points and no site position: the map stays where it was", async () => {
+	const { definition, drawn } = loadReport({ siteView: [] });
+	await definition.after_refresh(reportWith([]));
+	assert.equal(drawn.map.fitted, null);
 });

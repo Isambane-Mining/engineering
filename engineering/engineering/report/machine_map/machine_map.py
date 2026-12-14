@@ -21,6 +21,8 @@ from engineering.engineering.report.machine_report import machine_report as repo
 
 DEFAULT_RANGE_DAYS = 7
 MAX_RANGE_DAYS = 31
+# Frappe's default Location coordinates (Mumbai): not a real site position.
+FRAPPE_DEFAULT_POSITION = (19.08, 72.8961)
 
 
 def execute(filters=None):
@@ -30,6 +32,18 @@ def execute(filters=None):
 	assets = site_machines(filters)
 	rows = fetch_locations(assets, *utc_range(filters, zone)) if assets else []
 	return get_columns(), route_points(rows, zone)
+
+
+@frappe.whitelist()
+def site_view(site):
+	"""Where to open the map when the range has no points: the site's machines at their
+	last known Bell position, else the site's own coordinates if they're filled in."""
+	if not frappe.get_cached_doc("Report", "Machine Map").is_permitted():
+		frappe.throw(_("Not permitted."), frappe.PermissionError)
+	report.check_access("Location", site)
+	assets = site_machines({"site": site, "asset": ""})
+	location = frappe.db.get_value("Location", site, ["latitude", "longitude"], as_dict=True)
+	return view_points(last_positions(assets) if assets else [], location)
 
 
 def get_columns():
@@ -75,6 +89,24 @@ def fetch_locations(assets, start, end):
 	)
 
 
+def last_positions(assets):
+	return frappe.db.sql(
+		"""
+		SELECT b.latitude, b.longitude
+		FROM `tabBell Results` b
+		JOIN (
+			SELECT asset, MAX(location_timestamp) AS last_seen
+			FROM `tabBell Results`
+			WHERE asset IN %(assets)s AND ABS(latitude) < 90 AND ABS(longitude) < 180
+				AND NOT (latitude = 0 AND longitude = 0)
+			GROUP BY asset
+		) last ON last.asset = b.asset AND last.last_seen = b.location_timestamp
+		""",
+		{"assets": assets},
+		as_dict=True,
+	)
+
+
 # ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
@@ -116,9 +148,7 @@ def route_points(rows, zone):
 	points, seen = [], set()
 	for row in rows:
 		lat, lng, stamp = row.get("latitude"), row.get("longitude"), row.get("location_timestamp")
-		if lat is None or lng is None or not stamp or (not lat and not lng):
-			continue
-		if abs(lat) > 90 or abs(lng) > 180 or (row["asset"], stamp) in seen:
+		if not stamp or not is_position(lat, lng) or (row["asset"], stamp) in seen:
 			continue
 		seen.add((row["asset"], stamp))
 		points.append(
@@ -131,6 +161,28 @@ def route_points(rows, zone):
 			}
 		)
 	return points
+
+
+def view_points(rows, location=None):
+	"""[lat, lng] pairs to fit the map to: the machines' positions, else the site's own."""
+	points = [
+		[float(r["latitude"]), float(r["longitude"])]
+		for r in rows
+		if is_position(r["latitude"], r["longitude"])
+	]
+	if not points and location and is_position(location["latitude"], location["longitude"]):
+		position = (float(location["latitude"]), float(location["longitude"]))
+		if position != FRAPPE_DEFAULT_POSITION:
+			points = [list(position)]
+	return points
+
+
+def is_position(lat, lng):
+	"""A missing or 0,0 location is no position, and neither is -90,180: Bell's units send
+	that when they have no GPS fix (IS537, IS546 and IS588 always do)."""
+	if lat is None or lng is None or (not lat and not lng):
+		return False
+	return abs(lat) < 90 and abs(lng) < 180
 
 
 def _date(value):

@@ -2,6 +2,7 @@
 // For license information, please see license.txt
 
 (() => {
+	const METHOD = "engineering.engineering.report.machine_map.machine_map";
 	// Locations that aren't sites.
 	const HIDDEN_LOCATIONS = ["Duplicate Assets", "Sold Assets"];
 	const esc = (value) => frappe.utils.escape_html(String(value == null ? "" : value));
@@ -18,7 +19,8 @@
 
 	// One line per machine through its points, the machine's name at its last point.
 	// Frappe's Leaflet, tiles and map-view-container class, as in its own Map View.
-	function draw(report) {
+	// With no points in the range, the map opens over the site (see site_view).
+	async function draw(report) {
 		if (!report.machine_map) {
 			const $map = $('<div class="map-view-container"></div>').insertBefore(report.$report);
 			const tile = frappe.utils.map_defaults.tiles.default_tile;
@@ -40,7 +42,14 @@
 				.addTo(layer);
 		}
 		if (layer.getLayers().length) {
-			report.machine_map.fitBounds(layer.getBounds());
+			report.machine_map.fitBounds(layer.getBounds(), { maxZoom: 15 });
+			return;
+		}
+		const site = report.get_filter_value("site");
+		if (!site) return;
+		const { message: points } = await frappe.call({ method: `${METHOD}.site_view`, args: { site } });
+		if (points && points.length) {
+			report.machine_map.fitBounds(L.latLngBounds(points), { maxZoom: 15 });
 		}
 	}
 
@@ -79,7 +88,7 @@
 
 		async after_refresh(report) {
 			await frappe.require(["leaflet.bundle.js", "leaflet.bundle.css"]);
-			draw(report);
+			await draw(report);
 		},
 	};
 })();
