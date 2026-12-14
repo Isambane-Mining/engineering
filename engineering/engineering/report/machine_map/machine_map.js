@@ -7,12 +7,15 @@
 	let located_sites = [];
 	const esc = (value) => frappe.utils.escape_html(String(value == null ? "" : value));
 
-	// The report rows grouped per machine, oldest point first (the server sorts them).
+	// The report rows grouped per machine, oldest point first (the grid lists newest first).
 	function routes(data) {
 		const by_machine = {};
 		for (const row of data || []) {
 			if (row.latitude == null || row.longitude == null) continue;
 			(by_machine[row.asset] = by_machine[row.asset] || []).push(row);
+		}
+		for (const rows of Object.values(by_machine)) {
+			rows.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 		}
 		return by_machine;
 	}

@@ -152,3 +152,15 @@ test("the Machine filter searches only the site's machines with a position", () 
 		filters: { site: "Test Site" },
 	});
 });
+
+test("rows newest first still draw each route oldest to newest", async () => {
+	const { definition, drawn } = loadReport();
+	await definition.after_refresh(reportWith([...ROWS].reverse()));
+	const lines = drawn.layer.items.filter((item) => item.kind === "line");
+	assert.deepEqual(plain(lines.find((line) => line.at.length === 2).at), [
+		[-26.1, 28.9],
+		[-26.2, 28.8],
+	]);
+	const label = drawn.layer.items.find((item) => item.tooltip && item.tooltip.html === "TEST-01");
+	assert.deepEqual(plain(label.at), [-26.2, 28.8]);
+});
