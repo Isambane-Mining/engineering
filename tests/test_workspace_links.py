@@ -55,6 +55,13 @@ class TestWorkspaceLinks(unittest.TestCase):
 		self.assertEqual(lengths, sorted(lengths))
 		self.assertTrue(all(b["col"] == 6 for b in blocks))
 
+	def test_card_links_longest_label_first(self):
+		for name in WORKSPACES:
+			for label, (_count, links) in cards(load(name)).items():
+				lengths = [len(link) for link in links]
+				with self.subTest(workspace=name, card=label):
+					self.assertEqual(lengths, sorted(lengths, reverse=True))
+
 	def test_engineering_shortcuts_same_width(self):
 		content = json.loads(load("engineering")["content"])
 		widths = {b["data"]["col"] for b in content if b["type"] == "shortcut"}
