@@ -512,7 +512,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Machine Information Report",
-   "link_count": 6,
+   "link_count": 9,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -574,6 +574,36 @@
    "link_count": 0,
    "link_to": "monthly-tmm-assurance",
    "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Machine Report",
+   "link_count": 0,
+   "link_to": "Machine Report",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Top Risk Machines",
+   "link_count": 0,
+   "link_to": "Top Risk Machines",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Machine Map",
+   "link_count": 0,
+   "link_to": "Machine Map",
+   "link_type": "Report",
    "onboard": 0,
    "type": "Link"
   },
@@ -817,7 +847,7 @@
    "is_query_report": 0
   }
  ],
- "modified": "2026-11-05 14:08:54.053527",
+ "modified": "2026-12-14 10:03:44.189950",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Engineering",
