@@ -217,12 +217,16 @@ def diesel_issued(site, start, end):
     return sum(flt(row["litres_issued"]) for row in rows) if rows else None
 
 
-def month_outlook(production, period_end):
-    """Month to date against the month target, and the BCM a day still needed by the period end."""
+def month_outlook(production, period_end, today):
+    """Month to date against the month target, and the BCM a day still needed by the period end.
+
+    Days left count from the snapshot day, or from yesterday when the snapshot is older: days that have
+    passed without a snapshot are gone, so they cannot carry any of the remaining BCM.
+    """
     target, to_date, day = production.get("month_target"), production.get("month_to_date"), production.get("date")
     if target is None or to_date is None or not day:
         return {}
-    days_left = (period_end - day).days
+    days_left = (period_end - max(day, today - timedelta(days=1))).days
     remaining = max(0.0, target - to_date)
     return {
         "date": day, "month_to_date": to_date, "month_target": target, "forecast": production.get("month_forecast"),
@@ -305,6 +309,11 @@ def top_risk(site):
         except frappe.PermissionError:
             frappe.clear_last_message()
             return None
+        except Exception:
+            # One failing panel must not stop the whole board refreshing on an unattended screen.
+            frappe.clear_last_message()
+            frappe.log_error(title=f"Site dashboard: {TOP_RISK} failed for {site}")
+            return None
         result = risk_rows(rows, module.report.SUMMARY_INDICATOR)
         frappe.cache.set_value(key, result, expires_in_sec=RISK_CACHE_SECONDS)
     return result
@@ -344,7 +353,7 @@ def get_dashboard_data():
         engineering=engineering_metrics(settings.site, start, cutoff),
         safety=safety_metrics(settings.site, start, cutoff),
         diesel_issued=diesel_issued(settings.site, start, cutoff),
-        month_outlook=month_outlook(production, end),
+        month_outlook=month_outlook(production, end, today),
         machines_down=machines_down(settings.site),
         top_risk=top_risk(settings.site),
     )

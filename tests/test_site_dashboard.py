@@ -46,6 +46,9 @@ with patch.dict(sys.modules, modules):
 	spec.loader.exec_module(dashboard)
 
 
+FRESH = date(2026, 12, 7)  # the day after the snapshot
+
+
 class MonthOutlookTest(unittest.TestCase):
 	production: ClassVar[dict] = {
 		"date": date(2026, 12, 6),
@@ -56,27 +59,43 @@ class MonthOutlookTest(unittest.TestCase):
 	}
 
 	def test_needed_per_day_spreads_the_gap_over_the_days_left(self):
-		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20))
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20), FRESH)
 		self.assertEqual(outlook["days_left"], 14)
 		self.assertEqual(outlook["remaining"], 520000.0)
 		self.assertAlmostEqual(outlook["needed_per_day"], 520000.0 / 14)
 		self.assertAlmostEqual(outlook["achievement"], 340000.0 / 860000.0)
 		self.assertEqual(outlook["daily_target"], 34000.0)
 
+	def test_stale_snapshot_counts_days_from_yesterday(self):
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20), date(2026, 12, 14))
+		self.assertEqual(outlook["days_left"], 7, "14 to 20 Dec")
+		self.assertAlmostEqual(outlook["needed_per_day"], 520000.0 / 7)
+
+	def test_snapshot_from_today_counts_the_days_after_it(self):
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20), date(2026, 12, 6))
+		self.assertEqual(outlook["days_left"], 14)
+
+	def test_stale_snapshot_after_the_period_has_no_rate(self):
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20), date(2026, 12, 22))
+		self.assertEqual(outlook["days_left"], -1)
+		self.assertIsNone(outlook["needed_per_day"])
+
 	def test_target_already_met_needs_nothing(self):
-		outlook = dashboard.month_outlook({**self.production, "month_to_date": 900000.0}, date(2026, 12, 20))
+		outlook = dashboard.month_outlook(
+			{**self.production, "month_to_date": 900000.0}, date(2026, 12, 20), FRESH
+		)
 		self.assertEqual(outlook["remaining"], 0.0)
 		self.assertEqual(outlook["needed_per_day"], 0.0)
 
 	def test_last_day_has_no_rate(self):
-		outlook = dashboard.month_outlook(self.production, date(2026, 12, 6))
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 6), FRESH)
 		self.assertEqual(outlook["days_left"], 0)
 		self.assertIsNone(outlook["needed_per_day"])
 
 	def test_missing_figures_give_nothing(self):
-		self.assertEqual(dashboard.month_outlook({}, date(2026, 12, 20)), {})
+		self.assertEqual(dashboard.month_outlook({}, date(2026, 12, 20), FRESH), {})
 		self.assertEqual(
-			dashboard.month_outlook({**self.production, "month_to_date": None}, date(2026, 12, 20)), {}
+			dashboard.month_outlook({**self.production, "month_to_date": None}, date(2026, 12, 20), FRESH), {}
 		)
 
 
@@ -157,6 +176,64 @@ class RiskRowsTest(unittest.TestCase):
 
 	def test_no_graded_machines(self):
 		self.assertEqual(dashboard.risk_rows([], INDICATORS), {"critical": 0, "high": 0, "machines": []})
+
+
+class TopRiskTest(unittest.TestCase):
+	"""top_risk with stand-ins for the report, its permission and the cache."""
+
+	def setUp(self):
+		self.cache = {}
+		self.logged = []
+		self.cleared = []
+		self.report = types.SimpleNamespace(
+			report=types.SimpleNamespace(SUMMARY_INDICATOR={"Critical": "Red", "High": "Red"}),
+			execute=lambda filters: (
+				[],
+				[{"asset": "TEST-1", "category": "ADT", "risk": "Critical", "findings": "Coolant"}],
+			),
+		)
+		cache = types.SimpleNamespace(
+			get_value=self.cache.get,
+			set_value=lambda key, value, expires_in_sec=None: self.cache.__setitem__(key, value),
+		)
+		frappe_patch = {
+			"db": types.SimpleNamespace(exists=lambda doctype, name: True),
+			"get_doc": lambda doctype, name: types.SimpleNamespace(is_permitted=lambda: True),
+			"cache": cache,
+			"PermissionError": type("PermissionError", (Exception,), {}),
+			"clear_last_message": lambda: self.cleared.append(True),
+			"log_error": lambda title=None: self.logged.append(title),
+		}
+		patcher = patch.multiple(dashboard.frappe, create=True, **frappe_patch)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		module_patcher = patch.object(dashboard, "import_module", lambda name: self.report)
+		module_patcher.start()
+		self.addCleanup(module_patcher.stop)
+
+	def test_grades_and_caches(self):
+		result = dashboard.top_risk("Test Site")
+		self.assertEqual(result["critical"], 1)
+		self.assertEqual(result["machines"][0]["indicator"], "red")
+		self.assertIn("engineering:site_dashboard:top_risk:Test Site", self.cache)
+
+	def test_report_error_blanks_only_this_panel(self):
+		def fail(filters):
+			raise ValueError("bad record")
+
+		self.report.execute = fail
+		self.assertIsNone(dashboard.top_risk("Test Site"))
+		self.assertEqual(self.logged, ["Site dashboard: Top Risk Machines failed for Test Site"])
+		self.assertEqual(self.cleared, [True])
+		self.assertEqual(self.cache, {}, "a failure is not cached")
+
+	def test_permission_error_is_quiet(self):
+		def deny(filters):
+			raise dashboard.frappe.PermissionError
+
+		self.report.execute = deny
+		self.assertIsNone(dashboard.top_risk("Test Site"))
+		self.assertEqual(self.logged, [])
 
 
 if __name__ == "__main__":
