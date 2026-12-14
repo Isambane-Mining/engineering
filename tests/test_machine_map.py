@@ -53,7 +53,7 @@ with patch.dict(sys.modules, modules):
 ZONE = ZoneInfo("Africa/Johannesburg")
 
 
-def point(asset, stamp, lat=-26.1, lng=28.9, engine=1):
+def point(asset, stamp, lat=-26.1, lng=28.9, engine="Running"):
 	return {
 		"asset": asset,
 		"location_timestamp": stamp,
@@ -93,7 +93,7 @@ class RoutePoints(unittest.TestCase):
 	def test_converts_to_local_time_and_engine_text(self):
 		[row] = machine_map.route_points([point("TEST-01", datetime(2026, 12, 6, 12, 0))], ZONE)
 		self.assertEqual(row["time"], datetime(2026, 12, 6, 14, 0))
-		self.assertEqual(row["engine"], "On")
+		self.assertEqual(row["engine"], "Running")
 
 	def test_drops_repeated_snapshots_of_the_same_point(self):
 		stamp = datetime(2026, 12, 6, 12, 0)

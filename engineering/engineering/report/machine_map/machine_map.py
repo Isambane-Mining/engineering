@@ -211,7 +211,7 @@ def route_points(rows, zone):
 				"time": stamp.replace(tzinfo=UTC).astimezone(zone).replace(tzinfo=None),
 				"latitude": lat,
 				"longitude": lng,
-				"engine": {1: _("On"), 0: _("Off")}.get(row.get("engine_running"), ""),
+				"engine": row.get("engine_running") or "",
 			}
 		)
 	return points
