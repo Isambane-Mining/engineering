@@ -80,6 +80,62 @@ test("each series joins its own days and skips the others", () => {
 	assert.match(html, /<span class="eng-columns__value">—<\/span>/);
 });
 
+const fleetData = {
+	...data,
+	engineering: { ...data.engineering, utilisation_target: 0.75 },
+	machines_down: {
+		count: 9,
+		long: 7,
+		machines: [
+			{ machine: "TEST<9>", category: "ADT", reason: " Hose\nOffsite", hours: 96, long: true },
+			{ machine: "TEST-2", category: "Dozer", reason: null, hours: 12, long: false },
+		],
+	},
+	top_risk: {
+		critical: 1,
+		high: 3,
+		machines: [
+			{ machine: "TEST-R1", category: "ADT", risk: "Critical", findings: "Coolant <low>" },
+			{ machine: "TEST-R2", category: "ADT", risk: "High", findings: "Harsh braking" },
+		],
+	},
+	month_outlook: {
+		date: "2026-12-06", month_to_date: 340000, month_target: 860000, forecast: 680000,
+		days_left: 14, needed_per_day: 37143, daily_target: 34000,
+	},
+};
+
+test("fleet status shows utilisation against target, machines down, risk and month outlook", () => {
+	const html = loadPage().markup.fleetStatus(fleetData);
+	assert.match(html, /<h2>Fleet status<\/h2>/);
+	assert.match(html, /Targets: availability 85%, utilisation 75%/);
+	assert.match(html, /eng-stat--bad"><dt>Utilisation<\/dt><dd>70%/, "excavator utilisation below 75%");
+	assert.match(html, /-5 pp against 75%/);
+	assert.match(html, /eng-stat--good"><dt>Availability<\/dt><dd>90%/);
+	assert.match(html, /9 open breakdowns · 7 down for 24 h or more · 7 more not shown/);
+	assert.match(html, /TEST&lt;9&gt;<\/strong> ADT\s+· Hose<\/span>/, "first line of the reason only");
+	assert.match(html, /class="eng-text--bad">4 days</);
+	assert.match(html, /class="">12 h</);
+	assert.match(html, /1 critical · 3 high/);
+	assert.match(html, /eng-text--bad">Critical</);
+	assert.match(html, /eng-text--warn">High</);
+	assert.match(html, /Coolant &lt;low&gt;/);
+	assert.match(html, /eng-stat--bad"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/);
+	assert.match(html, /eng-stat--bad"><dt>Month forecast<\/dt>/);
+	assert.doesNotMatch(html, /style=/);
+});
+
+test("fleet status without data says so", () => {
+	const html = loadPage().markup.fleetStatus({ engineering: {} });
+	assert.match(html, /Breakdown records are unavailable\./);
+	assert.match(html, /Top Risk Machines is unavailable\./);
+	assert.match(html, /No month-to-date production is available\./);
+	const none = loadPage().markup.fleetStatus({ ...fleetData, machines_down: { count: 0, long: 0, machines: [] },
+		top_risk: { critical: 0, high: 0, machines: [] } });
+	assert.match(none, /No open breakdowns\./);
+	assert.match(none, /No machines at high or critical risk\./);
+});
+
 test("values are escaped", () => {
 	const page = loadPage();
 	assert.match(page.markup.overview(data), /&lt;b&gt;Shutdown&lt;\/b&gt;/);
@@ -110,7 +166,7 @@ test("no inline styles or old classes; components live in engineering.css", () =
 		assert.doesNotMatch(html, /style=/);
 	}
 	const sheet = fs.readFileSync(css, "utf8");
-	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-line-chart", "eng-rank-list"]) {
+	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-line-chart", "eng-rank-list", "eng-text--bad", "eng-text--warn"]) {
 		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
 	}
 	assert.doesNotMatch(sheet, /\.site-dashboard/);

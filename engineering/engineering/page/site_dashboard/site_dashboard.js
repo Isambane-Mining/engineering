@@ -5,7 +5,8 @@
     const refreshMs = 5 * 60 * 1000;
     const dash = "—";
     const fleetGroups = [["Excavators", "excavators"], ["Dozers", "dozers"], ["ADTs", "adts"]];
-    const views = ["Performance overview", "Operations briefing"];
+    const views = ["Performance overview", "Operations briefing", "Fleet status"];
+    const riskTone = { Critical: "bad", High: "warn" };
     const escape = (value) => frappe.utils.escape_html(String(value ?? ""));
     const t = (label, args) => escape(__(label, args));
     const date = (value) => value ? frappe.datetime.str_to_user(value) : dash;
@@ -199,8 +200,81 @@
             ${availabilityGaps(target, measured, engineering)}`;
     }
 
+    // Availability or utilisation of one fleet group against its target.
+    function fleetMeasure(label, value, target) {
+        if (!Number.isFinite(value)) return `<dl>${stat(label, dash, "", "plain")}</dl>`;
+        const below = Number.isFinite(target) && value < target;
+        const gap = Number.isFinite(target)
+            ? note(t("{0} pp against {1}", [signed((value - target) * 100, 1), percent(target)])) : "";
+        return `<dl>${stat(label, percent(value), "", "plain", "lg", below ? "bad" : "good")}</dl>
+            ${meter(value, 1, __("{0} against target", [__(label)]), below ? "bad" : "good")}${gap}`;
+    }
+
+    function fleetCards(data) {
+        const cards = fleetGroups.map(([label, key]) => {
+            const row = data[key] ?? {};
+            return `<div class="eng-stat"><h4>${t(label)}</h4>
+                ${fleetMeasure("Availability", row.availability, data.availability_target)}
+                ${fleetMeasure("Utilisation", row.utilisation, data.utilisation_target)}
+            </div>`;
+        });
+        return panel("Availability and utilisation", note(t("Targets: availability {0}, utilisation {1}",
+            [percent(data.availability_target), percent(data.utilisation_target)]))
+            + `<div class="eng-stat-grid eng-stat-grid--3">${cards.join("")}</div>`);
+    }
+
+    const duration = (hours) => hours < 48 ? t("{0} h", [number(hours, 1)]) : t("{0} days", [number(hours / 24, 1)]);
+
+    function machinesDown(down) {
+        if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."));
+        if (!down.count) return panel("Machines down now", empty("No open breakdowns."));
+        const longest = down.machines[0].hours || 1;
+        const items = down.machines.map(({ machine, category, reason, hours, long }) => `<li>
+            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}
+                ${reason?.trim() ? `· ${escape(reason.trim().split("\n")[0])}` : ""}</span>
+                <strong class="${long ? "eng-text--bad" : ""}">${duration(hours)}</strong></div>
+            ${meter(hours, longest, __("{0} down for {1} hours", [machine, number(hours, 1)]), long ? "bad" : "neutral")}
+        </li>`);
+        const more = down.count > down.machines.length ? ` · ${t("{0} more not shown", [down.count - down.machines.length])}` : "";
+        return panel("Machines down now", note(t("{0} open breakdowns · {1} down for 24 h or more", [down.count, down.long]) + more)
+            + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+    }
+
+    function topRisk(risk) {
+        if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."));
+        if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."));
+        const items = risk.machines.map(({ machine, category, risk: level, findings }) => `<li>
+            <div class="eng-rank-list__item"><span><strong>${escape(machine)}</strong> ${escape(category)}</span>
+                <strong class="eng-text--${riskTone[level] ?? "muted"}">${t(level)}</strong></div>
+            <p class="eng-note">${escape(findings)}</p>
+        </li>`);
+        return panel("Top risk machines", note(t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
+            [risk.critical, risk.high])) + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+    }
+
+    function monthOutlook(outlook) {
+        if (!outlook?.date) return panel("Month outlook", empty("No month-to-date production is available."));
+        const behind = Number.isFinite(outlook.needed_per_day) && Number.isFinite(outlook.daily_target)
+            && outlook.needed_per_day > outlook.daily_target;
+        return panel("Month outlook", note(t("As of {0}", [date(outlook.date)])) + stats([
+            stat("Month to date", number(outlook.month_to_date), "BCM", "sm"),
+            stat("Month target", number(outlook.month_target), "BCM", "sm"),
+            stat("Month forecast", number(outlook.forecast), "BCM", "sm",
+                outlook.forecast < outlook.month_target ? "bad" : "good"),
+            stat("Days left", number(outlook.days_left), "", "sm"),
+            stat("Needed per day", number(outlook.needed_per_day), "BCM", "sm", behind ? "bad" : "good"),
+        ], 5));
+    }
+
+    function fleetStatus(data) {
+        return `${sectionHeading(views[2], t("Data through {0}", [date(data.through_date)]))}
+            ${fleetCards(data.engineering ?? {})}
+            <div class="eng-row">${machinesDown(data.machines_down)}${topRisk(data.top_risk)}</div>
+            ${monthOutlook(data.month_outlook)}`;
+    }
+
     // For the bench-free test (tests/test_site_dashboard.cjs).
-    frappe.pages[route].markup = { overview, briefing };
+    frappe.pages[route].markup = { overview, briefing, fleetStatus };
 
     frappe.pages[route].on_page_load = (wrapper) => {
         const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Site dashboard"), single_column: true });
@@ -290,7 +364,8 @@
             controls.hidden = false;
             footer.hidden = false;
             content.innerHTML = `<section class="eng-stack" data-slide>${overview(data)}</section>
-                <section class="eng-stack" data-slide hidden>${briefing(data)}</section>`;
+                <section class="eng-stack" data-slide hidden>${briefing(data)}</section>
+                <section class="eng-stack" data-slide hidden>${fleetStatus(data)}</section>`;
             displayView();
         }
 

@@ -3754,6 +3754,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-legend                 __item with --actual --target --partial
      .eng-rank-list              <ol> of label/value rows with a meter
      .eng-note / .eng-empty      muted text / empty message box
+     .eng-text--good/--warn/--bad/--muted   colour for a bit of text
      .eng-board-footer           last line
    ========================================================= */
 
@@ -3768,6 +3769,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     --eng-highlight: var(--yellow-500);
     --eng-good: var(--green-500);
     --eng-bad: var(--red-500);
+    --eng-warn: var(--orange-500);
     --eng-neutral: var(--gray-400);
     --eng-bad-bg: var(--bg-red);
     --eng-gap: 12px;
@@ -4246,6 +4248,22 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 }
 
 /* Text */
+.eng-text--good {
+    color: var(--eng-good);
+}
+
+.eng-text--warn {
+    color: var(--eng-warn);
+}
+
+.eng-text--bad {
+    color: var(--eng-bad);
+}
+
+.eng-text--muted {
+    color: var(--eng-muted);
+}
+
 .eng-empty {
     padding: 14px;
     color: var(--eng-muted);

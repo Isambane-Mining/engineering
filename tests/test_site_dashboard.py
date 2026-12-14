@@ -1,0 +1,159 @@
+"""Bench-free tests for the Site dashboard rules.
+
+Run from the app root: python -m unittest tests.test_site_dashboard
+A stand-in frappe module replaces the real one; all machines and figures are made up.
+"""
+
+import importlib.util
+import sys
+import types
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from typing import ClassVar
+from unittest.mock import patch
+
+stand_in = types.ModuleType("frappe")
+stand_in._ = lambda text: text
+stand_in.whitelist = lambda **kwargs: lambda fn: fn
+stand_in_utils = types.ModuleType("frappe.utils")
+for name in ("cint", "flt", "get_datetime", "getdate", "now_datetime"):
+	setattr(stand_in_utils, name, lambda value=None: value)
+stand_in.utils = stand_in_utils
+
+settings_module = types.ModuleType("site_dashboard_settings")
+settings_module.SETTINGS = "Site Dashboard Settings"
+settings_module.check_site_access = lambda site: None
+settings_module.covering_plan = lambda site, day: None
+
+ROOT = Path(__file__).resolve().parents[1]
+modules = {
+	"frappe": stand_in,
+	"frappe.utils": stand_in_utils,
+	"engineering": types.ModuleType("engineering"),
+	"engineering.engineering": types.ModuleType("engineering.engineering"),
+	"engineering.engineering.doctype": types.ModuleType("engineering.engineering.doctype"),
+	"engineering.engineering.doctype.site_dashboard_settings": types.ModuleType(
+		"site_dashboard_settings_pkg"
+	),
+	"engineering.engineering.doctype.site_dashboard_settings.site_dashboard_settings": settings_module,
+}
+with patch.dict(sys.modules, modules):
+	spec = importlib.util.spec_from_file_location(
+		"site_dashboard", ROOT / "engineering/engineering/page/site_dashboard/site_dashboard.py"
+	)
+	dashboard = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(dashboard)
+
+
+class MonthOutlookTest(unittest.TestCase):
+	production: ClassVar[dict] = {
+		"date": date(2026, 12, 6),
+		"month_to_date": 340000.0,
+		"month_target": 860000.0,
+		"month_forecast": 680000.0,
+		"target": 34000.0,
+	}
+
+	def test_needed_per_day_spreads_the_gap_over_the_days_left(self):
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 20))
+		self.assertEqual(outlook["days_left"], 14)
+		self.assertEqual(outlook["remaining"], 520000.0)
+		self.assertAlmostEqual(outlook["needed_per_day"], 520000.0 / 14)
+		self.assertAlmostEqual(outlook["achievement"], 340000.0 / 860000.0)
+		self.assertEqual(outlook["daily_target"], 34000.0)
+
+	def test_target_already_met_needs_nothing(self):
+		outlook = dashboard.month_outlook({**self.production, "month_to_date": 900000.0}, date(2026, 12, 20))
+		self.assertEqual(outlook["remaining"], 0.0)
+		self.assertEqual(outlook["needed_per_day"], 0.0)
+
+	def test_last_day_has_no_rate(self):
+		outlook = dashboard.month_outlook(self.production, date(2026, 12, 6))
+		self.assertEqual(outlook["days_left"], 0)
+		self.assertIsNone(outlook["needed_per_day"])
+
+	def test_missing_figures_give_nothing(self):
+		self.assertEqual(dashboard.month_outlook({}, date(2026, 12, 20)), {})
+		self.assertEqual(
+			dashboard.month_outlook({**self.production, "month_to_date": None}, date(2026, 12, 20)), {}
+		)
+
+
+class DownRowsTest(unittest.TestCase):
+	now = datetime(2026, 12, 14, 12, 0)
+
+	def test_longest_first_with_hours_and_flag(self):
+		rows = dashboard.down_rows(
+			[
+				{
+					"asset_name": "TEST-ADT-1",
+					"asset_category": "ADT",
+					"breakdown_start_datetime": datetime(2026, 12, 14, 0, 0),
+				},
+				{
+					"asset_name": "TEST-EX-1",
+					"asset_category": "Excavator",
+					"breakdown_reason": "Hydraulic hose",
+					"breakdown_start_datetime": datetime(2026, 12, 10, 12, 0),
+				},
+				{"asset_name": "TEST-DZ-1", "asset_category": "Dozer", "breakdown_start_datetime": None},
+			],
+			self.now,
+		)
+		self.assertEqual([row["machine"] for row in rows], ["TEST-EX-1", "TEST-ADT-1"])
+		self.assertEqual(rows[0]["hours"], 96.0)
+		self.assertTrue(rows[0]["long"])
+		self.assertEqual(rows[0]["reason"], "Hydraulic hose")
+		self.assertEqual(rows[1]["hours"], 12.0)
+		self.assertFalse(rows[1]["long"])
+
+	def test_flag_starts_at_24_hours(self):
+		rows = dashboard.down_rows(
+			[{"asset_name": "TEST-ADT-2", "breakdown_start_datetime": datetime(2026, 12, 13, 12, 0)}],
+			self.now,
+		)
+		self.assertTrue(rows[0]["long"])
+
+	def test_future_start_counts_as_zero(self):
+		rows = dashboard.down_rows(
+			[{"asset_name": "TEST-ADT-3", "breakdown_start_datetime": datetime(2026, 12, 15, 0, 0)}], self.now
+		)
+		self.assertEqual(rows[0]["hours"], 0.0)
+
+
+class RiskRowsTest(unittest.TestCase):
+	def test_keeps_report_order_and_counts_levels(self):
+		rows = [
+			{
+				"asset": "TEST-1",
+				"machine_name": "Test One",
+				"category": "ADT",
+				"risk": "Critical",
+				"findings": "Coolant",
+			},
+			{"asset": "TEST-2", "category": "Dozer", "risk": "High", "findings": "Breakdowns"},
+			{"asset": "TEST-3", "category": "ADT", "risk": "Medium", "findings": "Idle"},
+		] + [{"asset": f"TEST-H{i}", "category": "ADT", "risk": "High"} for i in range(6)]
+		result = dashboard.risk_rows(rows)
+		self.assertEqual(result["critical"], 1)
+		self.assertEqual(result["high"], 7)
+		self.assertEqual(len(result["machines"]), dashboard.RISK_LIMIT)
+		self.assertEqual(
+			result["machines"][0],
+			{
+				"machine": "Test One",
+				"category": "ADT",
+				"risk": "Critical",
+				"findings": "Coolant",
+			},
+		)
+		self.assertEqual(result["machines"][1]["machine"], "TEST-2")
+		self.assertNotIn("TEST-3", [row["machine"] for row in result["machines"]])
+
+	def test_no_graded_machines(self):
+		self.assertEqual(dashboard.risk_rows([]), {"critical": 0, "high": 0, "machines": []})
+
+
+if __name__ == "__main__":
+	unittest.main()

@@ -4,7 +4,7 @@ from importlib import import_module
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate
+from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 
 from engineering.engineering.doctype.site_dashboard_settings.site_dashboard_settings import (
     SETTINGS,
@@ -18,6 +18,12 @@ DIESEL_SHEET = "Daily Diesel Sheet"
 INCIDENT = "Incident Report"
 AU_REPORT = "Availability and Utilisation Engine (24)"
 DEFAULT_SITE = "Klipfontein"
+BREAKDOWNS = "Plant Breakdown or Maintenance"
+TOP_RISK = "Top Risk Machines"
+RISK_CACHE_SECONDS = 15 * 60
+DOWN_FLAG_HOURS = 24
+DOWN_LIMIT = 8
+RISK_LIMIT = 5
 
 
 def can_read(doctype):
@@ -45,7 +51,7 @@ def production_metrics(site, start, end):
             DAILY_SUMMARY,
             filters={"site": site, "report_date": ["between", [start, end]], "source_hour_count": [">", 0]},
             fields=["report_date", "daily_bcm", "daily_target", "actual_hourly_rate",
-                    "monthly_target_bcm", "forecast_bcm", "source_data_missing"],
+                    "monthly_target_bcm", "forecast_bcm", "production_to_date", "source_data_missing"],
             order_by="report_date desc, name desc",
             limit=1,
         )
@@ -57,7 +63,8 @@ def production_metrics(site, start, end):
             "variance": actual - target if actual is not None and target is not None else None,
             "achievement": 100 * actual / target if actual is not None and target else None,
             "bcm_per_hour": row["actual_hourly_rate"], "month_target": row["monthly_target_bcm"],
-            "month_forecast": row["forecast_bcm"], "partial": bool(row["source_data_missing"]),
+            "month_forecast": row["forecast_bcm"], "month_to_date": row["production_to_date"],
+            "partial": bool(row["source_data_missing"]),
         }
 
     plan = covering_plan(site, end) if start <= end else None
@@ -129,7 +136,8 @@ def engineering_metrics(site, start, end):
     })
     rows, _warnings = engine.build_rows(filters, *engine.read_sources(filters))
     fleets = {row["fleet_number"] for row in rows if row.get("is_atomic") and row.get("fleet_number")}
-    metrics = {"availability_target": engine.TARGETS["Industry Formula"][0]}
+    availability_target, utilisation_target = engine.TARGETS["Industry Formula"]
+    metrics = {"availability_target": availability_target, "utilisation_target": utilisation_target}
     for row in rows:
         if row.get("is_total_row"):
             if fleets:
@@ -208,6 +216,85 @@ def diesel_issued(site, start, end):
     return sum(flt(row["litres_issued"]) for row in rows) if rows else None
 
 
+def month_outlook(production, period_end):
+    """Month to date against the month target, and the BCM a day still needed by the period end."""
+    target, to_date, day = production.get("month_target"), production.get("month_to_date"), production.get("date")
+    if target is None or to_date is None or not day:
+        return {}
+    days_left = (period_end - day).days
+    remaining = max(0.0, target - to_date)
+    return {
+        "date": day, "month_to_date": to_date, "month_target": target, "forecast": production.get("month_forecast"),
+        "achievement": to_date / target if target else None, "remaining": remaining, "days_left": days_left,
+        "needed_per_day": remaining / days_left if days_left > 0 else None, "daily_target": production.get("target"),
+    }
+
+
+def down_rows(records, now):
+    """Open breakdowns, longest first, with the hours down and whether that passes DOWN_FLAG_HOURS."""
+    rows = []
+    for record in records:
+        started = record.get("breakdown_start_datetime")
+        if not started:
+            continue
+        hours = max(0.0, (now - started).total_seconds() / 3600)
+        rows.append({
+            "machine": record.get("asset_name"), "category": record.get("asset_category"),
+            "reason": record.get("breakdown_reason"), "since": started, "hours": hours,
+            "long": hours >= DOWN_FLAG_HOURS,
+        })
+    rows.sort(key=lambda row: (-row["hours"], row["machine"] or ""))
+    return rows
+
+
+def risk_rows(rows):
+    """The Top Risk Machines rows (already graded and ordered) cut to what the board shows."""
+    graded = [row for row in rows if row.get("risk") in ("Critical", "High")]
+    return {
+        "critical": sum(row["risk"] == "Critical" for row in graded),
+        "high": sum(row["risk"] == "High" for row in graded),
+        "machines": [
+            {"machine": row.get("machine_name") or row.get("asset"), "category": row.get("category"),
+             "risk": row["risk"], "findings": row.get("findings")}
+            for row in graded[:RISK_LIMIT]
+        ],
+    }
+
+
+def machines_down(site):
+    if not can_read(BREAKDOWNS):
+        return None
+    records = frappe.get_list(
+        BREAKDOWNS,
+        filters={"location": site, "docstatus": ["<", 2], "resolved_datetime": ["is", "not set"],
+                 "breakdown_start_datetime": ["is", "set"]},
+        fields=["asset_name", "asset_category", "breakdown_reason", "breakdown_start_datetime"],
+        limit_page_length=0,
+    )
+    for record in records:
+        record["breakdown_start_datetime"] = get_datetime(record["breakdown_start_datetime"])
+    rows = down_rows(records, now_datetime())
+    return {"count": len(rows), "long": sum(row["long"] for row in rows), "machines": rows[:DOWN_LIMIT]}
+
+
+def top_risk(site):
+    """Top Risk Machines' own grading (Machine Report severities), cached per site for RISK_CACHE_SECONDS."""
+    if not frappe.db.exists("Report", TOP_RISK) or not frappe.get_doc("Report", TOP_RISK).is_permitted():
+        return None
+    key = f"engineering:site_dashboard:top_risk:{site}"
+    result = frappe.cache.get_value(key)
+    if result is None:
+        module = import_module("engineering.engineering.report.top_risk_machines.top_risk_machines")
+        try:
+            rows = module.execute({"site": site})[1]
+        except frappe.PermissionError:
+            frappe.clear_last_message()
+            return None
+        result = risk_rows(rows)
+        frappe.cache.set_value(key, result, expires_in_sec=RISK_CACHE_SECONDS)
+    return result
+
+
 @frappe.whitelist()
 def get_dashboard_data():
     settings = frappe.get_single(SETTINGS)
@@ -242,5 +329,8 @@ def get_dashboard_data():
         engineering=engineering_metrics(settings.site, start, cutoff),
         safety=safety_metrics(settings.site, start, cutoff),
         diesel_issued=diesel_issued(settings.site, start, cutoff),
+        month_outlook=month_outlook(production, end),
+        machines_down=machines_down(settings.site),
+        top_risk=top_risk(settings.site),
     )
     return result
