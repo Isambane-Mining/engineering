@@ -52,17 +52,17 @@ test("page script registers its hooks", () => {
 	assert.equal(typeof page.on_page_show, "function");
 });
 
-test("overview uses Frappe summary cards, cards and tables", () => {
+test("overview uses the eng-board components", () => {
 	const html = loadPage().markup.overview(data);
-	assert.match(html, /class="report-summary"/);
-	assert.match(html, /class="summary-item"/);
-	assert.match(html, /class="frappe-card"/);
-	assert.match(html, /class="table table-bordered"/);
-	assert.match(html, /summary-value red">2</, "incidents are red");
-	assert.match(html, /summary-value red">-1\D?000 BCM/, "negative variance is red");
-	assert.match(html, /text-danger">80%/, "excavators below target");
-	assert.match(html, /text-success">90%/, "dozers above target");
-	assert.match(html, /summary-value text-muted">—/, "missing figures are muted");
+	assert.match(html, /class="eng-panel"/);
+	assert.match(html, /class="eng-stat-grid eng-stat-grid--4"/);
+	assert.match(html, /eng-stat eng-stat--lg eng-stat--bad"><dt>Incidents in period<\/dt><dd>2</);
+	assert.match(html, /eng-stat--sm eng-stat--bad"><dt>Daily variance<\/dt><dd>-1\D?000 <small>BCM/);
+	assert.match(html, /eng-stat--plain eng-stat--bad"><dt>Availability<\/dt><dd>80%/, "excavators below target");
+	assert.match(html, /eng-stat--plain eng-stat--good"><dt>Availability<\/dt><dd>90%/, "dozers above target");
+	assert.match(html, /eng-stat eng-stat--muted"><dt>Scratch-free days<\/dt><dd>—</, "missing figures are muted");
+	assert.match(html, /class="eng-meter eng-meter--bad" max="100" value="90"/);
+	assert.match(html, /eng-panel eng-panel--accent/);
 });
 
 test("values are escaped", () => {
@@ -72,33 +72,28 @@ test("values are escaped", () => {
 	assert.doesNotMatch(page.markup.briefing(data), /EX<01>/);
 });
 
-test("briefing flags fleet groups below target and lists breakdowns", () => {
+test("briefing flags fleet groups below target and draws the trend", () => {
 	const html = loadPage().markup.briefing(data);
-	assert.match(html, /summary-value red">1 of 2</);
-	assert.match(html, /summary-value red">-5 pp</);
-	assert.match(html, /summary-value green">\+5 pp</);
-	assert.match(html, /data-trend-chart/);
-	assert.match(html, /\* partial snapshot/);
+	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Fleet groups below availability target<\/dt><dd>1 of 2</);
+	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Excavators<\/dt><dd>-5 pp</);
+	assert.match(html, /eng-stat--flag eng-stat--good"><dt>Dozers<\/dt><dd>\+5 pp</);
+	assert.equal((html.match(/<li title=/g) || []).length, 2, "one column per day");
+	assert.match(html, /eng-meter eng-meter--partial/);
+	assert.match(html, /eng-meter eng-meter--target/);
+	assert.match(html, /class="eng-rank-list"/);
 });
 
-test("trend chart config marks partial days", () => {
-	const config = loadPage().markup.trendChart(data.production_trend);
-	assert.equal(config.type, "bar");
-	assert.equal(config.data.labels.length, 2);
-	assert.ok(config.data.labels[1].endsWith(" *"));
-	assert.ok(!config.data.labels[0].endsWith(" *"));
-	assert.deepEqual(config.data.datasets[0].values, [9500, 9000]);
-	assert.deepEqual(config.data.datasets[1].values, [10000, 10000]);
-});
-
-test("no inline styles, own colours or old classes", () => {
+test("no inline styles or old classes; components live in engineering.css", () => {
 	const page = loadPage();
 	const source = fs.readFileSync(script, "utf8");
 	assert.doesNotMatch(source, /style=|\.css\(|\.style\./);
-	assert.doesNotMatch(source, /site-dashboard__/);
+	assert.doesNotMatch(source, /class="site-dashboard/);
 	for (const html of [page.markup.overview(data), page.markup.briefing(data)]) {
 		assert.doesNotMatch(html, /style=/);
 	}
-	const block = fs.readFileSync(css, "utf8").split("/* Engineering Desk: Site dashboard */")[1].split("/* Machine Report")[0];
-	assert.doesNotMatch(block, /#[0-9a-f]{3,6}\b|gradient|!important|--board-/i);
+	const sheet = fs.readFileSync(css, "utf8");
+	for (const name of ["eng-board", "eng-board--dark", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-rank-list"]) {
+		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
+	}
+	assert.doesNotMatch(sheet, /\.site-dashboard/);
 });
