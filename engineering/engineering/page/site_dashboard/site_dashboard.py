@@ -17,7 +17,6 @@ DAILY_SUMMARY = "Daily Production Summary"
 DIESEL_SHEET = "Daily Diesel Sheet"
 INCIDENT = "Incident Report"
 AU_REPORT = "Availability and Utilisation Engine (24)"
-DEFAULT_SITE = "Klipfontein"
 BREAKDOWNS = "Plant Breakdown or Maintenance"
 TOP_RISK = "Top Risk Machines"
 RISK_CACHE_SECONDS = 15 * 60
@@ -322,8 +321,6 @@ def top_risk(site):
 @frappe.whitelist()
 def get_dashboard_data():
     settings = frappe.get_single(SETTINGS)
-    if not settings.site and frappe.db.exists("Location", DEFAULT_SITE):
-        settings.site = DEFAULT_SITE
     can_edit = frappe.has_permission(SETTINGS, "write")
     if not settings.site:
         return {"can_edit": can_edit, "message": _("Select a site in Site Dashboard Settings to get started.")}

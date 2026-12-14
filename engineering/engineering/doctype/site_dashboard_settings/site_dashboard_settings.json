@@ -9,7 +9,7 @@
   "announcement_section", "announcement_title", "announcement_message"
  ],
  "fields": [
-  {"fieldname": "site", "fieldtype": "Link", "label": "Site", "options": "Location", "reqd": 1, "default": "Klipfontein"},
+  {"fieldname": "site", "fieldtype": "Link", "label": "Site", "options": "Location", "reqd": 1},
   {"fieldname": "mpp_period", "fieldtype": "HTML", "label": "Current MPP period"},
   {"fieldname": "override_dates", "fieldtype": "Check", "label": "Override reporting dates", "default": "0"},
   {"fieldname": "from_date", "fieldtype": "Date", "label": "From Date", "depends_on": "override_dates", "mandatory_depends_on": "override_dates"},
