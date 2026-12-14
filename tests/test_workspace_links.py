@@ -7,8 +7,11 @@ import json
 import unittest
 from pathlib import Path
 
-WORKSPACE_DIR = Path(__file__).resolve().parents[1] / "engineering" / "engineering" / "workspace"
+MODULE_DIR = Path(__file__).resolve().parents[1] / "engineering" / "engineering"
+WORKSPACE_DIR = MODULE_DIR / "workspace"
 WORKSPACES = ["engineering", "fleet_management"]
+# v16 imports the module sidebar from here; the app-level workspace_sidebar/ folder is ignored
+SIDEBAR_FILE = MODULE_DIR / "sidebar" / "engineering" / "engineering.json"
 
 
 def load(name):
@@ -87,6 +90,32 @@ class TestWorkspaceLinks(unittest.TestCase):
 				):
 					with self.subTest(workspace=name, link=entry["label"]):
 						self.assertTrue(entry["label"].endswith(" (Capture)"))
+
+
+class TestSidebar(unittest.TestCase):
+	def setUp(self):
+		self.items = json.loads(SIDEBAR_FILE.read_text())["items"]
+
+	def test_page_items_point_at_app_pages(self):
+		pages = {
+			json.loads(p.read_text())["name"]
+			for p in (MODULE_DIR / "page").glob("*/*.json")
+			if p.parent.name == p.stem
+		}
+		for item in self.items:
+			if item["link_type"] == "Page":
+				with self.subTest(item=item["label"]):
+					self.assertIn(item["link_to"], pages)
+
+	def test_dashboards_are_in_the_sidebar(self):
+		targets = {item["link_to"] for item in self.items}
+		for page in (
+			"site-dashboard",
+			"daily-availability-and-utilization-dashboard",
+			"daily-availability-dashboard",
+		):
+			with self.subTest(page=page):
+				self.assertIn(page, targets)
 
 
 if __name__ == "__main__":
