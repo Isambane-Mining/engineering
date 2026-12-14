@@ -36,7 +36,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Fleet Card Transaction",
+   "label": "Fleet Card Transaction (Capture)",
    "link_count": 0,
    "link_to": "Fleet Card Transaction",
    "link_type": "DocType",
@@ -57,7 +57,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Fleet Management",
-   "link_count": 6,
+   "link_count": 7,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -65,7 +65,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Vehicle Allocation",
+   "label": "Vehicle Allocation (Capture)",
    "link_count": 0,
    "link_to": "Vehicle Allocation",
    "link_type": "DocType",
@@ -75,7 +75,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Vehicle Licence",
+   "label": "Vehicle Licence (Capture)",
    "link_count": 0,
    "link_to": "Vehicle Licence",
    "link_type": "DocType",
@@ -122,9 +122,19 @@
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Travel Log Sheet (Capture)",
+   "link_count": 0,
+   "link_to": "Travel Log Sheet",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
   }
  ],
- "modified": "2026-10-07 12:09:25.392602",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Fleet Management",
