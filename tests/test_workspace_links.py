@@ -46,6 +46,15 @@ class TestWorkspaceLinks(unittest.TestCase):
 			with self.subTest(workspace=name):
 				self.assertEqual(placed, set(cards(doc)))
 
+	def test_engineering_cards_shortest_first(self):
+		# cards sit in pairs, shortest at the top, so left and right stay about the same length
+		doc = load("engineering")
+		sizes = {label: count for label, (count, _links) in cards(doc).items()}
+		blocks = [b["data"] for b in json.loads(doc["content"]) if b["type"] == "card"]
+		lengths = [sizes[b["card_name"]] for b in blocks]
+		self.assertEqual(lengths, sorted(lengths))
+		self.assertTrue(all(b["col"] == 6 for b in blocks))
+
 	def test_every_shortcut_block_has_a_shortcut(self):
 		for name in WORKSPACES:
 			doc = load(name)
