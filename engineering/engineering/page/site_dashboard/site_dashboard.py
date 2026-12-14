@@ -17,6 +17,7 @@ DAILY_SUMMARY = "Daily Production Summary"
 DIESEL_SHEET = "Daily Diesel Sheet"
 INCIDENT = "Incident Report"
 AU_REPORT = "Availability and Utilisation Engine (24)"
+DEFAULT_SITE = "Klipfontein"
 
 
 def can_read(doctype):
@@ -210,6 +211,8 @@ def diesel_issued(site, start, end):
 @frappe.whitelist()
 def get_dashboard_data():
     settings = frappe.get_single(SETTINGS)
+    if not settings.site and frappe.db.exists("Location", DEFAULT_SITE):
+        settings.site = DEFAULT_SITE
     can_edit = frappe.has_permission(SETTINGS, "write")
     if not settings.site:
         return {"can_edit": can_edit, "message": _("Select a site in Site Dashboard Settings to get started.")}
