@@ -3756,6 +3756,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-note / .eng-empty      muted text / empty message box
      .eng-note--line             note cut to one line with an ellipsis
      .eng-text--good/--warn/--bad/--muted   colour for a bit of text
+     .es-badge[data-theme="red"] inside the board uses the board's bad colours,
+                                 so red pills match the red flag tiles
      .eng-board-footer           last line
    ========================================================= */
 
@@ -4246,6 +4248,12 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 .eng-rank-list__item strong {
     color: var(--eng-ink);
     font-size: 0.91rem;
+}
+
+/* Frappe badge: red pills in the board's own bad colours (same as .eng-stat--flag.eng-stat--bad) */
+.eng-board .es-badge[data-theme="red"] {
+    --c-fill: var(--eng-bad-bg);
+    --c-fg: var(--eng-bad);
 }
 
 /* Text */
