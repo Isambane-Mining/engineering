@@ -3755,17 +3755,17 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
    ========================================================= */
 
 .eng-board {
-    --eng-bg: var(--bg-color, #f8f8f8);
-    --eng-panel: var(--card-bg, #fff);
-    --eng-card: var(--subtle-fg, #f3f3f3);
-    --eng-edge: var(--border-color, #ededed);
-    --eng-ink: var(--text-color, #171717);
-    --eng-muted: var(--text-muted, #7c7c7c);
+    --eng-bg: var(--bg-color);
+    --eng-panel: var(--card-bg);
+    --eng-card: var(--subtle-fg);
+    --eng-edge: var(--border-color);
+    --eng-ink: var(--text-color);
+    --eng-muted: var(--text-muted);
     --eng-accent: var(--btn-primary, var(--primary-color));
-    --eng-highlight: var(--yellow-500, #e0a800);
-    --eng-good: var(--green-500, #278f5e);
-    --eng-bad: var(--red-500, #cc2929);
-    --eng-neutral: var(--gray-400, #bbb);
+    --eng-highlight: var(--yellow-500);
+    --eng-good: var(--green-500);
+    --eng-bad: var(--red-500);
+    --eng-neutral: var(--gray-400);
     --eng-bad-bg: var(--bg-red);
     --eng-gap: 12px;
     --eng-radius: 10px;

@@ -96,4 +96,6 @@ test("no inline styles or old classes; components live in engineering.css", () =
 		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
 	}
 	assert.doesNotMatch(sheet, /\.site-dashboard/);
+	const board = sheet.split("Engineering board")[1].split("/* Machine Report")[0];
+	assert.doesNotMatch(board, /#[0-9a-f]{3,6}\b|rgba?\(|hsla?\(/i, "colours come from Frappe variables only");
 });
