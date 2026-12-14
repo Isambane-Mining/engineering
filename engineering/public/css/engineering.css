@@ -4030,9 +4030,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     .site-dashboard__safety dd, .site-dashboard__production-key dd, .site-dashboard__signals dd { font-size: 1.65rem; }
     .site-dashboard__bars { height: 110px; }
     .site-dashboard__footer { padding-block: 5px; }
-/* Machine Report and Top Risk Machines: centre the report table */
+/* Machine Report, Top Risk Machines and Machine Map: centre the report table */
 body[data-route="query-report/Machine Report"] .report-wrapper .datatable,
-body[data-route="query-report/Top Risk Machines"] .report-wrapper .datatable {
+body[data-route="query-report/Top Risk Machines"] .report-wrapper .datatable,
+body[data-route="query-report/Machine Map"] .report-wrapper .datatable {
     width: fit-content;
     max-width: 100%;
     margin-inline: auto;

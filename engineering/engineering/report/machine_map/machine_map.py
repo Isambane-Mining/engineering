@@ -103,7 +103,7 @@ def machine_query(doctype, txt, searchfield, start, page_len, filters):
 def get_columns():
 	return [
 		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Link", "options": "Asset", "width": 120},
-		{"fieldname": "time", "label": _("Time"), "fieldtype": "Datetime", "width": 170},
+		{"fieldname": "time", "label": _("Time"), "fieldtype": "Datetime", "width": 178},
 		{"fieldname": "latitude", "label": _("Latitude"), "fieldtype": "Float", "precision": 6, "width": 120},
 		{
 			"fieldname": "longitude",
