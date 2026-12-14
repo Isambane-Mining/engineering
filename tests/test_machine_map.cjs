@@ -66,7 +66,7 @@ function loadReport({ siteView = [], sites = [] } = {}) {
 	const $ = (html) => ({ insertBefore: () => [{ html }] });
 	const source = fs.readFileSync("engineering/engineering/report/machine_map/machine_map.js", "utf8");
 	vm.runInNewContext(source, { frappe, __: (text) => text, $, L: fakeLeaflet(drawn) });
-	return { definition: frappe.query_reports["Machine Map"], drawn, required, calls };
+	return { definition: frappe.query_reports["Machine Map"], drawn, required, calls, frappe };
 }
 
 // Arrays made inside the vm have another Array prototype; compare plain copies.
@@ -141,4 +141,14 @@ test("the Site filter offers only the sites the server can locate", async () => 
 	await definition.onload();
 	assert.deepEqual(plain(calls), [{ method: "located_sites" }]);
 	assert.deepEqual(plain(site.get_query()), { filters: { name: ["in", ["Test Site"]] } });
+});
+
+test("the Machine filter searches only the site's machines with a position", () => {
+	const { definition, frappe } = loadReport();
+	frappe.query_report = { get_filter_value: (name) => (name === "site" ? "Test Site" : null) };
+	const machine = definition.filters.find((f) => f.fieldname === "asset");
+	assert.deepEqual(plain(machine.get_query()), {
+		query: "engineering.engineering.report.machine_map.machine_map.machine_query",
+		filters: { site: "Test Site" },
+	});
 });

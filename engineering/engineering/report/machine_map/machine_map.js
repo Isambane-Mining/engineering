@@ -68,8 +68,10 @@
 				label: __("Machine"),
 				fieldtype: "Link",
 				options: "Asset",
+				// Only the site's machines with a Bell position (machine_query).
 				get_query: () => ({
-					filters: { docstatus: 1, location: frappe.query_report.get_filter_value("site") },
+					query: `${METHOD}.machine_query`,
+					filters: { site: frappe.query_report.get_filter_value("site") },
 				}),
 			},
 			{

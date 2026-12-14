@@ -72,6 +72,34 @@ def located_sites():
 	return located(locations, with_machines)
 
 
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def machine_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Machine filter search: the site's machines that have a Bell position."""
+	if not frappe.get_cached_doc("Report", "Machine Map").is_permitted():
+		frappe.throw(_("Not permitted."), frappe.PermissionError)
+	site = (filters or {}).get("site")
+	if not site:
+		return []
+	report.check_access("Location", site)
+	return frappe.db.sql(
+		"""
+		SELECT a.name, a.asset_name
+		FROM `tabAsset` a
+		WHERE a.docstatus = 1 AND a.location = %(site)s
+			AND (a.name LIKE %(txt)s OR a.asset_name LIKE %(txt)s)
+			AND EXISTS (
+				SELECT 1 FROM `tabBell Results` b
+				WHERE b.asset = a.name AND ABS(b.latitude) < 90 AND ABS(b.longitude) < 180
+					AND NOT (b.latitude = 0 AND b.longitude = 0)
+			)
+		ORDER BY a.name
+		LIMIT %(start)s, %(page_len)s
+		""",
+		{"site": site, "txt": f"%{txt}%", "start": start, "page_len": page_len},
+	)
+
+
 def get_columns():
 	return [
 		{"fieldname": "asset", "label": _("Machine"), "fieldtype": "Link", "options": "Asset", "width": 120},

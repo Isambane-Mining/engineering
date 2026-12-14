@@ -26,6 +26,7 @@ stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
 stand_in.whitelist = lambda **kwargs: lambda fn: fn
+stand_in.validate_and_sanitize_search_inputs = lambda fn: fn
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-14"
 stand_in_utils.get_system_timezone = lambda: "Africa/Johannesburg"
