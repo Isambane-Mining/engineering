@@ -3731,6 +3731,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     gap: var(--padding-md);
 }
 
+.site-dashboard {
+    padding: var(--padding-md);
+}
+
 .site-dashboard:fullscreen {
     align-content: start;
     overflow: auto;

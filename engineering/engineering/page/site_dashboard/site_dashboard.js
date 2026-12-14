@@ -178,7 +178,7 @@
                 <span class="text-muted small">${t("Next view in")} <strong data-countdown role="timer">30:00</strong></span>
             </div>
             <div data-content aria-busy="true"><p class="text-muted" role="status">${t("Loading site performance…")}</p></div>
-            <p class="text-muted small site-dashboard-footer">${t("Safety first · Zero harm · Every tonne counts")}
+            <p class="text-muted small" data-footer hidden>${t("Safety first · Zero harm · Every tonne counts")}
                 · ${t("— means no available figure")}</p>
         </div>`).appendTo(page.main)[0];
         const content = board.querySelector("[data-content]");
@@ -186,6 +186,7 @@
         const switches = [...board.querySelectorAll("[data-view]")];
         const countdown = board.querySelector("[data-countdown]");
         const fullscreen = board.querySelector("[data-fullscreen]");
+        const footer = board.querySelector("[data-footer]");
         let active = 0;
         let deadline = 0;
         let refreshAt = 0;
@@ -252,8 +253,12 @@
             chart = null;
             if (data.message) {
                 controls.hidden = true;
+                footer.hidden = true;
                 const actions = data.can_edit
-                    ? [{ label: __("Open Site Dashboard Settings"), href: "/app/site-dashboard-settings" }] : [];
+                    ? [{
+                        label: __("Open Site Dashboard Settings"), variant: "subtle",
+                        onclick: () => frappe.set_route("Form", "Site Dashboard Settings"),
+                    }] : [];
                 content.replaceChildren(frappe.ui.empty_state({
                     icon: "settings", title: __("Site dashboard"), description: data.message, actions,
                 })[0]);
@@ -261,6 +266,7 @@
             }
             if (controls.hidden) deadline = Date.now() + rotationMs;
             controls.hidden = false;
+            footer.hidden = false;
             trend = data.production_trend ?? [];
             content.innerHTML = `<section class="site-dashboard-view" data-slide>${overview(data)}</section>
                 <section class="site-dashboard-view" data-slide hidden>${briefing(data)}</section>`;
