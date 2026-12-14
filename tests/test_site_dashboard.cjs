@@ -9,8 +9,10 @@ const script = path.join(__dirname, "../engineering/engineering/page/site_dashbo
 const css = path.join(__dirname, "../engineering/public/css/engineering.css");
 
 function loadPage() {
+	const badge = { html: ({ label, theme, size }) => `<span class="es-badge" data-theme="${theme}" data-size="${size}">${frappe.utils.escape_html(label)}</span>` };
 	const frappe = {
 		pages: { "site-dashboard": {} },
+		ui: { badge },
 		datetime: { str_to_user: (value) => `user:${value}` },
 		utils: {
 			escape_html: (text) =>
@@ -116,17 +118,17 @@ test("fleet status shows utilisation against target, machines down, risk and mon
 	assert.match(html, /9 open breakdowns · 7 down for 72 h or more · 7 more not shown/);
 	assert.match(html, /<span class="indicator red"><strong>TEST&lt;9&gt;<\/strong>\s+&nbsp;ADT<\/span>/);
 	assert.match(html, /<span class="indicator yellow"><strong>TEST-2<\/strong>/);
-	assert.match(html, /class="eng-text--warn">30 h</);
+	assert.match(html, /data-theme="amber" data-size="lg">30 h</);
 	assert.match(html, /eng-note--line" title="Hose">Hose</, "first line of the reason only");
 	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its second line");
-	assert.match(html, /class="eng-text--bad">4 days</);
+	assert.match(html, /data-theme="red" data-size="lg">4 days</);
 	assert.match(html, /1 critical · 3 high/);
-	assert.match(html, /eng-text--bad">Critical</);
-	assert.match(html, /eng-text--warn">High</);
+	assert.match(html, /data-theme="red" data-size="lg">Critical</);
+	assert.match(html, /data-theme="amber" data-size="lg">High</);
 	assert.match(html, /<span class="indicator red"><strong>TEST-R2<\/strong>/, "dot uses the Machine Report colour");
 	assert.match(html, /eng-note eng-note--line" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;</);
 	const lists = html.match(/<ol class="eng-rank-list">[\s\S]*?<\/ol>/g);
-	const shape = (list) => list.replace(/>[^<]*</g, "><").replace(/class="eng-text--\w+"/g, "").replace(/title="[^"]*"/g, "");
+	const shape = (list) => list.replace(/>[^<]*</g, "><").replace(/data-theme="\w+"/g, "").replace(/title="[^"]*"/g, "");
 	assert.equal(lists.length, 2);
 	assert.equal(shape(lists[0]).split("<li>")[1], shape(lists[1]).split("<li>")[1], "down and risk rows have the same structure");
 	assert.equal((html.match(/<h4>[^<]+<\/h4><div class="eng-stat-grid eng-stat-grid--2">/g) || []).length, 3,
