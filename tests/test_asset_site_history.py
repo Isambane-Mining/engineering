@@ -50,6 +50,12 @@ class TimelineTests(unittest.TestCase):
 		timeline = history.site_timeline([*MOVES, (datetime(2026, 12, 12), "Site B", None)], "Site B")
 		self.assertEqual(history.site_at(timeline, datetime(2026, 12, 13)), "Site B")
 
+	def test_moves_dated_in_the_future_are_ignored(self):
+		# a receipt mistyped as 2031 forces later transfers to 2031 too; use the current site
+		moves = [(datetime(2031, 8, 16), None, "Site A"), (datetime(2031, 8, 16, 14), "Site A", "Site B")]
+		timeline = history.site_timeline(moves, "Site B", now=datetime(2026, 12, 15))
+		self.assertEqual(history.site_at(timeline, datetime(2026, 12, 1)), "Site B")
+
 	def test_moves_in_any_order(self):
 		timeline = history.site_timeline(list(reversed(MOVES)), "Site B")
 		self.assertEqual(history.site_at(timeline, datetime(2026, 12, 10)), "Site A")

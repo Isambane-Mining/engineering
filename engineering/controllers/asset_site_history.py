@@ -18,15 +18,16 @@ SHIFT_STARTS = {
 }
 
 
-def site_timeline(movements, current_location):
+def site_timeline(movements, current_location, now=None):
 	"""Return [(from datetime or None, site)] in time order.
 
 	movements: [(moved_at, source_location, target_location)] for one machine, any order.
-	Moves without a target site (e.g. issued to an employee) are ignored. The site after
-	the last move is the machine's current location, so the timeline always ends where
-	the Asset says the machine is now.
+	Moves without a target site (e.g. issued to an employee) are ignored, and so are moves
+	dated after `now` (mistyped dates such as 2031). The site after the last move is the
+	machine's current location, so the timeline always ends where the Asset says the
+	machine is now.
 	"""
-	moves = sorted((m for m in movements if m[2]), key=lambda m: m[0])
+	moves = sorted((m for m in movements if m[2] and (now is None or m[0] <= now)), key=lambda m: m[0])
 	if not moves:
 		return [(None, current_location)]
 	_first_at, first_source, first_target = moves[0]
@@ -115,7 +116,8 @@ def get_timelines(asset_rows):
 	by_asset = {}
 	for asset, moved_at, source, target in movements:
 		by_asset.setdefault(asset, []).append((moved_at, source, target))
-	return {a.name: site_timeline(by_asset.get(a.name, []), a.location) for a in asset_rows}
+	now = frappe.utils.now_datetime()
+	return {a.name: site_timeline(by_asset.get(a.name, []), a.location, now) for a in asset_rows}
 
 
 def get_visiting_assets(locations, from_date, to_date):
@@ -131,6 +133,7 @@ def get_visiting_assets(locations, from_date, to_date):
 		FROM `tabAsset Movement Item` item
 		JOIN `tabAsset Movement` movement ON movement.name = item.parent
 		WHERE movement.docstatus = 1
+			AND movement.transaction_date <= NOW()
 			AND (
 				(item.target_location IN %(locations)s AND movement.transaction_date < %(end)s)
 				OR (item.source_location IN %(locations)s AND movement.transaction_date > %(start)s)
