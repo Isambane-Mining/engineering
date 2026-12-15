@@ -13,8 +13,8 @@
     // Below target by no more than the margin is amber, further below is red.
     const availabilityMargin = 0.05;
     const productionMargin = 0.1;
-    const findingLength = 26;
-    const findingChipCount = 2;
+    const findingLength = 48;
+    const findingChipCount = 1;
     const escape = (value) => frappe.utils.escape_html(String(value ?? ""));
     const t = (label, args) => escape(__(label, args));
     const date = (value) => value ? frappe.datetime.str_to_user(value) : dash;
@@ -285,7 +285,7 @@
         return panel("Machines down now", `<ol class="eng-rank-list eng-rank-list--down">${items.join("")}</ol>`, { aside, glyph });
     }
 
-    // The first findings as short chips (full text in the tooltip), then "+n" for the rest. The report already
+    // The top finding as a chip (full text in the tooltip), then "+n" for the rest. The report already
     // cuts the list with a last "+n more", which is added to the count.
     function findingChips(findings) {
         const parts = (findings ?? "").split(" · ").map((part) => part.trim()).filter(Boolean);

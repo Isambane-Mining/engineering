@@ -174,18 +174,18 @@ test("fleet status: graded cards, down and risk lists with pills, bars and chips
 	assert.doesNotMatch(html, /style=/);
 });
 
-test("risk findings: the first two as short chips, then +n for the rest", () => {
+test("risk findings: only the top one, then +n for the rest", () => {
 	const long = "Engine Oil Pressure Very Low: Engine Oil Pressure Data Valid";
 	const machine = (findings) => ({ ...fleetData, top_risk: { ...fleetData.top_risk,
 		machines: [{ ...fleetData.top_risk.machines[0], findings }] } });
 	const page = loadPage();
 	let html = page.markup.fleetStatus(machine(`${long} · Harsh braking · Breakdowns · +1 more`));
-	assert.match(html, new RegExp(`<span class="eng-chip" title="${long}">Engine Oil Pressure Very…</span>`));
-	assert.match(html, /title="Harsh braking">Harsh braking<\/span><span class="eng-chip eng-chip--more">\+2<\/span><\/span>/,
-		"one named finding left over plus the report's +1 more");
-	assert.doesNotMatch(html, /title="Breakdowns"/);
+	assert.match(html, new RegExp(`<span class="eng-chip" title="${long}">Engine Oil Pressure Very Low: Engine Oil Pressu…</span><span class="eng-chip eng-chip--more">\\+3</span></span>`));
+	assert.doesNotMatch(html, /title="Harsh braking"/, "two named findings left over plus the report's +1 more: +3");
 	html = page.markup.fleetStatus(machine("Harsh braking · Breakdowns"));
-	assert.doesNotMatch(html, /eng-chip--more/, "two findings: no +n");
+	assert.match(html, /title="Harsh braking">Harsh braking<\/span><span class="eng-chip eng-chip--more">\+1</);
+	html = page.markup.fleetStatus(machine("Harsh braking"));
+	assert.doesNotMatch(html, /eng-chip--more/, "one finding: no +n");
 });
 
 test("fleet status without data says so", () => {
