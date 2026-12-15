@@ -3732,32 +3732,38 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
    .eng-board                    container (tokens below)
      .eng-board-header           title bar: __brand, __title, __meta, __tools
-     .eng-chip                   small outlined label
+     .eng-chip                   small outlined label; .eng-chips is a one-line row of them
      .eng-segmented              group of btn btn-xs; mark the active one btn-primary
      .eng-countdown              small label over a value
-     .eng-section-heading        h2 + muted meta on one line
      .eng-stack                  vertical stack with the board gap
      .eng-row (--2-1, --3-2)     two-column row, stacks below 880px
-     .eng-panel (--accent)       card with an h3 title
+     .eng-panel (--accent)       card; __head holds an .eng-icon, the h3 and __aside (pills, legend)
+     .eng-icon (--blue --violet --green --red --amber --gray)   Lucide icon in a tinted square
+     .eng-tone--<tone>           sets --eng-tone for what is inside: good, warn, bad, neutral, info,
+                                 or a fleet group: excavators, dozers, adts, other
+     .eng-swatch                 square in --eng-tone before the text (fleet group colour)
      .eng-stat-grid (--2..--5)   grid of .eng-stat
      .eng-stat                   <dt> label, <dd> value <small>unit</small>
        --lg --sm                 value size
-       --good --bad --muted      value colour
-       --flag                    coloured top border (good/bad)
+       --good --warn --bad --muted   value colour
+       --tint                    tile tinted in its tone (good, warn, bad, info)
        --plain                   no box
-     .eng-meter (--good --bad)   <progress> bar
-     .eng-columns                vertical bar chart: <ol> of <li> with
-                                 __value, __bars (<progress>), <time>
-     .eng-line-chart             line chart: <svg> with one __series <path> and
-                                 its __point dots per series (--actual --target
-                                 --partial); label it with an .eng-columns <ol>
-     .eng-legend                 __item with --actual --target --partial
-     .eng-rank-list              <ol> of label/value rows with a meter
+       --group                   fleet group card: top border in --eng-tone
+       --key-fill/-ahead/-target swatch keying an .eng-bar's parts
+     .eng-measure                label, value, pp gap and an .eng-bar on a grid
+     .eng-bar                    <svg> bar: __track, __ahead, __fill, __gap (2px after the fill
+                                 so its end shows), __target tick; colour from --eng-tone
+     .eng-month                  .eng-stat-grid key over a month .eng-bar
+     .eng-column-chart           <svg> of .eng-column (nested <svg>, --partial lighter) and
+                                 __target ticks; label it with an .eng-columns <ol>
+     .eng-columns                <ol> of <li> with __value and <time>
+     .eng-legend                 __item with --target --good --warn --bad --partial
+     .eng-rank-list              <ol> of rows: __item (label + pill), __line (bar, note or chips)
      .eng-note / .eng-empty      muted text / empty message box
      .eng-note--line             note cut to one line with an ellipsis
-     .eng-text--good/--warn/--bad/--muted   colour for a bit of text
+     .eng-text--good/--warn/--bad/--neutral/--muted   colour for a bit of text
      .es-badge[data-theme="red"] inside the board uses the board's bad colours,
-                                 so red pills match the red flag tiles
+                                 so red pills match the red tiles
      .eng-board-footer           last line
    ========================================================= */
 
@@ -3769,12 +3775,18 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     --eng-ink: var(--text-color);
     --eng-muted: var(--text-muted);
     --eng-accent: var(--btn-primary, var(--primary-color));
-    --eng-highlight: var(--yellow-500);
     --eng-good: var(--green-500);
+    --eng-warn: var(--amber-500);
     --eng-bad: var(--red-500);
-    --eng-warn: var(--orange-500);
+    --eng-info: var(--blue-500);
     --eng-neutral: var(--gray-400);
     --eng-bad-bg: var(--bg-red);
+    /* Fleet groups, checked for colour-blind separation in light and dark mode. */
+    --eng-excavators: var(--blue-500);
+    --eng-dozers: var(--pink-500);
+    --eng-adts: var(--violet-500);
+    --eng-surface: var(--eng-panel);
+    --eng-tone: var(--eng-neutral);
     --eng-gap: 12px;
     --eng-radius: 10px;
 
@@ -3787,6 +3799,15 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     border: 1px solid var(--eng-edge);
     border-radius: 15px;
     font-variant-numeric: tabular-nums;
+}
+
+/* Dark mode: one step lighter, so status text stays readable on the dark tinted tiles. */
+[data-theme="dark"] .eng-board {
+    --eng-good: var(--green-300);
+    --eng-warn: var(--amber-300);
+    --eng-bad: var(--red-300);
+    --eng-info: var(--blue-300);
+    --eng-adts: var(--violet-400);
 }
 
 .eng-board:fullscreen {
@@ -3812,6 +3833,55 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 .eng-board :is(button, a):focus-visible {
     outline: 2px solid var(--eng-accent);
     outline-offset: 3px;
+}
+
+/* Tones: what a bar, swatch or column inside is coloured with */
+.eng-tone--good {
+    --eng-tone: var(--eng-good);
+}
+
+.eng-tone--warn {
+    --eng-tone: var(--eng-warn);
+}
+
+.eng-tone--bad {
+    --eng-tone: var(--eng-bad);
+}
+
+.eng-tone--info {
+    --eng-tone: var(--eng-info);
+}
+
+.eng-tone--neutral,
+.eng-tone--other {
+    --eng-tone: var(--eng-neutral);
+}
+
+.eng-tone--excavators {
+    --eng-tone: var(--eng-excavators);
+}
+
+.eng-tone--dozers {
+    --eng-tone: var(--eng-dozers);
+}
+
+.eng-tone--adts {
+    --eng-tone: var(--eng-adts);
+}
+
+.eng-swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.eng-swatch::before {
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    content: "";
+    background: var(--eng-tone);
+    border-radius: 2px;
 }
 
 /* Header */
@@ -3877,6 +3947,22 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     font-weight: 600;
 }
 
+.eng-chips {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.eng-chips .eng-chip {
+    flex: none;
+    padding-block: 0;
+    color: var(--eng-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
 /* Toolbar buttons */
 .eng-toolbar {
     display: flex;
@@ -3909,20 +3995,6 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 }
 
 /* Layout */
-.eng-section-heading {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 6px 12px;
-}
-
-.eng-section-heading h2 {
-    font-size: clamp(1.2rem, 2vw, 1.85rem);
-    font-weight: 700;
-}
-
-.eng-section-heading p,
 .eng-note {
     color: var(--eng-muted);
     font-size: 0.82rem;
@@ -3964,6 +4036,22 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     border-top: 2px solid var(--eng-accent);
 }
 
+.eng-panel__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
+.eng-panel__aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-left: auto;
+}
+
 .eng-panel h3 {
     font-size: 1.02rem;
     font-weight: 700;
@@ -3975,12 +4063,59 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     overflow-wrap: anywhere;
 }
 
+/* Panel icon */
+.eng-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+}
+
+.eng-icon .icon {
+    stroke: currentColor;
+}
+
+.eng-icon--blue {
+    color: var(--blue-500);
+    background: var(--bg-blue);
+}
+
+.eng-icon--violet {
+    color: var(--violet-500);
+    background: var(--bg-violet);
+}
+
+.eng-icon--green {
+    color: var(--green-500);
+    background: var(--bg-green);
+}
+
+.eng-icon--red {
+    color: var(--red-500);
+    background: var(--bg-red);
+}
+
+.eng-icon--amber {
+    color: var(--amber-500);
+    background: var(--bg-amber);
+}
+
+.eng-icon--gray {
+    color: var(--eng-muted);
+    background: var(--bg-gray);
+}
+
 /* Stats */
 .eng-stat-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
     gap: 7px;
     min-width: 0;
+}
+
+.eng-stat-grid--1 {
+    grid-template-columns: minmax(0, 1fr);
 }
 
 .eng-stat-grid--2 {
@@ -4000,9 +4135,11 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 }
 
 .eng-stat {
+    --eng-surface: var(--eng-card);
+
     min-width: 0;
     padding: 8px 10px;
-    background: var(--eng-card);
+    background: var(--eng-surface);
     border: 1px solid var(--eng-edge);
     border-radius: 6px;
 }
@@ -4023,6 +4160,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-stat small {
     margin-left: 2px;
+    color: var(--eng-muted);
     font-size: 0.57em;
 }
 
@@ -4038,6 +4176,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     color: var(--eng-good);
 }
 
+.eng-stat--warn dd {
+    color: var(--eng-warn);
+}
+
 .eng-stat--bad dd {
     color: var(--eng-bad);
 }
@@ -4046,13 +4188,29 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     color: var(--eng-muted);
 }
 
-.eng-stat--flag {
-    border-top: 2px solid var(--eng-good);
+.eng-stat--tint {
+    border-color: transparent;
+    border-left: 4px solid var(--eng-tone);
 }
 
-.eng-stat--flag.eng-stat--bad {
-    background: var(--eng-bad-bg);
-    border-top-color: var(--eng-bad);
+.eng-stat--tint.eng-stat--good {
+    --eng-surface: var(--bg-green);
+    --eng-tone: var(--eng-good);
+}
+
+.eng-stat--tint.eng-stat--warn {
+    --eng-surface: var(--bg-amber);
+    --eng-tone: var(--eng-warn);
+}
+
+.eng-stat--tint.eng-stat--bad {
+    --eng-surface: var(--eng-bad-bg);
+    --eng-tone: var(--eng-bad);
+}
+
+.eng-stat--tint.eng-stat--info {
+    --eng-surface: var(--bg-blue);
+    --eng-tone: var(--eng-info);
 }
 
 .eng-stat--plain {
@@ -4061,90 +4219,176 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     border: 0;
 }
 
-/* Meter */
-.eng-meter {
-    --eng-meter-color: var(--eng-accent);
+.eng-stat--group {
+    display: grid;
+    gap: 6px;
+    border-top: 4px solid var(--eng-tone);
+}
 
-    appearance: none;
+/* Bar keys: a swatch before the label for each part of the bar below */
+.eng-stat:is(.eng-stat--key-fill, .eng-stat--key-ahead, .eng-stat--key-target) dt {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.eng-stat:is(.eng-stat--key-fill, .eng-stat--key-ahead, .eng-stat--key-target) dt::before {
+    width: 10px;
+    height: 10px;
+    content: "";
+    background: var(--eng-tone);
+    border-radius: 2px;
+}
+
+.eng-stat--key-ahead dt::before {
+    background: color-mix(in srgb, var(--eng-tone) 50%, var(--eng-surface));
+}
+
+.eng-stat.eng-stat--key-target dt::before {
+    width: 3px;
+    height: 13px;
+    background: var(--eng-ink);
+    border-radius: 1px;
+}
+
+/* Measure: label / value and pp gap / bar */
+.eng-measure {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0 8px;
+    min-width: 0;
+}
+
+.eng-measure__label {
+    grid-column: 1 / -1;
+    color: var(--eng-muted);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.eng-measure__value {
+    font-size: clamp(1.2rem, 2.1vw, 2.1rem);
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.eng-measure__gap {
+    overflow: hidden;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.eng-measure .eng-bar {
+    grid-column: 1 / -1;
+}
+
+/* Bar */
+.eng-bar {
     display: block;
     width: 100%;
-    height: 6px;
-    overflow: hidden;
-    background: var(--eng-edge);
-    border: 0;
-    border-radius: 5px;
+    overflow: visible;
 }
 
-.eng-meter::-webkit-progress-bar {
-    background: var(--eng-edge);
+.eng-bar__track {
+    fill: color-mix(in srgb, var(--eng-tone) 22%, var(--eng-surface));
 }
 
-.eng-meter::-webkit-progress-value {
-    background: var(--eng-meter-color);
+.eng-bar__ahead {
+    fill: color-mix(in srgb, var(--eng-tone) 50%, var(--eng-surface));
 }
 
-.eng-meter::-moz-progress-bar {
-    background: var(--eng-meter-color);
+.eng-bar__fill {
+    fill: var(--eng-tone);
 }
 
-.eng-meter--good {
-    --eng-meter-color: var(--eng-good);
+.eng-bar__gap {
+    fill: var(--eng-surface);
 }
 
-.eng-meter--bad {
-    --eng-meter-color: var(--eng-bad);
+.eng-bar__target {
+    stroke: var(--eng-ink);
+    stroke-width: 3px;
+    stroke-linecap: round;
 }
 
-.eng-meter--neutral {
-    --eng-meter-color: var(--eng-neutral);
+.eng-month {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
 }
 
 /* Column chart */
-.eng-chart-meta {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 12px;
-    color: var(--eng-muted);
-    font-size: 0.82rem;
-}
-
 .eng-legend {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 9px;
+    color: var(--eng-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
 }
 
 .eng-legend__item::before {
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
     margin-inline-end: 4px;
     content: "";
-    background: var(--eng-meter-color);
+    background: var(--eng-tone);
     border-radius: 2px;
 }
 
-.eng-legend__item--actual,
-.eng-columns .eng-meter--actual,
-.eng-line-chart__series--actual,
-.eng-line-chart__point--actual {
-    --eng-meter-color: var(--eng-good);
+.eng-legend__item--good {
+    --eng-tone: var(--eng-good);
 }
 
-.eng-legend__item--target,
-.eng-columns .eng-meter--target,
-.eng-line-chart__series--target,
-.eng-line-chart__point--target {
-    --eng-meter-color: var(--eng-neutral);
+.eng-legend__item--warn {
+    --eng-tone: var(--eng-warn);
 }
 
-.eng-legend__item--partial,
-.eng-columns .eng-meter--partial,
-.eng-line-chart__series--partial,
-.eng-line-chart__point--partial {
-    --eng-meter-color: var(--eng-highlight);
+.eng-legend__item--bad {
+    --eng-tone: var(--eng-bad);
+}
+
+.eng-legend__item--partial::before {
+    background: color-mix(in srgb, var(--eng-ink) 35%, var(--eng-surface));
+}
+
+.eng-legend__item--target::before {
+    width: 3px;
+    height: 12px;
+    vertical-align: -1px;
+    background: var(--eng-ink);
+}
+
+.eng-column-chart {
+    width: 100%;
+    height: clamp(95px, 13vw, 165px);
+    background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--eng-edge) 0 25%);
+    border-bottom: 1px solid var(--eng-edge);
+}
+
+.eng-column-chart > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.eng-column rect {
+    fill: var(--eng-tone);
+}
+
+.eng-column--partial rect {
+    fill: color-mix(in srgb, var(--eng-tone) 65%, var(--eng-surface));
+}
+
+.eng-column-chart__target {
+    stroke: var(--eng-ink);
+    stroke-width: 3px;
+    stroke-linecap: round;
 }
 
 .eng-columns {
@@ -4171,57 +4415,6 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     font-weight: 700;
 }
 
-.eng-columns__bars,
-.eng-line-chart {
-    width: 100%;
-    height: clamp(95px, 13vw, 165px);
-    background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--eng-edge) 0 25%);
-    border-bottom: 1px solid var(--eng-edge);
-}
-
-.eng-columns__bars {
-    display: flex;
-    justify-content: center;
-    align-items: end;
-    gap: 3px;
-}
-
-.eng-columns__bars .eng-meter {
-    width: min(30%, 23px);
-    height: 100%;
-    background: transparent;
-    border-radius: 3px 3px 0 0;
-    writing-mode: vertical-lr;
-    direction: rtl;
-}
-
-.eng-columns__bars .eng-meter::-webkit-progress-bar {
-    background: transparent;
-}
-
-.eng-line-chart svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-}
-
-.eng-line-chart__series,
-.eng-line-chart__point {
-    fill: none;
-    stroke: var(--eng-meter-color);
-    stroke-linecap: round;
-    stroke-linejoin: round;
-}
-
-.eng-line-chart__series {
-    stroke-width: 3px;
-}
-
-.eng-line-chart__point {
-    stroke-width: 10px;
-}
-
 /* Ranked list */
 .eng-rank-list {
     display: grid;
@@ -4245,12 +4438,30 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     overflow-wrap: anywhere;
 }
 
+.eng-rank-list__item .indicator {
+    gap: 6px;
+}
+
 .eng-rank-list__item strong {
     color: var(--eng-ink);
     font-size: 0.91rem;
 }
 
-/* Frappe badge: red pills in the board's own bad colours (same as .eng-stat--flag.eng-stat--bad) */
+/* Second line of a row: a short bar, then a note; or a row of chips. Same height either way. */
+.eng-rank-list__line {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    min-height: 20px;
+}
+
+.eng-rank-list__line:has(.eng-bar) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+/* Frappe badge: red pills in the board's own bad colours (same as .eng-stat--tint.eng-stat--bad) */
 .eng-board .es-badge[data-theme="red"] {
     --c-fill: var(--eng-bad-bg);
     --c-fg: var(--eng-bad);
@@ -4273,6 +4484,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-text--bad {
     color: var(--eng-bad);
+}
+
+.eng-text--neutral {
+    color: var(--eng-ink);
 }
 
 .eng-text--muted {
@@ -4341,8 +4556,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
         padding-block: 5px;
     }
 
-    .eng-columns__bars,
-    .eng-line-chart {
+    .eng-column-chart {
         height: 110px;
     }
 }
