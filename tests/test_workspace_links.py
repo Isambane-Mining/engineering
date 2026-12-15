@@ -74,8 +74,8 @@ class TestWorkspaceLinks(unittest.TestCase):
 				self.assertEqual(placed, set(cards(doc)))
 
 	def test_engineering_cards_shortest_first(self):
-		# within each section cards sit in pairs, shortest at the top, so left and right
-		# stay about the same length
+		# within each section cards sit three to a row, shortest at the top, so cards in a
+		# row stay about the same length
 		doc = load("engineering")
 		sizes = {label: count for label, (count, _links) in cards(doc).items()}
 		for section, blocks in engineering_sections(doc).items():
@@ -83,7 +83,7 @@ class TestWorkspaceLinks(unittest.TestCase):
 			lengths = [sizes[b["card_name"]] for b in card_blocks]
 			with self.subTest(section=section):
 				self.assertEqual(lengths, sorted(lengths))
-				self.assertTrue(all(b["col"] == 6 for b in card_blocks))
+				self.assertTrue(all(b["col"] == 4 for b in card_blocks))
 
 	def test_engineering_sections(self):
 		# Dashboards holds only shortcuts; the other three only cards
@@ -120,7 +120,12 @@ class TestWorkspaceLinks(unittest.TestCase):
 	def test_engineering_shortcuts_same_width(self):
 		content = json.loads(load("engineering")["content"])
 		widths = {b["data"]["col"] for b in content if b["type"] == "shortcut"}
-		self.assertEqual(widths, {6})
+		self.assertEqual(widths, {4})
+
+	def test_engineering_cards_at_most_six_links(self):
+		for label, (count, _links) in cards(load("engineering")).items():
+			with self.subTest(card=label):
+				self.assertLessEqual(count, 6)
 
 	def test_every_shortcut_block_has_a_shortcut(self):
 		for name in WORKSPACES:
