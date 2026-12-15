@@ -73,17 +73,17 @@ class TestWorkspaceLinks(unittest.TestCase):
 			with self.subTest(workspace=name):
 				self.assertEqual(placed, set(cards(doc)))
 
-	def test_engineering_cards_shortest_first(self):
-		# within each section cards sit three to a row, shortest at the top, so cards in a
-		# row stay about the same length
-		doc = load("engineering")
-		sizes = {label: count for label, (count, _links) in cards(doc).items()}
-		for section, blocks in engineering_sections(doc).items():
-			card_blocks = [b["data"] for b in blocks if b["type"] == "card"]
-			lengths = [sizes[b["card_name"]] for b in card_blocks]
+	def test_engineering_cards_three_to_a_row(self):
+		# cards and links are ordered by use on the site, which the repo doesn't hold
+		for section, blocks in engineering_sections(load("engineering")).items():
+			card_blocks = [b for b in blocks if b["type"] == "card"]
 			with self.subTest(section=section):
-				self.assertEqual(lengths, sorted(lengths))
-				self.assertTrue(all(b["col"] == 4 for b in card_blocks))
+				self.assertTrue(all(b["data"]["col"] == 4 for b in card_blocks))
+				# a full-width spacer after every third card starts the next row
+				run = 0
+				for block in blocks:
+					run = 0 if block["type"] == "spacer" else run + (block["type"] == "card")
+					self.assertLessEqual(run, 3)
 
 	def test_engineering_sections(self):
 		# Dashboards holds only shortcuts; the other sections only cards
@@ -110,12 +110,12 @@ class TestWorkspaceLinks(unittest.TestCase):
 		targets += [s["link_to"] for s in doc["shortcuts"]]
 		self.assertEqual(len(targets), len(set(targets)))
 
-	def test_card_links_longest_label_first(self):
-		for name in WORKSPACES:
-			for label, (_count, links) in cards(load(name)).items():
-				lengths = [len(link) for link in links]
-				with self.subTest(workspace=name, card=label):
-					self.assertEqual(lengths, sorted(lengths, reverse=True))
+	def test_fleet_card_links_longest_label_first(self):
+		# Engineering's card links are ordered by use instead
+		for label, (_count, links) in cards(load("fleet_management")).items():
+			lengths = [len(link) for link in links]
+			with self.subTest(card=label):
+				self.assertEqual(lengths, sorted(lengths, reverse=True))
 
 	def test_engineering_shortcuts_same_width(self):
 		content = json.loads(load("engineering")["content"])
