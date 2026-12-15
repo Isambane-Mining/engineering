@@ -3758,7 +3758,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
                                  __target ticks; label it with an .eng-columns <ol>
      .eng-columns                <ol> of <li> with __value and <time>
      .eng-legend                 __item with --target --good --warn --bad --partial
-     .eng-rank-list              <ol> of rows: __item (label + pill), __line (bar, note or chips)
+     .eng-rank-list              <ol> of rows: __item (label and value over a bar), or one-line
+                                 .eng-line-row: __machine, __measure (bar + value, or pill), note or chips
      .eng-note / .eng-empty      muted text / empty message box
      .eng-note--line             note cut to one line with an ellipsis
      .eng-text--good/--warn/--bad/--neutral/--muted   colour for a bit of text
@@ -4447,18 +4448,56 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     font-size: 0.91rem;
 }
 
-/* Second line of a row: a short bar, then a note; or a row of chips. Same height either way. */
-.eng-rank-list__line {
+/* One-line rows: machine and category / measure (bar and time, or a pill) / note or chips */
+.eng-line-row {
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: 11rem minmax(0, 1fr) minmax(0, 1.25fr);
     align-items: center;
-    gap: 10px;
-    min-height: 20px;
+    gap: 12px;
+    min-height: 30px;
 }
 
-.eng-rank-list__line:has(.eng-bar) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+.eng-rank-list--risk .eng-line-row {
+    grid-template-columns: 11rem 4.5rem minmax(0, 1fr);
+}
+
+.eng-line-row__machine {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--eng-muted);
+    font-size: 0.77rem;
+    white-space: nowrap;
+}
+
+.eng-line-row__machine strong {
+    color: var(--eng-ink);
+    font-size: 0.95rem;
+}
+
+.eng-line-row__measure {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.eng-line-row__measure .eng-bar {
+    flex: 1;
+    min-width: 0;
+}
+
+.eng-line-row__measure strong {
+    flex: none;
+    min-width: 3.2em;
+    font-size: 0.9rem;
+    text-align: right;
+}
+
+.eng-chip--more {
+    border-style: dashed;
 }
 
 /* Frappe badge: red pills in the board's own bad colours (same as .eng-stat--tint.eng-stat--bad) */

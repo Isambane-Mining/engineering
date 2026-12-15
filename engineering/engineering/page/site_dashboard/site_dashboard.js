@@ -6,15 +6,15 @@
     const dash = "—";
     const fleetGroups = [["Excavators", "excavators"], ["Dozers", "dozers"], ["ADTs", "adts"]];
     const views = ["Performance overview", "Operations briefing", "Fleet status"];
-    // Frappe badge themes: the level word and the down time sit in a pill of the same colour as their dot.
+    // Frappe badge theme for each risk level; down time is graded red / amber / green like its indicator.
     const riskTheme = { Critical: "red", High: "amber" };
-    const downTheme = { red: "red", yellow: "amber", green: "green" };
     const downTone = { red: "bad", yellow: "warn", green: "good" };
     const badgeTheme = { good: "green", warn: "amber", bad: "red", neutral: "gray" };
     // Below target by no more than the margin is amber, further below is red.
     const availabilityMargin = 0.05;
     const productionMargin = 0.1;
     const findingLength = 26;
+    const findingChipCount = 2;
     const escape = (value) => frappe.utils.escape_html(String(value ?? ""));
     const t = (label, args) => escape(__(label, args));
     const date = (value) => value ? frappe.datetime.str_to_user(value) : dash;
@@ -256,58 +256,61 @@
             ${availabilityGaps(target, measured, engineering)}`;
     }
 
-    const durationLabel = (hours) => hours < 48 ? __("{0} h", [number(hours, 1)]) : __("{0} days", [number(hours / 24, 1)]);
+    const durationLabel = (hours) => hours < 48 ? __("{0} h", [number(hours)]) : __("{0} d", [number(hours / 24)]);
 
-    // One ranked row: dot, machine and category tag, a pill on the right, then one line below. Every row has
-    // the same two lines, so lists side by side line up row for row.
-    // indicator is a Frappe indicator colour (red, orange, yellow, green, gray) for the dot before the machine.
-    function rankRow(machine, category, value, theme, indicator, line) {
-        return `<li>
-            <div class="eng-rank-list__item"><span class="indicator ${escape(indicator || "gray")}"><strong>${escape(machine)}</strong>
-                ${tag(category)}</span>
-                ${frappe.ui.badge.html({ label: value, theme: theme || "gray", size: "lg" })}</div>
-            <div class="eng-rank-list__line">${line}</div>
-        </li>`;
+    // One line per machine: machine and category, then what the list measures, then a note or chips.
+    // Both lists use the same three columns, so side by side they line up row for row.
+    function rankRow(machine, category, measure, detail) {
+        return `<li class="eng-line-row"><span class="eng-line-row__machine"><strong>${escape(machine)}</strong>
+            ${tag(category)}</span>${measure}${detail}</li>`;
     }
 
     const firstLine = (text) => text?.trim() ? text.trim().split("\n")[0] : dash;
     const lineNote = (text) => `<span class="eng-note eng-note--line" title="${escape(text)}">${escape(text)}</span>`;
 
+    // Time down as a bar (its colour is the 24 h / 72 h grade) with the time at its end.
     function machinesDown(down) {
         const glyph = ["clock", "red"];
         if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."), { glyph });
         if (!down.count) return panel("Machines down now", empty("No open breakdowns."), { glyph });
         const longest = down.machines[0]?.hours;
-        const items = down.machines.map(({ machine, category, reason, hours, indicator }) =>
-            rankRow(machine, category, durationLabel(hours), downTheme[indicator], indicator,
-                bar(hours, longest, { tone: downTone[indicator], thin: true, label: durationLabel(hours) })
-                + lineNote(firstLine(reason))));
+        const items = down.machines.map(({ machine, category, reason, hours, indicator }) => rankRow(machine, category,
+            `<span class="eng-line-row__measure">${bar(hours, longest, { tone: downTone[indicator], thin: true,
+                label: durationLabel(hours) })}<strong>${escape(durationLabel(hours))}</strong></span>`,
+            lineNote(firstLine(reason))));
         const more = down.count - down.machines.length;
         const aside = pill(__("{0} open", [down.count]), "neutral")
             + pill(__("{0} ≥ {1} h", [down.red, down.red_hours]), down.red ? "bad" : "neutral")
             + (more > 0 ? pill(__("+{0} not shown", [more]), "neutral") : "");
-        return panel("Machines down now", `<ol class="eng-rank-list">${items.join("")}</ol>`, { aside, glyph });
+        return panel("Machines down now", `<ol class="eng-rank-list eng-rank-list--down">${items.join("")}</ol>`, { aside, glyph });
     }
 
-    // The findings as short chips; the full text is in each chip's tooltip.
+    // The first findings as short chips (full text in the tooltip), then "+n" for the rest. The report already
+    // cuts the list with a last "+n more", which is added to the count.
     function findingChips(findings) {
         const parts = (findings ?? "").split(" · ").map((part) => part.trim()).filter(Boolean);
         if (!parts.length) return lineNote(dash);
-        return `<span class="eng-chips">${parts.map((part) => {
+        const cut = parts.at(-1).match(/^\+(\d+)/);
+        const named = cut ? parts.slice(0, -1) : parts;
+        const hidden = named.length - findingChipCount + (cut ? Number(cut[1]) : 0);
+        const chips = named.slice(0, findingChipCount).map((part) => {
             const short = part.length > findingLength ? `${part.slice(0, findingLength - 1).trimEnd()}…` : part;
             return `<span class="eng-chip" title="${escape(part)}">${escape(short)}</span>`;
-        }).join("")}</span>`;
+        });
+        if (hidden > 0) chips.push(`<span class="eng-chip eng-chip--more">${t("+{0}", [hidden])}</span>`);
+        return `<span class="eng-chips">${chips.join("")}</span>`;
     }
 
     function topRisk(risk) {
         const glyph = ["triangle-alert", "amber"];
         if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."), { glyph });
         if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."), { glyph });
-        const items = risk.machines.map(({ machine, category, risk: level, findings, indicator }) =>
-            rankRow(machine, category, __(level), riskTheme[level], indicator, findingChips(findings)));
+        const items = risk.machines.map(({ machine, category, risk: level, findings }) => rankRow(machine, category,
+            `<span class="eng-line-row__measure">${frappe.ui.badge.html({ label: __(level), theme: riskTheme[level] || "gray" })}</span>`,
+            findingChips(findings)));
         const aside = pill(__("{0} critical", [risk.critical]), risk.critical ? "bad" : "neutral")
             + pill(__("{0} high", [risk.high]), risk.high ? "warn" : "neutral");
-        return panel("Top risk machines", `<ol class="eng-rank-list">${items.join("")}</ol>`, { aside, glyph });
+        return panel("Top risk machines", `<ol class="eng-rank-list eng-rank-list--risk">${items.join("")}</ol>`, { aside, glyph });
     }
 
     // Needed per day against the daily target: at or under it is good, up to the margin over it amber.

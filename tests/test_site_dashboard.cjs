@@ -148,22 +148,23 @@ test("fleet status: graded cards, down and risk lists with pills, bars and chips
 	assert.match(html, /data-theme="gray"[^>]*>9 open</);
 	assert.match(html, /data-theme="red"[^>]*>7 ≥ 72 h</);
 	assert.match(html, /data-theme="gray"[^>]*>\+7 not shown</);
-	assert.match(html, /<span class="indicator red"><strong>TEST&lt;9&gt;<\/strong>\s+<span class="eng-swatch eng-tone--adts">ADT<\/span>/);
+	assert.match(html, /<li class="eng-line-row"><span class="eng-line-row__machine"><strong>TEST&lt;9&gt;<\/strong>\s+<span class="eng-swatch eng-tone--adts">ADT<\/span><\/span>/);
 	assert.match(html, /<span class="eng-swatch eng-tone--dozers">Dozer<\/span>/);
-	assert.match(html, /data-theme="red" data-size="lg">4 days</);
-	assert.match(html, /data-theme="amber" data-size="lg">30 h</);
-	assert.match(html, /<svg class="eng-bar eng-tone--bad" height="14"[\s\S]*?<svg width="100%"/, "longest down is the full bar");
-	assert.match(html, /<svg class="eng-bar eng-tone--warn" height="14"[\s\S]*?<svg width="31\.3%"/, "30 h of 96 h");
+	assert.match(html, /<svg class="eng-bar eng-tone--bad" height="14"[\s\S]*?<svg width="100%"[\s\S]*?<\/svg><\/svg><strong>4 d<\/strong>/,
+		"longest down is the full bar, the time at its end");
+	assert.match(html, /<svg class="eng-bar eng-tone--warn" height="14"[\s\S]*?<svg width="31\.3%"[\s\S]*?<strong>30 h<\/strong>/, "30 h of 96 h");
 	assert.match(html, /eng-note--line" title="Hose">Hose</, "first line of the reason only");
-	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its second line");
+	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its note");
+	assert.doesNotMatch(html, /class="indicator/, "no dot: the bar and pill carry the colour");
 	assert.match(html, /data-theme="red"[^>]*>1 critical</);
 	assert.match(html, /data-theme="amber"[^>]*>3 high</);
-	assert.match(html, /data-theme="red" data-size="lg">Critical</);
-	assert.match(html, /<span class="indicator red"><strong>TEST-R2<\/strong>/, "dot uses the Machine Report colour");
+	assert.match(html, /<span class="eng-line-row__measure"><span class="es-badge" data-theme="red"[^>]*>Critical<\/span><\/span>/);
+	assert.match(html, /<span class="eng-line-row__measure"><span class="es-badge" data-theme="amber"[^>]*>High<\/span><\/span>/);
 	assert.match(html, /<span class="eng-chips"><span class="eng-chip" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;<\/span><\/span>/);
-	const rows = html.match(/<li>[\s\S]*?<\/li>/g);
-	assert.ok(rows.length >= 4 && rows.every((row) => /eng-rank-list__item[\s\S]*<div class="eng-rank-list__line">/.test(row)),
-		"every down and risk row has the same two lines");
+	const rows = html.match(/<li class="eng-line-row">[\s\S]*?<\/li>/g);
+	assert.equal(rows.length, 4);
+	assert.ok(rows.every((row) => /^<li class="eng-line-row"><span class="eng-line-row__machine">[\s\S]*<\/span><span class="eng-line-row__measure">[\s\S]*<\/span><span class="eng-(note|chips)/.test(row)),
+		"down and risk rows have the same three columns on one line");
 	assert.match(html, /eng-stat--tint eng-stat--warn"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/,
 		"needing up to 10% more than the daily target is amber");
 	const far = loadPage().markup.fleetStatus({ ...fleetData, month_outlook: { ...fleetData.month_outlook, needed_per_day: 87000 } });
@@ -173,12 +174,18 @@ test("fleet status: graded cards, down and risk lists with pills, bars and chips
 	assert.doesNotMatch(html, /style=/);
 });
 
-test("risk findings become short chips; the full text is the tooltip", () => {
+test("risk findings: the first two as short chips, then +n for the rest", () => {
 	const long = "Engine Oil Pressure Very Low: Engine Oil Pressure Data Valid";
-	const risk = { ...fleetData.top_risk, machines: [{ ...fleetData.top_risk.machines[0], findings: `${long} · Harsh braking · +1 more` }] };
-	const html = loadPage().markup.fleetStatus({ ...fleetData, top_risk: risk });
+	const machine = (findings) => ({ ...fleetData, top_risk: { ...fleetData.top_risk,
+		machines: [{ ...fleetData.top_risk.machines[0], findings }] } });
+	const page = loadPage();
+	let html = page.markup.fleetStatus(machine(`${long} · Harsh braking · Breakdowns · +1 more`));
 	assert.match(html, new RegExp(`<span class="eng-chip" title="${long}">Engine Oil Pressure Very…</span>`));
-	assert.match(html, /<span class="eng-chip" title="Harsh braking">Harsh braking<\/span><span class="eng-chip" title="\+1 more">\+1 more</);
+	assert.match(html, /title="Harsh braking">Harsh braking<\/span><span class="eng-chip eng-chip--more">\+2<\/span><\/span>/,
+		"one named finding left over plus the report's +1 more");
+	assert.doesNotMatch(html, /title="Breakdowns"/);
+	html = page.markup.fleetStatus(machine("Harsh braking · Breakdowns"));
+	assert.doesNotMatch(html, /eng-chip--more/, "two findings: no +n");
 });
 
 test("fleet status without data says so", () => {
