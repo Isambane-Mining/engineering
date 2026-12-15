@@ -86,12 +86,12 @@ class TestWorkspaceLinks(unittest.TestCase):
 				self.assertTrue(all(b["col"] == 4 for b in card_blocks))
 
 	def test_engineering_sections(self):
-		# Dashboards holds only shortcuts; the other three only cards
+		# Dashboards holds only shortcuts; the other sections only cards
 		sections = engineering_sections(load("engineering"))
-		self.assertEqual(list(sections), ["Dashboards", "Capture", "Reports", "Settings"])
+		self.assertEqual(list(sections), ["Dashboards", "Capture", "Reports", "Settings", "Unfinished"])
 		kinds = {name: {b["type"] for b in blocks} - {"spacer"} for name, blocks in sections.items()}
 		self.assertEqual(kinds["Dashboards"], {"shortcut"})
-		for name in ("Capture", "Reports", "Settings"):
+		for name in ("Capture", "Reports", "Settings", "Unfinished"):
 			with self.subTest(section=name):
 				self.assertEqual(kinds[name], {"card"})
 
