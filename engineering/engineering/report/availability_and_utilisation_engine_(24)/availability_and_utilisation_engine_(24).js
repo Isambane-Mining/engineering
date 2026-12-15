@@ -651,6 +651,7 @@
             { fieldname: 'to_date', label: __('To Date'), fieldtype: 'Date', reqd: 1, default: frappe.datetime.get_today() },
             link_filter('sites', 'Site', 'Location'),
             link_filter('assets', 'Asset', 'Asset'),
+            link_filter('exclude_assets', 'Exclude Machines', 'Asset'),
             link_filter('companies', 'Company', 'Company'),
             { fieldname: 'asset_ownership', label: __('Asset Ownership'), fieldtype: 'Select',
                 options: 'Isambane & Excavo Assets\nSupplier Assets\nAll Assets', default: 'Isambane & Excavo Assets' },
