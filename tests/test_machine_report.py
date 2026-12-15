@@ -372,6 +372,19 @@ class ExecuteTests(unittest.TestCase):
 		self.assertTrue(any(row["indicator"] == "Unproductive hours" for row in rows))
 
 
+class RiskLevelTests(unittest.TestCase):
+	def test_only_iot_and_condition_count(self):
+		rows = [
+			report._row(report.SECTION_SHIFT, "Diesel vs benchmark", "1", "", "", "High", ""),
+			report._row(report.SECTION_SHIFT, "Pre-Use sheet", "0", "", "", "Data issue", ""),
+			report._row(report.SECTION_CONDITION, "Breakdowns", "2", "", "", "Watch", ""),
+		]
+		self.assertEqual(report.risk_level(rows), "Medium")
+		self.assertEqual(report.risk_level(rows[:2]), "No data")
+		rows.append(report._row(report.SECTION_IOT, "Engine overheat", "1", "", "", "Critical", ""))
+		self.assertEqual(report.risk_level(rows), "Critical")
+
+
 class AccessTests(unittest.TestCase):
 	def test_refuses_a_machine_the_user_may_not_see_before_reading_anything(self):
 		checked = []

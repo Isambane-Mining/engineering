@@ -9,7 +9,8 @@ from the small parent tables filtered by date, then reach the large child
 tables (Truck Loads has close to a million rows) through their `parent` index.
 
 Today's shifts are usually only partly captured, so they are never flagged and
-never picked as the worst shift.
+never picked as the worst shift. Shifts rows are shown but don't count toward the
+risk level: only IoT and Condition findings do.
 
 Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
@@ -81,6 +82,8 @@ OIL_LOOKBACK_DAYS = 365
 SECTION_SHIFT = "Shifts"
 SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
+# Sections that count toward the risk level. Shift checks are shown but not graded as risk.
+RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 
 
 def execute(filters=None):
@@ -784,7 +787,12 @@ def oil_rows(samples):
 
 
 def risk_level(rows):
-	ranked = [row["severity"] for row in rows if row["severity"] not in ("No data", "Unrated")]
+	"""Worst IoT or Condition finding; Shifts rows don't count."""
+	ranked = [
+		row["severity"]
+		for row in rows
+		if row.get("section") in RISK_SECTIONS and row["severity"] not in ("No data", "Unrated")
+	]
 	if not ranked:
 		return "No data"
 	worst = max(ranked, key=lambda label: SEVERITY_RANK[label])

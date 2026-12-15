@@ -73,8 +73,6 @@ def row(section, severity, indicator="Test finding"):
 def summary(
 	iot_critical=0,
 	iot_high=0,
-	paper=0,
-	paper_medium=0,
 	iot_other=0,
 	condition=0,
 	medium=0,
@@ -86,13 +84,11 @@ def summary(
 ):
 	return {
 		"critical": iot_critical,
-		"high": iot_high + paper + condition,
-		"medium": medium + paper_medium + iot_other,
+		"high": iot_high + condition,
+		"medium": medium + iot_other,
 		"iot_critical": iot_critical,
 		"iot_high": iot_high,
 		"iot_other": iot_other,
-		"paper": paper,
-		"paper_medium": paper_medium,
 		"condition_critical": 0,
 		"condition": condition,
 		"findings": [],
@@ -155,49 +151,56 @@ class SummarizeTests(unittest.TestCase):
 			],
 		}
 		result = top.summarize(rows, data)
-		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 2, 3))
+		# Shifts rows (Diesel vs benchmark, Watch, Data issue) don't count.
+		self.assertEqual((result["critical"], result["high"], result["medium"]), (2, 1, 2))
 		self.assertEqual((result["iot_critical"], result["iot_high"], result["iot_other"]), (1, 1, 1))
-		self.assertEqual((result["paper"], result["paper_medium"]), (1, 1))
+		self.assertNotIn("paper", result)
 		self.assertEqual((result["condition_critical"], result["condition"]), (1, 1))
 		self.assertEqual((result["breakdowns"], result["breakdown_hours"]), (2, 4.2))
 		self.assertEqual(result["risk"], "Critical")
 		self.assertTrue(result["has_iot"])
 		self.assertEqual(result["iot_level"], "Critical")
-		# Main findings follow the ranking order: high IoT, then paper, then condition.
-		self.assertEqual(result["findings"], ["Engine overheat", "Brake pressure", "Diesel vs benchmark"])
-		self.assertEqual(result["more_findings"], 1)
+		# Main findings follow the ranking order: high IoT, then condition.
+		self.assertEqual(result["findings"], ["Engine overheat", "Brake pressure", "Oil: Engine"])
+		self.assertEqual(result["more_findings"], 0)
 
 	def test_machine_without_iot_data(self):
-		result = top.summarize([row(report.SECTION_SHIFT, "High")], {})
+		result = top.summarize([row(report.SECTION_CONDITION, "High")], {})
 		self.assertFalse(result["has_iot"])
 		self.assertEqual(result["iot_level"], "")
-		self.assertEqual((result["paper"], result["breakdowns"]), (1, 0))
+		self.assertEqual((result["condition"], result["breakdowns"]), (1, 0))
+
+	def test_shift_findings_alone_are_no_risk(self):
+		rows = [row(report.SECTION_SHIFT, "High", "Diesel vs benchmark"), row(report.SECTION_SHIFT, "Watch")]
+		result = top.summarize(rows, {})
+		self.assertEqual((result["critical"], result["high"], result["medium"]), (0, 0, 0))
+		self.assertEqual((result["findings"], result["risk"]), ([], "No data"))
 
 
 class RankingTests(unittest.TestCase):
-	def test_high_iot_then_paper_then_other_iot(self):
+	def test_high_iot_then_other_iot_then_condition(self):
 		grades = {
 			"OTHER-IOT": summary(iot_other=5),
-			"PAPER-MEDIUM": summary(paper_medium=1, has_iot=False),
-			"PAPER-HIGH": summary(paper=1, condition=4, hours=72, has_iot=False),
+			"CONDITION": summary(condition=4, hours=72, has_iot=False),
 			"IOT-HIGH": summary(iot_high=1),
 			"IOT-CRIT": summary(iot_critical=1),
-			"CONDITION": summary(condition=3, has_iot=False),
+			"MEDIUM": summary(medium=3, has_iot=False),
 			"CLEAN": summary(has_iot=False),
 		}
 		result = run(grades)
 		self.assertEqual(
 			[m["asset"] for m in result["machines"]],
-			["IOT-CRIT", "IOT-HIGH", "PAPER-HIGH", "PAPER-MEDIUM", "OTHER-IOT", "CONDITION", "CLEAN"],
+			["IOT-CRIT", "IOT-HIGH", "OTHER-IOT", "CONDITION", "MEDIUM", "CLEAN"],
 		)
-		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6, 7])
+		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6])
 		totals = result["totals"]
-		self.assertEqual((totals["checked"], totals["high"], totals["no_iot"]), (7, 7, 4))
+		self.assertEqual((totals["checked"], totals["high"], totals["no_iot"]), (6, 6, 3))
+		self.assertIn("Shift checks don&#x27;t count", top.build_message(result, filters()))
 
 	def test_only_high_and_critical_by_default(self):
 		grades = {
 			"CRIT": summary(iot_critical=1, risk="Critical", iot_level="Critical"),
-			"HIGH": summary(paper=1, risk="High", has_iot=False),
+			"HIGH": summary(condition=1, risk="High", has_iot=False),
 			"MEDIUM": summary(iot_other=1, risk="Medium", iot_level="Medium"),
 			"CLEAN": summary(risk="OK"),
 			"NO-DATA": summary(risk="No data", has_iot=False),
@@ -205,7 +208,7 @@ class RankingTests(unittest.TestCase):
 		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["CRIT", "HIGH"])
 		every = run(grades, risk_level="All")
 		self.assertEqual(
-			[m["asset"] for m in every["machines"]], ["CRIT", "HIGH", "MEDIUM", "CLEAN", "NO-DATA"]
+			[m["asset"] for m in every["machines"]], ["CRIT", "MEDIUM", "HIGH", "CLEAN", "NO-DATA"]
 		)
 		totals = every["totals"]
 		self.assertEqual((totals["checked"], totals["critical"], totals["high"]), (5, 1, 1))
@@ -215,13 +218,13 @@ class RankingTests(unittest.TestCase):
 	def test_row_columns_and_iot_level(self):
 		grades = {
 			"A1": summary(
-				iot_critical=1, paper=1, risk="Critical", iot_level="Critical", hours=6.5, breakdowns=2
+				iot_critical=1, condition=1, risk="Critical", iot_level="Critical", hours=6.5, breakdowns=2
 			),
-			"NO-IOT": summary(paper=1, has_iot=False),
-			"QUIET": summary(paper=1),
+			"NO-IOT": summary(condition=1, has_iot=False),
+			"QUIET": summary(condition=1),
 		}
 		for machine in grades.values():
-			machine["findings"] = ["Engine overheat", "Diesel vs benchmark"]
+			machine["findings"] = ["Engine overheat", "Open breakdown"]
 		rows = top.build_rows(run(grades), filters())
 		self.assertEqual(
 			[column["fieldname"] for column in top.get_columns()],
@@ -233,9 +236,7 @@ class RankingTests(unittest.TestCase):
 			(first["asset"], first["category"], first["breakdowns"], first["breakdown_hours"]),
 			("A1", "ADT", 2, 6.5),
 		)
-		self.assertEqual(
-			(first["findings"], first["risk"]), ("Engine overheat · Diesel vs benchmark", "Critical")
-		)
+		self.assertEqual((first["findings"], first["risk"]), ("Engine overheat · Open breakdown", "Critical"))
 		self.assertEqual((first["iot"], first["iot_level"]), ("Critical", "Critical"))
 		by_asset = {row["asset"]: row for row in rows}
 		self.assertEqual((by_asset["NO-IOT"]["iot"], by_asset["NO-IOT"]["iot_level"]), ("No IoT data", ""))
@@ -243,14 +244,14 @@ class RankingTests(unittest.TestCase):
 
 	def test_ties_within_a_step_go_to_the_next_step(self):
 		grades = {
-			"A": summary(iot_high=2, iot_other=3),
-			"B": summary(iot_high=2, paper=1),
-			"C": summary(iot_high=2, paper=1, iot_other=1),
+			"A": summary(iot_high=2, iot_other=1),
+			"B": summary(iot_high=2, condition=1),
+			"C": summary(iot_high=2, iot_other=1, condition=1),
 		}
-		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["C", "B", "A"])
+		self.assertEqual([m["asset"] for m in run(grades)["machines"]], ["C", "A", "B"])
 
 	def test_show_top_cuts_the_list_but_not_the_totals(self):
-		grades = {f"M{i}": summary(paper=i) for i in range(1, 13)}
+		grades = {f"M{i}": summary(condition=i) for i in range(1, 13)}
 		result = run(grades, show_top="10")
 		self.assertEqual([m["asset"] for m in result["machines"]][:2], ["M12", "M11"])
 		self.assertEqual(len(result["machines"]), 10)
@@ -280,7 +281,7 @@ class SettledTests(unittest.TestCase):
 		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
 
 	def test_new_high_finding_puts_it_back_on_the_list(self):
-		result = run({"A1": summary(paper=1)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		result = run({"A1": summary(condition=1)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
 		self.assertEqual(result["machines"][0]["since"], date(2026, 12, 2))
 		self.assertEqual(result["totals"]["settled"], 0)
 		rows = top.build_rows(result, filters())
@@ -288,7 +289,7 @@ class SettledTests(unittest.TestCase):
 		self.assertEqual(rows[0]["settlement"], "")
 
 	def test_new_medium_finding_keeps_it_settled(self):
-		result = run({"A1": summary(paper_medium=3)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
+		result = run({"A1": summary(medium=3)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
 		self.assertEqual((result["machines"], len(result["settled"])), ([], 1))
 
 	def test_settled_rows_only_with_show_settled(self):
