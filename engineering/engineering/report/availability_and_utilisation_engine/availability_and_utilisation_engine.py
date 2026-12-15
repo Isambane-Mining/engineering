@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 import frappe
+from engineering.controllers import asset_site_history
 from engineering.engineering.machine_exclusions import is_pre_use_au_excluded
 from engineering.engineering.doctype.au_invalid_shift_exclusion.au_invalid_shift_exclusion import (
     apply_invalid_shift_exclusions,
@@ -1060,6 +1061,8 @@ def get_data(filters):
         selected_assets,
         companies,
         filters.get("asset_ownership") or "Isambane & Excavo Assets",
+        filters.from_date,
+        filters.to_date,
     )
 
     # Shared Pre Use / A&U machine exclusions.
@@ -1157,6 +1160,12 @@ def get_data(filters):
 
             for asset in location_assets:
                 for shift in shifts:
+                    # a moved machine counts at the site it was at when the shift started
+                    if not asset_site_history.at_site(
+                        asset, planning.get("shift_system"), shift, current_date
+                    ):
+                        continue
+
                     shift_pbm = pbm_map.get(
                         (
                             asset.asset_name,
@@ -2502,22 +2511,38 @@ def get_assets(
     selected_assets,
     companies,
     asset_ownership="Isambane & Excavo Assets",
+    from_date=None,
+    to_date=None,
 ):
+    """Assets at the planned sites. With from_date and to_date, also machines moved
+    in or out during the period: one row per site they were at, checked per shift
+    with asset_site_history.at_site."""
     locations = sorted({
         row.location
         for row in planning_rows
         if row.location
     })
 
+    visiting = (
+        asset_site_history.get_visiting_assets(locations, getdate(from_date), getdate(to_date))
+        if from_date and to_date
+        else []
+    )
+
     conditions = [
         "asset.docstatus = 1",
-        "asset.location IN %(locations)s",
+        (
+            "(asset.location IN %(locations)s OR asset.name IN %(visiting)s)"
+            if visiting
+            else "asset.location IN %(locations)s"
+        ),
         "IFNULL(asset.asset_name, '') != ''",
         "asset.asset_category IN %(allowed_categories)s",
     ]
 
     values = {
         "locations": tuple(locations),
+        "visiting": tuple(visiting),
         "allowed_categories": tuple(
             sorted(
                 ALLOWED_ASSET_CATEGORIES
@@ -2577,6 +2602,15 @@ def get_assets(
         values,
         as_dict=True,
     )
+
+    if from_date and to_date:
+        assets = asset_site_history.split_by_site(
+            assets,
+            asset_site_history.get_timelines(assets),
+            locations,
+            getdate(from_date),
+            getdate(to_date),
+        )
 
     return assets
 

@@ -4,6 +4,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import add_days, get_datetime, getdate
 
+from engineering.controllers import asset_site_history
 from engineering.engineering.doctype.availability_and_utilisation.availability_and_utilisation import (
     _exclusion_windows,
 )
@@ -53,7 +54,7 @@ def execute(filters=None):
     max_slots = _get_max_slots_for_range(site, start_date, end_date)
     columns = _get_columns(max_slots)
 
-    assets = _get_assets(site, asset_category)
+    assets = _add_site_history(_get_assets(site, asset_category), site, asset_category, start_date, end_date)
     hourly_presence_map, hourly_active_map = _get_hourly_activity_maps(
         site=site,
         start_date=start_date,
@@ -82,6 +83,10 @@ def execute(filters=None):
         )
 
         for asset in assets:
+            timeline = asset.get("site_timeline")
+            if timeline and site not in asset_site_history.sites_during(timeline, window_start, window_end):
+                continue  # the machine was at another site all day
+
             asset_id = asset.get("asset_id") or ""
             plant_no = asset.get("plant_no") or asset_id
             asset_cat = (asset.get("asset_category") or "").strip()
@@ -98,7 +103,10 @@ def execute(filters=None):
             for i, (hs, he) in enumerate(_hour_slots(window_start, slot_count)):
                 cell_value = ""
 
-                if _overlaps_any(hs, he, fixed["startup"]):
+                if timeline and asset_site_history.site_at(timeline, hs) != site:
+                    pass  # the machine was at another site this hour
+
+                elif _overlaps_any(hs, he, fixed["startup"]):
                     cell_value = "S"
 
                 elif _overlaps_any(hs, he, fixed["fatigue"]):
@@ -253,6 +261,40 @@ def _get_assets(site, asset_category):
             }
         )
 
+    return assets
+
+
+def _add_site_history(assets, site, asset_category, start_date, end_date):
+    """Add machines moved in or out of the site during the period, and give every
+    machine its site timeline from Asset Movement, so hours spent at another site
+    stay blank."""
+    visiting = asset_site_history.get_visiting_assets([site], start_date, end_date)
+    known = {a["asset_id"] for a in assets}
+    filters = {"docstatus": 1, "name": ["in", sorted(set(visiting) - known)]}
+    if asset_category:
+        filters["asset_category"] = asset_category
+    if len(filters["name"][1]):
+        for r in frappe.get_all("Asset", filters=filters, fields=["name", "asset_name", "asset_category"]):
+            assets.append(
+                {
+                    "asset_id": r.name,
+                    "plant_no": (r.asset_name or r.name).strip(),
+                    "asset_category": (r.asset_category or "").strip(),
+                }
+            )
+        assets.sort(key=lambda a: a["plant_no"])
+
+    if not assets:
+        return assets
+
+    current = frappe.get_all(
+        "Asset",
+        filters={"name": ["in", [a["asset_id"] for a in assets]]},
+        fields=["name", "location"],
+    )
+    timelines = asset_site_history.get_timelines(current)
+    for asset in assets:
+        asset["site_timeline"] = timelines.get(asset["asset_id"])
     return assets
 
 
