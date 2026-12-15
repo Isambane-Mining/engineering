@@ -188,15 +188,18 @@ class TestSidebar(unittest.TestCase):
 				with self.subTest(item=item["label"]):
 					self.assertIn(item["link_to"], pages)
 
-	def test_dashboards_are_in_the_sidebar(self):
-		targets = {item["link_to"] for item in self.items}
-		for page in (
-			"site-dashboard",
-			"daily-availability-and-utilization-dashboard",
-			"daily-availability-dashboard",
-		):
-			with self.subTest(page=page):
-				self.assertIn(page, targets)
+	def test_most_used_links_are_on_the_workspace(self):
+		# the sidebar's Most Used section repeats the busiest workspace links
+		start = next(i for i, item in enumerate(self.items) if item["label"] == "Most Used")
+		self.assertEqual(self.items[start]["type"], "Section Break")
+		children = [item for item in self.items[start + 1 :] if item["child"]]
+		self.assertTrue(children)
+		workspace = {
+			(e["link_type"], e["link_to"]) for e in load("engineering")["links"] if e["type"] == "Link"
+		}
+		for item in children:
+			with self.subTest(item=item["label"]):
+				self.assertIn((item["link_type"], item["link_to"]), workspace)
 
 
 if __name__ == "__main__":
