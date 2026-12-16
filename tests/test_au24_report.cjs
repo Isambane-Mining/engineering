@@ -30,7 +30,11 @@ function load() {
 
 test('current filters, Isambane default, explicit Run Report, no summaries', () => {
     const { settings, state } = load();
-    assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Company', 'Asset Ownership', 'Machine Filter', 'Formula', 'Isambane Calculation Basis']);
+    assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Exclude Machines', 'Company', 'Asset Ownership', 'Machine Filter', 'Formula', 'Isambane Calculation Basis']);
+    const excluded = settings.filters.find(f => f.fieldname === 'exclude_assets');
+    assert.equal(excluded.fieldtype, 'MultiSelectList');
+    assert.equal(excluded.options, 'Asset');
+    assert.equal(excluded.default, undefined);
     assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Isambane Formula');
     const buttons = [];
     let runs = 0;

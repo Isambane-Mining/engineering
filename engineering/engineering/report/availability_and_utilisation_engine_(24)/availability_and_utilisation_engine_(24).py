@@ -40,7 +40,7 @@ def validate_filters(filters):
     f.machine_scope = f.get('machine_scope') or 'All Machines'
     if f.machine_scope not in ('All Machines', 'Production Machines', 'Spare Machines'):
         frappe.throw(_('Invalid machine filter.'))
-    for key in ('sites', 'assets', 'companies'):
+    for key in ('sites', 'assets', 'companies', 'exclude_assets'):
         f[key] = sources.parse_multiselect(f.get(key))
     return f
 
@@ -73,7 +73,35 @@ def filter_assets_by_scope(assets, spare_assets, machine_scope):
     return [asset for asset in assets if not is_spare(asset)]
 
 
+
+def normalise_machine_identifier(value):
+    return " ".join(str(value or "").strip().upper().split())
+
+
+def filter_assets_by_exclusion(assets, excluded_assets):
+    excluded = {
+        normalise_machine_identifier(value)
+        for value in excluded_assets
+        if normalise_machine_identifier(value)
+    }
+
+    if not excluded:
+        return list(assets)
+
+    result = []
+    for asset in assets:
+        identifiers = {
+            normalise_machine_identifier(getattr(asset, "name", "")),
+            normalise_machine_identifier(getattr(asset, "asset_name", "")),
+        }
+        if not identifiers.intersection(excluded):
+            result.append(asset)
+
+    return result
+
+
 def read_assets(f):
+
     sites = permitted_sites(f.sites)
     if not sites:
         return [], {}
@@ -89,6 +117,8 @@ def read_assets(f):
         pluck='name', limit_page_length=0)) if assets else set()
     assets = [a for a in assets if a.name in allowed_assets and not any(
         is_pre_use_au_excluded(a.location, value) for value in (a.name, a.asset_name))]
+
+    assets = filter_assets_by_exclusion(assets, f.exclude_assets)
 
     if f.machine_scope != "All Machines":
         spare_assets = sources.get_spare_swing_assets(

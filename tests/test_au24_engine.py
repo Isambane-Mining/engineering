@@ -35,6 +35,30 @@ class Engine24Tests(unittest.TestCase):
             ["ADT002", "ADT003"],
         )
 
+    def test_exclude_assets_matches_document_name_or_fleet_number(self):
+        from types import SimpleNamespace
+        module = importlib.import_module(MODULE)
+
+        assets = [
+            SimpleNamespace(name="DOC-001", asset_name=" IS313 "),
+            SimpleNamespace(name="IS558", asset_name="IS558"),
+            SimpleNamespace(name="DOC-003", asset_name="EX227"),
+            SimpleNamespace(name="DOC-004", asset_name="IS314"),
+        ]
+
+        remaining = module.filter_assets_by_exclusion(
+            assets, ["IS313", " IS558 ", "EX227"]
+        )
+
+        self.assertEqual(
+            [asset.name for asset in remaining],
+            ["DOC-004"],
+        )
+        self.assertEqual(
+            module.filter_assets_by_exclusion(assets, []),
+            assets,
+        )
+
     def test_industry_shift_level_calculations_and_weighted_totals(self):
         c = importlib.import_module(MODULE)
 
