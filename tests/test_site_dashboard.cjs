@@ -54,32 +54,62 @@ test("page script registers its hooks", () => {
 	assert.equal(typeof page.on_page_show, "function");
 });
 
-test("overview uses the eng-board components", () => {
+// The <svg> bar (.eng-bar) with this fill width, in this tone; target is the tick's x, or none.
+const barPattern = (tone, width, target) => new RegExp(`<svg class="eng-bar eng-tone--${tone}"[^>]*>\\s*`
+	+ `<rect class="eng-bar__track"[^>]*></rect>\\s*(?:<svg[^>]*>[\\s\\S]*?eng-bar__ahead[\\s\\S]*?</svg>)?<svg width="${width}" overflow="visible">\\s*`
+	+ `<rect class="eng-bar__fill"[^>]*></rect>\\s*<rect class="eng-bar__gap" x="100%"[^>]*></rect></svg>`
+	+ (target ? `<line class="eng-bar__target" x1="${target}" x2="${target}"` : "</svg>"));
+
+test("overview: tinted tiles, graded values and bars with target ticks", () => {
 	const html = loadPage().markup.overview(data);
-	assert.match(html, /class="eng-panel"/);
-	assert.match(html, /class="eng-stat-grid eng-stat-grid--4"/);
-	assert.match(html, /eng-stat eng-stat--lg eng-stat--bad"><dt>Incidents in period<\/dt><dd>2</);
-	assert.match(html, /eng-stat--sm eng-stat--bad"><dt>Daily variance<\/dt><dd>-1\D?000 <small>BCM/);
-	assert.match(html, /eng-stat--plain eng-stat--bad"><dt>Availability<\/dt><dd>80%/, "excavators below target");
-	assert.match(html, /eng-stat--plain eng-stat--good"><dt>Availability<\/dt><dd>90%/, "dozers above target");
+	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--good"><dt>LTI-free days<\/dt><dd>120</);
+	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--bad"><dt>Incidents in period<\/dt><dd>2</);
 	assert.match(html, /eng-stat eng-stat--muted"><dt>Scratch-free days<\/dt><dd>—</, "missing figures are muted");
-	assert.match(html, /class="eng-meter eng-meter--bad" max="100" value="90"/);
+	assert.match(html, /eng-stat--lg eng-stat--warn"><dt>Target achievement<\/dt><dd>90%</, "90% is within 10% of target");
+	assert.match(html, /eng-stat--sm eng-stat--warn"><dt>Daily variance<\/dt><dd>-1\D?000 <small>BCM/);
+	assert.match(html, barPattern("warn", "90%", "100%"), "daily actual against the daily target");
+	assert.match(html, /<span class="eng-measure__label">Availability<\/span>\s*<strong class="eng-measure__value eng-text--warn">80%<\/strong><span class="eng-measure__gap eng-text--warn">-5 pp/,
+		"5 pp below target is amber");
+	assert.match(html, barPattern("warn", "80%", "85%"));
+	assert.match(html, /eng-text--good">90%<\/strong><span class="eng-measure__gap eng-text--good">\+5 pp/);
+	assert.match(html, /eng-text--neutral">70%<\/strong>\s*<svg class="eng-bar eng-tone--neutral"/, "no utilisation target: no grade");
+	assert.match(html, /eng-measure__value eng-text--muted">—<\/strong>\s*<\/div>/, "no figure: no bar");
+	assert.match(html, /<div class="eng-stat eng-stat--group eng-tone--excavators"><h4 class="eng-swatch">Excavators<\/h4>\s*<div class="eng-stat-grid eng-stat-grid--1">/,
+		"group colour on each card, measures stacked in the overview");
+	assert.match(html, /data-theme="gray"[^>]*>30 machines</);
+	assert.match(html, /eng-icon eng-icon--green"><svg class="icon icon-sm" aria-hidden="true">\s*<use href="#icon-shield-check">/);
 	assert.match(html, /eng-panel eng-panel--accent/);
 });
 
-test("each series joins its own days and skips the others", () => {
+test("month bar: to date, forecast behind it and the target tick, keyed by three figures", () => {
+	const production = { ...data.production, month_to_date: 300, month_forecast: 800, month_target: 1000 };
+	const html = loadPage().markup.overview({ ...data, production });
+	assert.match(html, /<div class="eng-month eng-tone--bad">/, "forecast 80% of target is red");
+	assert.match(html, /eng-stat--key-fill"><dt>Month to date<\/dt><dd>300 /);
+	assert.match(html, /eng-stat--key-ahead eng-stat--bad"><dt>Month forecast<\/dt><dd>800 /);
+	assert.match(html, /eng-stat--key-target"><dt>Month target<\/dt><dd>1\D?000 /);
+	assert.match(html, /<svg width="80%" overflow="visible">\s*<rect class="eng-bar__ahead"/);
+	assert.match(html, barPattern("bad", "30%", "100%"));
+});
+
+test("trend columns: graded colour, partial lighter, target tick per day, gaps skipped", () => {
 	const days = [
 		{ date: "2026-12-10", actual: 5000, target: 10000 },
-		{ date: "2026-12-11", actual: 4000, target: 10000, partial: true },
+		{ date: "2026-12-11", actual: 9500, target: 10000, partial: true },
 		{ date: "2026-12-12", target: 10000 },
-		{ date: "2026-12-13", actual: 6000, target: 10000 },
+		{ date: "2026-12-13", actual: 10000, target: 10000 },
 	];
 	const html = loadPage().markup.briefing({ ...data, production_trend: days });
-	assert.match(html, /eng-line-chart__series--actual" d="M50 54 L350 44\.8"/);
-	assert.match(html, /eng-line-chart__series--partial" d="M150 63\.2"/);
-	assert.match(html, /eng-line-chart__series--target" d="M50 8 L150 8 L250 8 L350 8"/);
-	assert.equal((html.match(/eng-line-chart__point /g) || []).length, 7, "4 target, 2 actual, 1 partial dots");
+	assert.match(html, /<svg class="eng-column eng-tone--bad"\s+x="5%" y="54%" width="15%" height="46%">/);
+	assert.match(html, /<svg class="eng-column eng-tone--warn eng-column--partial"\s+x="30%" y="12\.6%" width="15%" height="87\.4%">/);
+	assert.match(html, /<svg class="eng-column eng-tone--good"\s+x="80%" y="8%"/);
+	assert.equal((html.match(/<svg class="eng-column /g) || []).length, 3, "no column for a day without an actual");
+	assert.equal((html.match(/eng-column-chart__target/g) || []).length, 4, "a target tick on every day");
+	assert.match(html, /eng-column-chart__target" x1="2\.5%"\s+x2="22\.5%" y1="8%" y2="8%"/);
 	assert.match(html, /<span class="eng-columns__value">—<\/span>/);
+	assert.match(html, /eng-legend__item--partial">Partial</);
+	assert.doesNotMatch(loadPage().markup.briefing({ ...data, production_trend: [days[0]] }), /eng-legend__item--partial/,
+		"partial is only in the legend when a day is partial");
 });
 
 const fleetData = {
@@ -108,34 +138,54 @@ const fleetData = {
 	},
 };
 
-test("fleet status shows utilisation against target, machines down, risk and month outlook", () => {
+test("fleet status: graded cards, down and risk lists with pills, bars and chips, month outlook", () => {
 	const html = loadPage().markup.fleetStatus(fleetData);
-	assert.match(html, /<h2>Fleet status<\/h2>/);
-	assert.match(html, /Targets: availability 85%, utilisation 75%/);
-	assert.match(html, /eng-stat--bad"><dt>Utilisation<\/dt><dd>70%/, "excavator utilisation below 75%");
-	assert.match(html, /-5 pp against 75%/);
-	assert.match(html, /eng-stat--good"><dt>Availability<\/dt><dd>90%/);
-	assert.match(html, /9 open breakdowns · 7 down for 72 h or more · 7 more not shown/);
-	assert.match(html, /<span class="indicator red"><strong>TEST&lt;9&gt;<\/strong>\s+&nbsp;ADT<\/span>/);
-	assert.match(html, /<span class="indicator yellow"><strong>TEST-2<\/strong>/);
-	assert.match(html, /data-theme="amber" data-size="lg">30 h</);
+	assert.doesNotMatch(html, /<h2>/, "the view's name is on its button, not repeated as a heading");
+	assert.match(html, /eng-stat-grid eng-stat-grid--2/, "availability and utilisation side by side");
+	assert.match(html, /eng-text--warn">70%<\/strong><span class="eng-measure__gap eng-text--warn">-5 pp</, "utilisation 5 pp below 75% is amber");
+	assert.match(html, barPattern("warn", "70%", "75%"));
+	assert.match(html, /eng-text--bad">60%<\/strong><span class="eng-measure__gap eng-text--bad">-15 pp</, "15 pp below is red");
+	assert.match(html, /data-theme="gray"[^>]*>9 open</);
+	assert.match(html, /data-theme="red"[^>]*>7 ≥ 72 h</);
+	assert.match(html, /data-theme="gray"[^>]*>\+7 not shown</);
+	assert.match(html, /<li class="eng-line-row"><span class="eng-line-row__machine"><strong>TEST&lt;9&gt;<\/strong>\s+<span class="eng-swatch eng-tone--adts">ADT<\/span><\/span>/);
+	assert.match(html, /<span class="eng-swatch eng-tone--dozers">Dozer<\/span>/);
+	assert.match(html, /<svg class="eng-bar eng-tone--bad" height="14"[\s\S]*?<svg width="100%"[\s\S]*?<\/svg><\/svg><strong>4 d<\/strong>/,
+		"longest down is the full bar, the time at its end");
+	assert.match(html, /<svg class="eng-bar eng-tone--warn" height="14"[\s\S]*?<svg width="31\.3%"[\s\S]*?<strong>30 h<\/strong>/, "30 h of 96 h");
 	assert.match(html, /eng-note--line" title="Hose">Hose</, "first line of the reason only");
-	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its second line");
-	assert.match(html, /data-theme="red" data-size="lg">4 days</);
-	assert.match(html, /1 critical · 3 high/);
-	assert.match(html, /data-theme="red" data-size="lg">Critical</);
-	assert.match(html, /data-theme="amber" data-size="lg">High</);
-	assert.match(html, /<span class="indicator red"><strong>TEST-R2<\/strong>/, "dot uses the Machine Report colour");
-	assert.match(html, /eng-note eng-note--line" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;</);
-	const lists = html.match(/<ol class="eng-rank-list">[\s\S]*?<\/ol>/g);
-	const shape = (list) => list.replace(/>[^<]*</g, "><").replace(/data-theme="\w+"/g, "").replace(/title="[^"]*"/g, "");
-	assert.equal(lists.length, 2);
-	assert.equal(shape(lists[0]).split("<li>")[1], shape(lists[1]).split("<li>")[1], "down and risk rows have the same structure");
-	assert.equal((html.match(/<h4>[^<]+<\/h4><div class="eng-stat-grid eng-stat-grid--2">/g) || []).length, 3,
-		"availability and utilisation side by side in each fleet card");
-	assert.match(html, /eng-stat--bad"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/);
-	assert.match(html, /eng-stat--bad"><dt>Month forecast<\/dt>/);
+	assert.match(html, /eng-note--line" title="—">—</, "a row without a reason keeps its note");
+	assert.doesNotMatch(html, /class="indicator/, "no dot: the bar and pill carry the colour");
+	assert.match(html, /data-theme="red"[^>]*>1 critical</);
+	assert.match(html, /data-theme="amber"[^>]*>3 high</);
+	assert.match(html, /<span class="eng-line-row__measure"><span class="es-badge" data-theme="red"[^>]*>Critical<\/span><\/span>/);
+	assert.match(html, /<span class="eng-line-row__measure"><span class="es-badge" data-theme="amber"[^>]*>High<\/span><\/span>/);
+	assert.match(html, /<span class="eng-chips"><span class="eng-chip" title="Coolant &lt;low&gt;">Coolant &lt;low&gt;<\/span><\/span>/);
+	const rows = html.match(/<li class="eng-line-row">[\s\S]*?<\/li>/g);
+	assert.equal(rows.length, 4);
+	assert.ok(rows.every((row) => /^<li class="eng-line-row"><span class="eng-line-row__machine">[\s\S]*<\/span><span class="eng-line-row__measure">[\s\S]*<\/span><span class="eng-(note|chips)/.test(row)),
+		"down and risk rows have the same three columns on one line");
+	assert.match(html, /eng-stat--tint eng-stat--warn"><dt>Needed per day<\/dt><dd>37\D?143 <small>BCM/,
+		"needing up to 10% more than the daily target is amber");
+	const far = loadPage().markup.fleetStatus({ ...fleetData, month_outlook: { ...fleetData.month_outlook, needed_per_day: 87000 } });
+	assert.match(far, /eng-stat--tint eng-stat--bad"><dt>Needed per day</);
+	assert.match(html, /eng-stat--tint eng-stat--info"><dt>Days left<\/dt><dd>14</);
+	assert.match(html, /<div class="eng-month eng-tone--bad">/);
 	assert.doesNotMatch(html, /style=/);
+});
+
+test("risk findings: only the top one, then +n for the rest", () => {
+	const long = "Engine Oil Pressure Very Low: Engine Oil Pressure Data Valid";
+	const machine = (findings) => ({ ...fleetData, top_risk: { ...fleetData.top_risk,
+		machines: [{ ...fleetData.top_risk.machines[0], findings }] } });
+	const page = loadPage();
+	let html = page.markup.fleetStatus(machine(`${long} · Harsh braking · Breakdowns · +1 more`));
+	assert.match(html, new RegExp(`<span class="eng-chip" title="${long}">Engine Oil Pressure Very Low: Engine Oil Pressu…</span><span class="eng-chip eng-chip--more">\\+3</span></span>`));
+	assert.doesNotMatch(html, /title="Harsh braking"/, "two named findings left over plus the report's +1 more: +3");
+	html = page.markup.fleetStatus(machine("Harsh braking · Breakdowns"));
+	assert.match(html, /title="Harsh braking">Harsh braking<\/span><span class="eng-chip eng-chip--more">\+1</);
+	html = page.markup.fleetStatus(machine("Harsh braking"));
+	assert.doesNotMatch(html, /eng-chip--more/, "one finding: no +n");
 });
 
 test("fleet status without data says so", () => {
@@ -156,35 +206,48 @@ test("values are escaped", () => {
 	assert.doesNotMatch(page.markup.briefing(data), /EX<01>/);
 });
 
-test("briefing flags fleet groups below target and draws the trend", () => {
+test("briefing names the groups below target and grades each against it", () => {
 	const html = loadPage().markup.briefing(data);
-	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Fleet groups below availability target<\/dt><dd>1 of 2</);
-	assert.match(html, /eng-stat--flag eng-stat--bad"><dt>Excavators<\/dt><dd>-5 pp</);
-	assert.match(html, /eng-stat--flag eng-stat--good"><dt>Dozers<\/dt><dd>\+5 pp</);
-	assert.equal((html.match(/<li title=/g) || []).length, 2, "one label per day");
-	assert.match(html, /<svg viewBox="0 0 200 100" preserveAspectRatio="none">/);
-	assert.match(html, /eng-line-chart__series--target" d="M50 8 L150 8"/, "target on every day, at the top");
-	assert.match(html, /eng-line-chart__series--actual" d="M50 12\.6"/, "actual on complete days only");
-	assert.match(html, /eng-line-chart__series--partial" d="M150 17\.2"/, "partial on partial days only");
-	assert.match(html, /eng-line-chart__point--partial" d="M150 17\.2 h0"/);
-	assert.match(html, /class="eng-rank-list"/);
+	assert.match(html, /eng-stat--tint eng-stat--bad"><dt>Below availability target<\/dt><dd>Excavators</);
+	assert.match(html, /eng-stat--tint eng-stat--bad"><dt>Top breakdown driver<\/dt><dd>EX&lt;01&gt; <small>13 h/);
+	assert.match(html, /eng-stat--tint eng-stat--warn"><dt>Daily BCM gap<\/dt><dd>-1\D?000 /);
+	assert.match(html, /<div class="eng-stat eng-stat--tint eng-stat--warn"><div class="eng-measure">\s*<span class="eng-measure__label eng-swatch eng-tone--excavators">Excavators/);
+	assert.match(html, /<div class="eng-stat eng-stat--tint eng-stat--good"><div class="eng-measure">\s*<span class="eng-measure__label eng-swatch eng-tone--dozers">Dozers/);
+	assert.ok(html.indexOf("tone--excavators\">Excavators") < html.indexOf("tone--dozers\">Dozers"), "lowest availability first");
+	const none = loadPage().markup.briefing({ ...data, engineering: { ...data.engineering, excavators: { availability: 0.9 } } });
+	assert.match(none, /eng-stat--tint eng-stat--good"><dt>Below availability target<\/dt><dd>None</);
+	assert.match(html, /<svg class="eng-bar eng-tone--other"/, "breakdown bar in its group colour; unknown category is grey");
+});
+
+test("categories map to their fleet group colour", () => {
+	const machines = ["ADT's", "Excavators", "dozer", "Lightning Plant"].map((category, index) =>
+		({ machine: `T${index}`, category, reason: "", hours: 10, indicator: "green" }));
+	const html = loadPage().markup.fleetStatus({ ...fleetData, machines_down: { count: 4, red: 0, red_hours: 72, machines } });
+	assert.match(html, /eng-tone--adts">ADT&#39;s|eng-tone--adts">ADT's/);
+	assert.match(html, /eng-tone--excavators">Excavators</);
+	assert.match(html, /eng-tone--dozers">dozer</);
+	assert.match(html, /eng-tone--other">Lightning Plant</);
+	assert.match(html, /data-theme="gray"[^>]*>0 ≥ 72 h</, "no long breakdowns: grey pill");
 });
 
 test("no inline styles or old classes; components live in engineering.css", () => {
 	const page = loadPage();
 	const source = fs.readFileSync(script, "utf8");
 	assert.doesNotMatch(source, /style=|\.css\(|\.style\./);
-	assert.doesNotMatch(source, /class="site-dashboard/);
+	assert.doesNotMatch(source, /class="site-dashboard|eng-meter|<progress/);
 	for (const html of [page.markup.overview(data), page.markup.briefing(data)]) {
 		assert.doesNotMatch(html, /style=/);
 	}
 	const sheet = fs.readFileSync(css, "utf8");
-	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-meter", "eng-columns", "eng-line-chart", "eng-rank-list", "eng-text--bad", "eng-text--warn"]) {
+	for (const name of ["eng-board", "eng-stack", "eng-panel", "eng-stat", "eng-bar", "eng-bar__gap", "eng-bar__target",
+		"eng-column-chart", "eng-columns", "eng-rank-list", "eng-swatch", "eng-icon", "eng-chips", "eng-tone--adts",
+		"eng-text--bad", "eng-text--warn"]) {
 		assert.match(sheet, new RegExp(`\\.${name}\\b`), name);
 	}
 	assert.doesNotMatch(sheet, /\.site-dashboard/);
 	assert.match(sheet, /\.eng-board \.es-badge\[data-theme="red"\] \{\s+--c-fill: var\(--eng-bad-bg\);\s+--c-fg: var\(--eng-bad\);/,
-		"red pills use the same colours as the red flag tiles");
+		"red pills use the same colours as the red tiles");
+	assert.match(sheet, /\[data-theme="dark"\] \.eng-board \{[^}]*--eng-bad: var\(--red-300\);/, "lighter status colours in dark mode");
 	const board = sheet.split("Engineering board")[1].split("/* Machine Report")[0];
 	assert.doesNotMatch(board, /#[0-9a-f]{3,6}\b|rgba?\(|hsla?\(/i, "colours come from Frappe variables only");
 });

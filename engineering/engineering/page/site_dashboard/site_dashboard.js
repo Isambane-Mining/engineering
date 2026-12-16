@@ -6,9 +6,15 @@
     const dash = "—";
     const fleetGroups = [["Excavators", "excavators"], ["Dozers", "dozers"], ["ADTs", "adts"]];
     const views = ["Performance overview", "Operations briefing", "Fleet status"];
-    // Frappe badge themes: the level word and the down time sit in a pill of the same colour as their dot.
+    // Frappe badge theme for each risk level; down time is graded red / amber / green like its indicator.
     const riskTheme = { Critical: "red", High: "amber" };
-    const downTheme = { red: "red", yellow: "amber", green: "green" };
+    const downTone = { red: "bad", yellow: "warn", green: "good" };
+    const badgeTheme = { good: "green", warn: "amber", bad: "red", neutral: "gray" };
+    // Below target by no more than the margin is amber, further below is red.
+    const availabilityMargin = 0.05;
+    const productionMargin = 0.1;
+    const findingLength = 48;
+    const findingChipCount = 1;
     const escape = (value) => frappe.utils.escape_html(String(value ?? ""));
     const t = (label, args) => escape(__(label, args));
     const date = (value) => value ? frappe.datetime.str_to_user(value) : dash;
@@ -20,9 +26,32 @@
     const signed = (value, digits = 0) => Number.isFinite(value) && value > 0
         ? `+${number(value, digits)}` : number(value, digits);
     const clamp = (value, maximum) => Math.max(0, Math.min(maximum, value));
-    const tone = (bad) => bad ? "bad" : "";
+    const round = (value) => Math.round(value * 10) / 10;
 
-    // One .eng-stat; mods are eng-stat modifiers ("lg", "good", "bad", "flag", ...).
+    // good at or above the target, warn within the margin below it, bad further below; neutral without both.
+    function grade(value, target, margin) {
+        if (!Number.isFinite(value) || !Number.isFinite(target)) return "neutral";
+        if (value >= target) return "good";
+        return value >= target - margin ? "warn" : "bad";
+    }
+
+    // The fleet group of a category (excavators, dozers, adts), for its colour; "other" for the rest.
+    function groupOf(category) {
+        const name = String(category ?? "").trim().toLowerCase().replace(/s$/, "").replace(/['’]+$/, "");
+        return fleetGroups.find(([, key]) => key === `${name}s`)?.[1] ?? "other";
+    }
+
+    // A category with its fleet group's colour swatch in front.
+    const tag = (category) => category
+        ? `<span class="eng-swatch eng-tone--${groupOf(category)}">${escape(category)}</span>` : "";
+    const pill = (label, tone) => frappe.ui.badge.html({ label, theme: badgeTheme[tone] ?? tone, size: "md" });
+    // Lucide icon from the desk's sprite, in a tinted square.
+    const icon = (name, colour) => `<span class="eng-icon eng-icon--${colour}"><svg class="icon icon-sm" aria-hidden="true">
+        <use href="#icon-${name}"></use></svg></span>`;
+    const legend = (...items) => `<span class="eng-legend">${items.map(([mod, label]) =>
+        `<span class="eng-legend__item eng-legend__item--${mod}">${t(label)}</span>`).join("")}</span>`;
+
+    // One .eng-stat; mods are eng-stat modifiers ("lg", "tint", "good", "bad", ...).
     function stat(label, value, unit = "", ...mods) {
         const classes = ["eng-stat", ...(value === dash ? ["muted"] : mods).filter(Boolean).map((mod) => `eng-stat--${mod}`)];
         const suffix = value === dash || !unit ? "" : ` <small>${t(unit)}</small>`;
@@ -31,109 +60,136 @@
 
     const stats = (items, columns = "") =>
         `<dl class="eng-stat-grid${columns ? ` eng-stat-grid--${columns}` : ""}">${items.join("")}</dl>`;
-    const note = (text) => `<p class="eng-note">${text}</p>`;
     const empty = (message) => `<p class="eng-empty">${t(message)}</p>`;
 
-    function panel(title, content, mod = "") {
-        return `<section class="eng-panel${mod ? ` eng-panel--${mod}` : ""}"><h3>${t(title)}</h3>${content}</section>`;
+    // A card with an icon and h3 title; aside sits at the right of the title (pills, legend).
+    function panel(title, content, { mod = "", aside = "", glyph = null } = {}) {
+        return `<section class="eng-panel${mod ? ` eng-panel--${mod}` : ""}">
+            <header class="eng-panel__head">${glyph ? icon(...glyph) : ""}<h3>${t(title)}</h3>
+                ${aside ? `<div class="eng-panel__aside">${aside}</div>` : ""}</header>${content}</section>`;
     }
 
-    function meter(value, max, label, mod = "") {
-        if (!Number.isFinite(value)) return "";
-        return `<progress class="eng-meter${mod ? ` eng-meter--${mod}` : ""}" max="${max}" value="${clamp(value, max)}"
-            aria-label="${escape(label)}"></progress>`;
+    // A bar from 0 to max in the tone's colour, over a lighter track of the same colour. A 2px gap after the
+    // fill marks where it ends; ahead is a lighter fill behind it (the forecast), target a dark tick.
+    // Lengths are SVG attributes in % (no CSS in the markup); px heights keep the 4px rounded ends round.
+    function bar(value, max, { tone = "neutral", target, ahead, label = "", thin = false } = {}) {
+        if (!Number.isFinite(value) || !(max > 0)) return "";
+        const [height, top, size] = thin ? [14, 3, 8] : [20, 4, 12];
+        const radius = Math.min(4, size / 2);
+        const at = (amount) => `${round(clamp(amount / max, 1) * 100)}%`;
+        const fill = (amount, part) => `<svg width="${at(amount)}" overflow="visible">
+            <rect class="eng-bar__${part}" y="${top}" width="100%" height="${size}" rx="${radius}"></rect>
+            <rect class="eng-bar__gap" x="100%" y="${top}" width="2" height="${size}"></rect></svg>`;
+        const tick = Number.isFinite(target)
+            ? `<line class="eng-bar__target" x1="${at(target)}" x2="${at(target)}" y1="0" y2="${height}"></line>` : "";
+        return `<svg class="eng-bar eng-tone--${tone}" height="${height}" role="img" aria-label="${escape(label)}">
+            <rect class="eng-bar__track" y="${top}" width="100%" height="${size}" rx="${radius}"></rect>
+            ${Number.isFinite(ahead) && ahead > value ? fill(ahead, "ahead") : ""}${fill(value, "fill")}${tick}</svg>`;
     }
 
-    function sectionHeading(title, detail) {
-        return `<div class="eng-section-heading"><h2>${t(title)}</h2><p>${detail}</p></div>`;
+    // Month to date (fill) and forecast (lighter) against the month target (tick), with the three figures as its key.
+    function monthBar(toDate, forecast, target) {
+        const max = Math.max(...[toDate, forecast, target].filter(Number.isFinite));
+        if (!Number.isFinite(toDate) || !(max > 0)) return "";
+        const tone = grade(forecast / target, 1, productionMargin);
+        const label = __("Month to date {0}, forecast {1}, target {2} BCM", [number(toDate), number(forecast), number(target)]);
+        return `<div class="eng-month eng-tone--${tone}">${stats([
+            stat("Month to date", number(toDate), "BCM", "sm", "key-fill"),
+            stat("Month forecast", number(forecast), "BCM", "sm", "key-ahead", tone),
+            stat("Month target", number(target), "BCM", "sm", "key-target"),
+        ], 3)}${bar(toDate, max, { tone, ahead: forecast, target, label })}</div>`;
+    }
+
+    // Availability or utilisation against its target: the value and pp gap in its grade's colour, then a bar
+    // with the target tick.
+    function measure(label, value, target, key = "") {
+        const tone = grade(value, target, availabilityMargin);
+        const shown = percent(value);
+        const gap = shown !== dash && Number.isFinite(target)
+            ? `<span class="eng-measure__gap eng-text--${tone}">${t("{0} pp", [signed((value - target) * 100, 1)])}</span>` : "";
+        return `<div class="eng-measure">
+            <span class="eng-measure__label${key ? ` eng-swatch eng-tone--${key}` : ""}">${t(label)}</span>
+            <strong class="eng-measure__value eng-text--${shown === dash ? "muted" : tone}">${escape(shown)}</strong>${gap}
+            ${bar(value, 1, { tone, target, label: __("{0} {1}, target {2}", [__(label), shown, percent(target)]) })}</div>`;
     }
 
     function production(data) {
-        const bad = data.variance < 0;
-        const achievement = Number.isFinite(data.achievement) ? `${number(data.achievement, 2)}%` : dash;
-        const snapshot = data.date
-            ? t(data.partial ? "{0} · Partial snapshot" : "{0} · Latest daily snapshot", [date(data.date)])
-            : t("No daily snapshot available");
-        return panel("Production performance", note(snapshot)
-            + stats([
+        const tone = grade(data.achievement / 100, 1, productionMargin);
+        const achievement = Number.isFinite(data.achievement) ? `${number(data.achievement, 1)}%` : dash;
+        const aside = data.date
+            ? pill(date(data.date), "neutral") + (data.partial ? pill(__("Partial"), "warn") : "")
+            : pill(__("No daily snapshot"), "neutral");
+        return panel("Production performance", stats([
                 stat("Daily actual", number(data.actual), "BCM", "lg"),
-                stat("Target achievement", achievement, "", "lg", tone(bad)),
+                stat("Target achievement", achievement, "", "lg", tone),
             ], 2)
-            + meter(data.achievement, 100, __("Daily target achievement"), bad ? "bad" : "")
+            + bar(data.actual, Math.max(data.actual ?? 0, data.target ?? 0), { tone, target: data.target,
+                label: __("Daily actual {0} BCM, target {1} BCM", [number(data.actual), number(data.target)]) })
             + stats([
                 stat("Daily target", number(data.target), "BCM", "sm"),
-                stat("Daily variance", signed(data.variance), "BCM", "sm", tone(bad)),
+                stat("Daily variance", signed(data.variance), "BCM", "sm", tone),
                 stat("Average BCM/h", number(data.bcm_per_hour, 1), "", "sm"),
-                stat("Month target", number(data.month_target), "BCM", "sm"),
-                stat("Month forecast", number(data.month_forecast), "BCM", "sm"),
-            ], 5));
+            ], 3)
+            + monthBar(data.month_to_date, data.month_forecast, data.month_target),
+            { aside, glyph: ["trending-up", "blue"] });
+    }
+
+    // One card per fleet group; stacked puts utilisation under availability for a narrow panel.
+    function groupCards(data, stacked = false) {
+        return `<div class="eng-stat-grid eng-stat-grid--3">${fleetGroups.map(([label, key]) => {
+            const row = data[key] ?? {};
+            return `<div class="eng-stat eng-stat--group eng-tone--${key}"><h4 class="eng-swatch">${t(label)}</h4>
+                <div class="eng-stat-grid eng-stat-grid--${stacked ? 1 : 2}">
+                    ${measure("Availability", row.availability, data.availability_target)}
+                    ${measure("Utilisation", row.utilisation, data.utilisation_target)}</div></div>`;
+        }).join("")}</div>`;
     }
 
     function engineering(data) {
-        const target = Number.isFinite(data.availability_target)
-            ? t("Availability target {0}", [percent(data.availability_target)]) : t("Availability target unavailable");
-        const cards = fleetGroups.map(([label, key]) => {
-            const row = data[key] ?? {};
-            const below = Number.isFinite(row.availability) && row.availability < data.availability_target;
-            const mod = below ? "bad" : "good";
-            return `<div class="eng-stat"><h4>${t(label)}</h4>
-                <dl>${stat("Availability", percent(row.availability), "", "plain", mod)}</dl>
-                ${meter(row.availability, 1, __("{0} availability", [__(label)]), mod)}
-                <dl>${stat("Utilisation", percent(row.utilisation), "", "plain")}</dl>
-            </div>`;
-        });
-        return panel("Engineering performance", note(target)
-            + `<div class="eng-stat-grid eng-stat-grid--3">${cards.join("")}</div>`
-            + note(t("Machines in A&U calculation · {0}", [number(data.reporting_fleet)])));
+        const machines = Number.isFinite(data.reporting_fleet)
+            ? pill(__("{0} machines", [number(data.reporting_fleet)]), "neutral") : "";
+        return panel("Engineering performance", groupCards(data, true),
+            { aside: machines + legend(["target", "Target"]), glyph: ["wrench", "violet"] });
     }
 
     function overview(data) {
         const safety = data.safety ?? {};
         const announcement = data.announcement_title || data.announcement_message
             ? `<h4>${escape(data.announcement_title)}</h4><p class="eng-note">${escape(data.announcement_message)}</p>`
-            : note(t("No announcement has been posted."));
-        return `${sectionHeading(views[0], t("Data through {0}", [date(data.through_date)]))}
-            ${panel("Safety performance", stats([
-                stat("LTI-free days", number(safety.lti_free_days), "", "lg", "good"),
+            : empty("No announcement has been posted.");
+        return `${panel("Safety performance", stats([
+                stat("LTI-free days", number(safety.lti_free_days), "", "lg", "tint", "good"),
                 stat("Scratch-free days", dash, "", "lg"),
                 stat("LTIFR", dash, "", "lg"),
-                stat("Incidents in period", number(safety.incidents), "", "lg", safety.incidents > 0 ? "bad" : "good"),
-            ], 4))}
+                stat("Incidents in period", number(safety.incidents), "", "lg", "tint", safety.incidents > 0 ? "bad" : "good"),
+            ], 4), { glyph: ["shield-check", "green"] })}
             <div class="eng-row">${production(data.production ?? {})}${engineering(data.engineering ?? {})}</div>
             <div class="eng-row eng-row--2-1">${panel("Operator hours and diesel", stats([
-                stat("Working hours", number(data.engineering?.working_hours, 1), "h", "sm"),
-                stat("Diesel issued", number(data.diesel_issued, 1), "L", "sm"),
-            ], 2))}
-                ${panel("Employee announcements", announcement, "accent")}</div>`;
+                stat("Working hours", number(data.engineering?.working_hours, 0), "h", "tint", "info"),
+                stat("Diesel issued", number(data.diesel_issued, 0), "L", "tint", "info"),
+            ], 2), { glyph: ["fuel", "blue"] })}
+                ${panel("Employee announcements", announcement, { mod: "accent", glyph: ["megaphone", "gray"] })}</div>`;
     }
 
-    // SVG path through the values that are set; days without a value are skipped.
-    function linePath(values, y) {
-        return values
-            .map((value, index) => Number.isFinite(value) ? [index * 100 + 50, y(value)] : null)
-            .filter(Boolean)
-            .map(([x, at], index) => `${index ? "L" : "M"}${x} ${at}`)
-            .join(" ");
-    }
-
-    // One line per series, with a dot on each value.
-    function series(name, values, y) {
-        const dots = values.map((value, index) => Number.isFinite(value)
-            ? `<path class="eng-line-chart__point eng-line-chart__point--${name}" d="M${index * 100 + 50} ${y(value)} h0"
-                vector-effect="non-scaling-stroke"></path>` : "");
-        return `<path class="eng-line-chart__series eng-line-chart__series--${name}" d="${linePath(values, y)}"
-            vector-effect="non-scaling-stroke"></path>${dots.join("")}`;
-    }
-
+    // Columns of daily actual BCM in their grade's colour (lighter when partial), a target tick across each day.
     function productionTrend(days) {
-        if (!days.length) return panel("Production trend", empty("No daily production snapshots are available for this period."));
+        const glyph = ["chart-column", "blue"];
+        if (!days.length) {
+            return panel("Production trend", empty("No daily production snapshots are available for this period."), { glyph });
+        }
         const maximum = Math.max(1, ...days.flatMap(({ actual, target }) => [actual ?? 0, target ?? 0]));
-        const y = (value) => Math.round((100 - (clamp(value, maximum) / maximum) * 92) * 10) / 10;
-        const lines = [
-            series("target", days.map(({ target }) => target), y),
-            series("actual", days.map(({ actual, partial }) => partial ? null : actual), y),
-            series("partial", days.map(({ actual, partial }) => partial ? actual : null), y),
-        ];
+        const top = (value) => round(100 - (clamp(value, maximum) / maximum) * 92);
+        const slot = 100 / days.length;
+        const marks = days.map(({ actual, target, partial }, index) => {
+            const x = index * slot;
+            const column = Number.isFinite(actual) && actual > 0
+                ? `<svg class="eng-column eng-tone--${grade(actual / target, 1, productionMargin)}${partial ? " eng-column--partial" : ""}"
+                    x="${round(x + slot * 0.2)}%" y="${top(actual)}%" width="${round(slot * 0.6)}%" height="${round(100 - top(actual))}%">
+                    <rect width="100%" height="100%" rx="4"></rect><rect y="50%" width="100%" height="50%"></rect></svg>` : "";
+            const tick = Number.isFinite(target) ? `<line class="eng-column-chart__target" x1="${round(x + slot * 0.1)}%"
+                x2="${round(x + slot * 0.9)}%" y1="${top(target)}%" y2="${top(target)}%"></line>` : "";
+            return column + tick;
+        });
         const labels = days.map(({ date: day, actual, target, partial }) => {
             const tip = __("{0}. Actual {1} BCM. Target {2} BCM.", [date(day), number(actual), number(target)])
                 + (partial ? ` ${__("Partial snapshot.")}` : "");
@@ -142,44 +198,41 @@
                 <time datetime="${escape(day)}">${escape(shortDate.format(new Date(`${day}T00:00:00Z`)))}</time>
             </li>`;
         });
-        return panel("Production trend", `
-            <div class="eng-chart-meta"><span>${t("{0} to {1} · BCM", [date(days[0].date), date(days.at(-1).date)])}</span>
-                <span class="eng-legend"><span class="eng-legend__item eng-legend__item--actual">${t("Actual")}</span>
-                    <span class="eng-legend__item eng-legend__item--target">${t("Target")}</span>
-                    <span class="eng-legend__item eng-legend__item--partial">${t("Partial")}</span></span></div>
-            <div class="eng-line-chart" aria-hidden="true">
-                <svg viewBox="0 0 ${days.length * 100} 100" preserveAspectRatio="none">${lines.join("")}</svg>
-            </div>
-            <ol class="eng-columns">${labels.join("")}</ol>`);
+        const keys = [["target", "Target"], ["good", "≥ target"], ["warn", "≥ 90%"], ["bad", "< 90%"]];
+        if (days.some(({ partial }) => partial)) keys.push(["partial", "Partial"]);
+        return panel("Production trend", `<div class="eng-column-chart" aria-hidden="true"><svg>${marks.join("")}</svg></div>
+            <ol class="eng-columns">${labels.join("")}</ol>`, { aside: legend(...keys), glyph });
     }
 
     function breakdowns(data) {
         const rows = data.top_breakdowns;
+        const glyph = ["wrench", "red"];
         if (!rows?.length) {
             return panel("Breakdown drivers", empty(rows
                 ? "No breakdown hours recorded in the A&U calculation."
-                : "Breakdown hours are unavailable for this period."));
+                : "Breakdown hours are unavailable for this period."), { glyph });
         }
         const items = rows.map(({ fleet, category, hours }) => `<li>
-            <div class="eng-rank-list__item"><span><strong>${escape(fleet)}</strong> ${escape(category)}</span>
-                <strong>${t("{0} h", [number(hours, 1)])}</strong></div>
-            ${meter(hours, rows[0].hours, __("{0}: {1} breakdown hours", [fleet, number(hours, 1)]), "bad")}
+            <div class="eng-rank-list__item"><span><strong>${escape(fleet)}</strong> ${tag(category)}</span>
+                <strong>${t("{0} h", [number(hours)])}</strong></div>
+            ${bar(hours, rows[0].hours, { tone: groupOf(category), label: __("{0}: {1} breakdown hours", [fleet, number(hours)]) })}
         </li>`);
-        return panel("Breakdown drivers", note(t("Top machines by breakdown hours during scheduled shifts"))
-            + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+        return panel("Breakdown drivers", `<ol class="eng-rank-list">${items.join("")}</ol>`,
+            { aside: pill(__("Breakdown hours"), "neutral"), glyph });
     }
 
     function availabilityGaps(target, measured, data) {
+        const glyph = ["target", "violet"];
         if (!measured.length || !Number.isFinite(target)) {
-            return panel("Fleet availability vs target", empty("No availability comparisons are available for this period."));
+            return panel("Availability vs target", empty("No availability comparisons are available for this period."), { glyph });
         }
         const rows = [...measured].sort(([, a], [, b]) => data[a].availability - data[b].availability);
         const cards = rows.map(([label, key]) => {
-            const gap = (data[key].availability - target) * 100;
-            return stat(label, __("{0} pp", [signed(gap, 1)]), "", "lg", "flag", gap < 0 ? "bad" : "good");
+            const tone = grade(data[key].availability, target, availabilityMargin);
+            return `<div class="eng-stat eng-stat--tint eng-stat--${tone}">${measure(label, data[key].availability, target, key)}</div>`;
         });
-        return panel("Fleet availability vs target",
-            note(t("Percentage-point difference from the {0} availability target", [percent(target)])) + stats(cards, 3));
+        return panel("Availability vs target", `<div class="eng-stat-grid eng-stat-grid--3">${cards.join("")}</div>`,
+            { aside: legend(["target", "Target"]), glyph });
     }
 
     function briefing(data) {
@@ -188,97 +241,99 @@
         const target = engineering.availability_target;
         const measured = fleetGroups.filter(([, key]) => Number.isFinite(engineering[key]?.availability));
         const below = Number.isFinite(target) ? measured.filter(([, key]) => engineering[key].availability < target) : [];
-        const availability = measured.length && Number.isFinite(target)
-            ? __("{0} of {1}", [below.length, measured.length]) : dash;
+        const belowNames = !measured.length || !Number.isFinite(target) ? dash
+            : below.length ? below.map(([label]) => __(label)).join(" · ") : __("None");
         const breakdown = engineering.top_breakdowns?.[0];
-        return `${sectionHeading(views[1], t("Data through {0}", [date(data.through_date)]))}
-            ${stats([
+        const gapTone = production.variance < 0 ? grade(production.achievement / 100, 1, productionMargin) : "good";
+        return `${stats([
                 stat(production.partial ? "Daily BCM gap · partial" : "Daily BCM gap", signed(production.variance), "BCM",
-                    "lg", "flag", tone(production.variance < 0)),
-                stat("Fleet groups below availability target", availability, "", "lg", "flag", tone(below.length)),
-                stat("Top breakdown driver", breakdown?.fleet ?? dash, "", "lg", "flag"),
+                    "lg", "tint", gapTone),
+                stat("Below availability target", belowNames, "", "lg", "tint", below.length ? "bad" : "good"),
+                stat("Top breakdown driver", breakdown?.fleet ?? dash, breakdown ? __("{0} h", [number(breakdown.hours)]) : "",
+                    "lg", "tint", "bad"),
             ], 3)}
             <div class="eng-row eng-row--3-2">${productionTrend(data.production_trend ?? [])}${breakdowns(engineering)}</div>
             ${availabilityGaps(target, measured, engineering)}`;
     }
 
-    // Availability or utilisation of one fleet group against its target.
-    function fleetMeasure(label, value, target) {
-        if (!Number.isFinite(value)) return `<div><dl>${stat(label, dash, "", "plain")}</dl></div>`;
-        const below = Number.isFinite(target) && value < target;
-        const gap = Number.isFinite(target)
-            ? note(t("{0} pp against {1}", [signed((value - target) * 100, 1), percent(target)])) : "";
-        return `<div><dl>${stat(label, percent(value), "", "plain", "lg", below ? "bad" : "good")}</dl>
-            ${meter(value, 1, __("{0} against target", [__(label)]), below ? "bad" : "good")}${gap}</div>`;
+    const durationLabel = (hours) => hours < 48 ? __("{0} h", [number(hours)]) : __("{0} d", [number(hours / 24)]);
+
+    // One line per machine: machine and category, then what the list measures, then a note or chips.
+    // Both lists use the same three columns, so side by side they line up row for row.
+    function rankRow(machine, category, measure, detail) {
+        return `<li class="eng-line-row"><span class="eng-line-row__machine"><strong>${escape(machine)}</strong>
+            ${tag(category)}</span>${measure}${detail}</li>`;
     }
 
-    function fleetCards(data) {
-        const cards = fleetGroups.map(([label, key]) => {
-            const row = data[key] ?? {};
-            return `<div class="eng-stat"><h4>${t(label)}</h4><div class="eng-stat-grid eng-stat-grid--2">
-                ${fleetMeasure("Availability", row.availability, data.availability_target)}
-                ${fleetMeasure("Utilisation", row.utilisation, data.utilisation_target)}
-            </div></div>`;
-        });
-        return panel("Availability and utilisation", note(t("Targets: availability {0}, utilisation {1}",
-            [percent(data.availability_target), percent(data.utilisation_target)]))
-            + `<div class="eng-stat-grid eng-stat-grid--3">${cards.join("")}</div>`);
-    }
+    const firstLine = (text) => text?.trim() ? text.trim().split("\n")[0] : dash;
+    const lineNote = (text) => `<span class="eng-note eng-note--line" title="${escape(text)}">${escape(text)}</span>`;
 
-    const durationLabel = (hours) => hours < 48 ? __("{0} h", [number(hours, 1)]) : __("{0} days", [number(hours / 24, 1)]);
-
-    // One ranked row: machine and category, a value on the right, then one muted line. Every row has the
-    // same two lines, so lists side by side line up row for row.
-    // indicator is a Frappe indicator colour (red, orange, yellow, green, gray) for the dot before the machine.
-    function rankRow(machine, category, value, theme, detail, indicator) {
-        const text = detail?.trim() ? detail.trim().split("\n")[0] : dash;
-        return `<li>
-            <div class="eng-rank-list__item"><span class="indicator ${escape(indicator || "gray")}"><strong>${escape(machine)}</strong>
-                &nbsp;${escape(category)}</span>
-                ${frappe.ui.badge.html({ label: value, theme: theme || "gray", size: "lg" })}</div>
-            <p class="eng-note eng-note--line" title="${escape(text)}">${escape(text)}</p>
-        </li>`;
-    }
-
+    // Time down as a bar (its colour is the 24 h / 72 h grade) with the time at its end.
     function machinesDown(down) {
-        if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."));
-        if (!down.count) return panel("Machines down now", empty("No open breakdowns."));
-        const items = down.machines.map(({ machine, category, reason, hours, indicator }) =>
-            rankRow(machine, category, durationLabel(hours), downTheme[indicator], reason, indicator));
-        const more = down.count > down.machines.length ? ` · ${t("{0} more not shown", [down.count - down.machines.length])}` : "";
-        return panel("Machines down now",
-            `<p class="eng-note eng-note--line">${t("{0} open breakdowns · {1} down for {2} h or more", [down.count, down.red, down.red_hours])}${more}</p>`
-            + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+        const glyph = ["clock", "red"];
+        if (!down) return panel("Machines down now", empty("Breakdown records are unavailable."), { glyph });
+        if (!down.count) return panel("Machines down now", empty("No open breakdowns."), { glyph });
+        const longest = down.machines[0]?.hours;
+        const items = down.machines.map(({ machine, category, reason, hours, indicator }) => rankRow(machine, category,
+            `<span class="eng-line-row__measure">${bar(hours, longest, { tone: downTone[indicator], thin: true,
+                label: durationLabel(hours) })}<strong>${escape(durationLabel(hours))}</strong></span>`,
+            lineNote(firstLine(reason))));
+        const more = down.count - down.machines.length;
+        const aside = pill(__("{0} open", [down.count]), "neutral")
+            + pill(__("{0} ≥ {1} h", [down.red, down.red_hours]), down.red ? "bad" : "neutral")
+            + (more > 0 ? pill(__("+{0} not shown", [more]), "neutral") : "");
+        return panel("Machines down now", `<ol class="eng-rank-list eng-rank-list--down">${items.join("")}</ol>`, { aside, glyph });
+    }
+
+    // The top finding as a chip (full text in the tooltip), then "+n" for the rest. The report already
+    // cuts the list with a last "+n more", which is added to the count.
+    function findingChips(findings) {
+        const parts = (findings ?? "").split(" · ").map((part) => part.trim()).filter(Boolean);
+        if (!parts.length) return lineNote(dash);
+        const cut = parts.at(-1).match(/^\+(\d+)/);
+        const named = cut ? parts.slice(0, -1) : parts;
+        const hidden = named.length - findingChipCount + (cut ? Number(cut[1]) : 0);
+        const chips = named.slice(0, findingChipCount).map((part) => {
+            const short = part.length > findingLength ? `${part.slice(0, findingLength - 1).trimEnd()}…` : part;
+            return `<span class="eng-chip" title="${escape(part)}">${escape(short)}</span>`;
+        });
+        if (hidden > 0) chips.push(`<span class="eng-chip eng-chip--more">${t("+{0}", [hidden])}</span>`);
+        return `<span class="eng-chips">${chips.join("")}</span>`;
     }
 
     function topRisk(risk) {
-        if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."));
-        if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."));
-        const items = risk.machines.map(({ machine, category, risk: level, findings, indicator }) =>
-            rankRow(machine, category, __(level), riskTheme[level], findings, indicator));
-        return panel("Top risk machines",
-            `<p class="eng-note eng-note--line">${t("{0} critical · {1} high · graded by the Machine Report, last 30 days",
-                [risk.critical, risk.high])}</p>`
-            + `<ol class="eng-rank-list">${items.join("")}</ol>`);
+        const glyph = ["triangle-alert", "amber"];
+        if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."), { glyph });
+        if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."), { glyph });
+        const items = risk.machines.map(({ machine, category, risk: level, findings }) => rankRow(machine, category,
+            `<span class="eng-line-row__measure">${frappe.ui.badge.html({ label: __(level), theme: riskTheme[level] || "gray" })}</span>`,
+            findingChips(findings)));
+        const aside = pill(__("{0} critical", [risk.critical]), risk.critical ? "bad" : "neutral")
+            + pill(__("{0} high", [risk.high]), risk.high ? "warn" : "neutral");
+        return panel("Top risk machines", `<ol class="eng-rank-list eng-rank-list--risk">${items.join("")}</ol>`, { aside, glyph });
+    }
+
+    // Needed per day against the daily target: at or under it is good, up to the margin over it amber.
+    function neededTone(needed, daily) {
+        if (!Number.isFinite(needed) || !Number.isFinite(daily)) return "neutral";
+        return needed <= daily ? "good" : grade(daily / needed, 1, productionMargin);
     }
 
     function monthOutlook(outlook) {
-        if (!outlook?.date) return panel("Month outlook", empty("No month-to-date production is available."));
-        const behind = Number.isFinite(outlook.needed_per_day) && Number.isFinite(outlook.daily_target)
-            && outlook.needed_per_day > outlook.daily_target;
-        return panel("Month outlook", note(t("As of {0}", [date(outlook.date)])) + stats([
-            stat("Month to date", number(outlook.month_to_date), "BCM", "sm"),
-            stat("Month target", number(outlook.month_target), "BCM", "sm"),
-            stat("Month forecast", number(outlook.forecast), "BCM", "sm",
-                outlook.forecast < outlook.month_target ? "bad" : "good"),
-            stat("Days left", number(outlook.days_left), "", "sm"),
-            stat("Needed per day", number(outlook.needed_per_day), "BCM", "sm", behind ? "bad" : "good"),
-        ], 5));
+        const glyph = ["calendar-days", "blue"];
+        if (!outlook?.date) return panel("Month outlook", empty("No month-to-date production is available."), { glyph });
+        return panel("Month outlook", `<div class="eng-row eng-row--2-1">
+            ${monthBar(outlook.month_to_date, outlook.forecast, outlook.month_target)}
+            ${stats([
+                stat("Days left", number(outlook.days_left), "", "tint", "info"),
+                stat("Needed per day", number(outlook.needed_per_day), "BCM", "tint",
+                    neededTone(outlook.needed_per_day, outlook.daily_target)),
+            ], 2)}</div>`, { aside: pill(date(outlook.date), "neutral") + legend(["target", "Target"]), glyph });
     }
 
     function fleetStatus(data) {
-        return `${sectionHeading(views[2], t("Data through {0}", [date(data.through_date)]))}
-            ${fleetCards(data.engineering ?? {})}
+        return `${panel("Availability and utilisation", groupCards(data.engineering ?? {}),
+                { aside: legend(["target", "Target"]), glyph: ["gauge", "violet"] })}
             <div class="eng-row">${machinesDown(data.machines_down)}${topRisk(data.top_risk)}</div>
             ${monthOutlook(data.month_outlook)}`;
     }
@@ -362,7 +417,8 @@
             board.querySelector("[data-site]").textContent = data.site || __("Site dashboard");
             board.querySelector("[data-period]").innerHTML = data.from_date
                 ? `<span class="eng-chip">${t(data.override_dates ? "Manual dates" : "Current MPP")}</span>
-                    ${t("{0} to {1}", [date(data.from_date), date(data.to_date)])}` : "";
+                    ${t("{0} to {1}", [date(data.from_date), date(data.to_date)])}
+                    ${data.through_date ? `<span>· ${t("Data through {0}", [date(data.through_date)])}</span>` : ""}` : "";
             board.querySelector("[data-settings]").hidden = !data.can_edit;
             if (data.message) {
                 controls.hidden = true;
