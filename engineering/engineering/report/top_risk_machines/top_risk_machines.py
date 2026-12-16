@@ -3,10 +3,11 @@
 """Top Risk Machines: every machine at a site, ranked by its Machine Report findings.
 
 Each machine is graded with the Machine Report's own rules, so a
-severity here always matches that report. Machines rank in this order:
+severity here always matches that report. Only IoT and Condition findings count
+(the Machine Report's RISK_SECTIONS); Shifts checks are left out. Machines rank in
+this order:
 1. High-severity IoT faults (Critical, then High),
-2. paper shift checks (High, then Medium),
-3. other IoT faults (Medium),
+2. other IoT faults (Medium),
 then condition findings (breakdowns, oil), other Medium findings and
 breakdown hours. Machines without IoT data are ranked on the same steps. By
 default only machines the Machine Report rates High or Critical are shown;
@@ -68,7 +69,7 @@ RISK_LEVELS = {"High and up": 3, "All": 0}
 DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
-SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_SHIFT: 1}
+SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
 
 
 def execute(filters=None):
@@ -515,7 +516,7 @@ def _latest_services(rows):
 
 
 def summarize(rows, data):
-	"""Counts of a machine's Machine Report findings by severity and section."""
+	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows don't count."""
 	summary = {
 		"critical": 0,
 		"high": 0,
@@ -523,36 +524,32 @@ def summarize(rows, data):
 		"iot_critical": 0,
 		"iot_high": 0,
 		"iot_other": 0,
-		"paper": 0,
-		"paper_medium": 0,
 		"condition_critical": 0,
 		"condition": 0,
 	}
 	findings, iot_faults = [], []
 	for row in rows:
+		section = row.get("section")
+		if section not in report.RISK_SECTIONS:
+			continue
 		severity = row.get("severity")
 		rank = report.SEVERITY_RANK.get(severity, 0)
-		section = row.get("section")
 		if section == report.SECTION_IOT and rank >= report.SEVERITY_RANK["Medium"]:
 			iot_faults.append(severity)
 		if severity in ("Medium", "Watch"):
 			summary["medium"] += 1
 			if section == report.SECTION_IOT:
 				summary["iot_other"] += 1
-			elif section == report.SECTION_SHIFT:
-				summary["paper_medium"] += 1
 		if rank < report.SEVERITY_RANK["High"]:
 			continue
 		summary["critical" if severity == "Critical" else "high"] += 1
 		if section == report.SECTION_IOT:
 			summary["iot_critical" if severity == "Critical" else "iot_high"] += 1
-		elif section == report.SECTION_SHIFT:
-			summary["paper"] += 1
 		else:
 			summary["condition"] += 1
 			summary["condition_critical"] += severity == "Critical"
 		findings.append({"section": section, "indicator": row.get("indicator") or "", "severity": severity})
-	# Same order as the ranking: IoT, then paper, then condition.
+	# Same order as the ranking: IoT, then condition.
 	findings.sort(key=lambda f: (SECTION_ORDER.get(f["section"], 2), -report.SEVERITY_RANK[f["severity"]]))
 	breakdowns = [r for r in (data.get("breakdowns") or []) if (r.get("downtime_type") or "") == "Breakdown"]
 	summary.update(
@@ -574,8 +571,6 @@ def rank_key(machine):
 	return (
 		-machine["iot_critical"],
 		-machine["iot_high"],
-		-machine["paper"],
-		-machine["paper_medium"],
 		-machine["iot_other"],
 		-machine["condition_critical"],
 		-machine["condition"],
@@ -702,8 +697,8 @@ def build_message(result, filters):
 	totals = result["totals"]
 	lines = [
 		_(
-			"Ranked by: 1. High IoT faults (Critical, then High), 2. paper checks (High, then Medium), "
-			"3. other IoT faults, then condition and breakdown hours."
+			"Ranked by: 1. High IoT faults (Critical, then High), 2. other IoT faults, "
+			"then condition and breakdown hours. Shift checks don't count."
 		)
 	]
 	if filters["min_risk"]:

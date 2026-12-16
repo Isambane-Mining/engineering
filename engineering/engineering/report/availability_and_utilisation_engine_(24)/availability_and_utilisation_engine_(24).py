@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, get_datetime, now_datetime
 
+from engineering.controllers import asset_site_history
 from engineering.engineering.machine_exclusions import is_pre_use_au_excluded
 from engineering.engineering.doctype.availability_and_utilisation.availability_and_utilisation import get_shift_timings
 from engineering.engineering.report.availability_and_utilisation_engine import availability_and_utilisation_engine as sources
@@ -83,7 +84,7 @@ def read_assets(f):
     if not planning:
         return [], {}
     days = sources.build_planning_map(planning)
-    assets = sources.get_assets(planning, f.assets, f.companies, f.asset_ownership)
+    assets = sources.get_assets(planning, f.assets, f.companies, f.asset_ownership, f.from_date, f.to_date)
     allowed_assets = set(frappe.get_list('Asset', filters={'name': ['in', [a.name for a in assets]]},
         pluck='name', limit_page_length=0)) if assets else set()
     assets = [a for a in assets if a.name in allowed_assets and not any(
@@ -195,6 +196,10 @@ def build_rows(f, assets, days, preuse, pbm):
                 shifts = set(sources.get_shifts(system)) | observed_shifts[key]
 
                 for shift in sorted(shifts):
+                    # a moved machine counts at the site it was at when the shift started
+                    if not asset_site_history.at_site(asset, system, shift, day):
+                        continue
+
                     start, end = get_shift_timings(canonical_system, shift, str(day))
 
                     if not start or not end or end <= start:

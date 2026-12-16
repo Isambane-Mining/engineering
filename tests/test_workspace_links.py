@@ -31,6 +31,33 @@ def cards(doc):
 	return out
 
 
+def card_entries(doc):
+	"""Return {card label: [link entries]} in file order."""
+	out = {}
+	current = None
+	for entry in doc["links"]:
+		if entry["type"] == "Card Break":
+			current = entry["label"]
+			out[current] = []
+		else:
+			out[current].append(entry)
+	return out
+
+
+def engineering_sections(doc):
+	"""Return {h3 heading text: [blocks under it]} for the page content, in order."""
+	out = {}
+	current = None
+	for block in json.loads(doc["content"]):
+		text = block["data"].get("text", "")
+		if block["type"] == "header" and 'class="h3"' in text:
+			current = text.split(">", 1)[1].split("<", 1)[0]
+			out[current] = []
+		elif current:
+			out[current].append(block)
+	return out
+
+
 class TestWorkspaceLinks(unittest.TestCase):
 	def test_card_link_count_matches_links(self):
 		# a link_count lower than the links in the card hides the last links
@@ -46,26 +73,59 @@ class TestWorkspaceLinks(unittest.TestCase):
 			with self.subTest(workspace=name):
 				self.assertEqual(placed, set(cards(doc)))
 
-	def test_engineering_cards_shortest_first(self):
-		# cards sit in pairs, shortest at the top, so left and right stay about the same length
-		doc = load("engineering")
-		sizes = {label: count for label, (count, _links) in cards(doc).items()}
-		blocks = [b["data"] for b in json.loads(doc["content"]) if b["type"] == "card"]
-		lengths = [sizes[b["card_name"]] for b in blocks]
-		self.assertEqual(lengths, sorted(lengths))
-		self.assertTrue(all(b["col"] == 6 for b in blocks))
+	def test_engineering_cards_three_to_a_row(self):
+		# cards and links are ordered by use on the site, which the repo doesn't hold
+		for section, blocks in engineering_sections(load("engineering")).items():
+			card_blocks = [b for b in blocks if b["type"] == "card"]
+			with self.subTest(section=section):
+				self.assertTrue(all(b["data"]["col"] == 4 for b in card_blocks))
+				# a full-width spacer after every third card starts the next row
+				run = 0
+				for block in blocks:
+					run = 0 if block["type"] == "spacer" else run + (block["type"] == "card")
+					self.assertLessEqual(run, 3)
 
-	def test_card_links_longest_label_first(self):
-		for name in WORKSPACES:
-			for label, (_count, links) in cards(load(name)).items():
-				lengths = [len(link) for link in links]
-				with self.subTest(workspace=name, card=label):
-					self.assertEqual(lengths, sorted(lengths, reverse=True))
+	def test_engineering_sections(self):
+		# Dashboards holds only shortcuts; the other sections only cards
+		sections = engineering_sections(load("engineering"))
+		self.assertEqual(list(sections), ["Dashboards", "Capture", "Reports", "Settings", "Unfinished"])
+		kinds = {name: {b["type"] for b in blocks} - {"spacer"} for name, blocks in sections.items()}
+		self.assertEqual(kinds["Dashboards"], {"shortcut"})
+		for name in ("Capture", "Reports", "Settings", "Unfinished"):
+			with self.subTest(section=name):
+				self.assertEqual(kinds[name], {"card"})
+
+	def test_engineering_section_links(self):
+		# Capture and Settings open doctypes; a target is linked only once on the page
+		doc = load("engineering")
+		links = {label: entries for label, entries in card_entries(doc).items()}
+		for section, blocks in engineering_sections(doc).items():
+			for block in blocks:
+				if block["type"] != "card" or section not in ("Capture", "Settings"):
+					continue
+				for entry in links[block["data"]["card_name"]]:
+					with self.subTest(section=section, link=entry["label"]):
+						self.assertEqual(entry["link_type"], "DocType")
+		targets = [e["link_to"] for entries in links.values() for e in entries]
+		targets += [s["link_to"] for s in doc["shortcuts"]]
+		self.assertEqual(len(targets), len(set(targets)))
+
+	def test_fleet_card_links_longest_label_first(self):
+		# Engineering's card links are ordered by use instead
+		for label, (_count, links) in cards(load("fleet_management")).items():
+			lengths = [len(link) for link in links]
+			with self.subTest(card=label):
+				self.assertEqual(lengths, sorted(lengths, reverse=True))
 
 	def test_engineering_shortcuts_same_width(self):
 		content = json.loads(load("engineering")["content"])
 		widths = {b["data"]["col"] for b in content if b["type"] == "shortcut"}
-		self.assertEqual(widths, {6})
+		self.assertEqual(widths, {4})
+
+	def test_engineering_cards_at_most_six_links(self):
+		for label, (count, _links) in cards(load("engineering")).items():
+			with self.subTest(card=label):
+				self.assertLessEqual(count, 6)
 
 	def test_every_shortcut_block_has_a_shortcut(self):
 		for name in WORKSPACES:
@@ -128,15 +188,18 @@ class TestSidebar(unittest.TestCase):
 				with self.subTest(item=item["label"]):
 					self.assertIn(item["link_to"], pages)
 
-	def test_dashboards_are_in_the_sidebar(self):
-		targets = {item["link_to"] for item in self.items}
-		for page in (
-			"site-dashboard",
-			"daily-availability-and-utilization-dashboard",
-			"daily-availability-dashboard",
-		):
-			with self.subTest(page=page):
-				self.assertIn(page, targets)
+	def test_most_used_links_are_on_the_workspace(self):
+		# the sidebar's Most Used section repeats the busiest workspace links
+		start = next(i for i, item in enumerate(self.items) if item["label"] == "Most Used")
+		self.assertEqual(self.items[start]["type"], "Section Break")
+		children = [item for item in self.items[start + 1 :] if item["child"]]
+		self.assertTrue(children)
+		workspace = {
+			(e["link_type"], e["link_to"]) for e in load("engineering")["links"] if e["type"] == "Link"
+		}
+		for item in children:
+			with self.subTest(item=item["label"]):
+				self.assertIn((item["link_type"], item["link_to"]), workspace)
 
 
 if __name__ == "__main__":
