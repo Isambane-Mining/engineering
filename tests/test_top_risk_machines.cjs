@@ -48,11 +48,15 @@ function loadReport({ canSettle = true } = {}) {
 	};
 	const source = fs.readFileSync("engineering/engineering/report/top_risk_machines/top_risk_machines.js", "utf8");
 	const __ = (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i]);
-	vm.runInNewContext(source, { frappe, __, $: fakeJquery(handlers) });
+	const context = vm.createContext({ frappe, __, $: fakeJquery(handlers) });
+	frappe.provide = (name) => (context[name] = context[name] || {});
+	frappe.require = async () => {};
+	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
+	vm.runInContext(source, context);
 	const definition = frappe.query_reports["Top Risk Machines"];
 	const format = (fieldname, data, value = data[fieldname]) =>
 		definition.formatter(value, 0, { fieldname }, data, (v) => String(v ?? ""));
-	return { definition, calls, dialogs, handlers, format };
+	return { definition, calls, dialogs, handlers, format, context };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -197,4 +201,93 @@ test("filters sit on one row on wide screens and two per row on narrow ones", ()
 	for (const filter of filters) {
 		assert.deepEqual([...filter.classes].sort(), ["col-6", "col-lg", "frappe-control"]);
 	}
+});
+
+// Report rows with their ticket-able fault codes, in ranking order.
+const FAULT_ROWS = [
+	{
+		asset: "TEST-ADT-01",
+		category: "ADT",
+		faults: [
+			{ fault_code: "2.2", indicator: "Harsh braking", severity: "High", detail: "CCU 2.2" },
+			{ fault_code: "1.1", indicator: "Coolant <low>", severity: "Critical", detail: "ECU 1.1", ticket: "TEST-MSR-1", ticket_status: "Open" },
+		],
+	},
+	{
+		asset: "TEST-ADT-02",
+		category: "ADT",
+		faults: [
+			{ fault_code: "3.3", indicator: "Oil pressure", severity: "Critical", detail: "ECU 3.3" },
+			{ fault_code: "4.4", indicator: "Park brake", severity: "High", detail: "CCU 4.4" },
+			{ fault_code: "5.5", indicator: "Turbo", severity: "High", detail: "CCU 5.5" },
+			{ fault_code: "6.6", indicator: "Idle", severity: "High", detail: "CCU 6.6" },
+		],
+	},
+	{ asset: "TEST-SETTLED", category: "ADT", risk: "Settled" },
+];
+
+async function topRiskPage() {
+	const loaded = loadReport();
+	const report = {
+		data: FAULT_ROWS,
+		filters: [],
+		page: { wrapper: {} },
+		get_filter_value: (name) => (name === "site" ? "Test Site" : ""),
+		refresh: () => {},
+		$report_message: {
+			content: "",
+			shown: false,
+			html(content) {
+				this.content = content;
+				return this;
+			},
+			empty() {
+				this.content = "";
+				return this;
+			},
+			show() {
+				this.shown = true;
+				return this;
+			},
+			hide() {
+				this.shown = false;
+				return this;
+			},
+		},
+	};
+	return { ...loaded, report };
+}
+
+test("top 5 fault tickets: Critical first, then in ranking order, with the machine", async () => {
+	const { definition, report } = await topRiskPage();
+	await definition.after_refresh(report);
+	const panel = report.$report_message;
+	assert.equal(panel.shown, true);
+	assert.match(panel.content, /Top 5 Fault Tickets<\/b> · Test Site/);
+	const names = [...panel.content.matchAll(/<b class="mr-2">([^<]*)<\/b>/g)].map((m) => m[1]);
+	assert.deepEqual(names, [
+		"TEST-ADT-01 · Coolant &lt;low&gt;",
+		"TEST-ADT-02 · Oil pressure",
+		"TEST-ADT-01 · Harsh braking",
+		"TEST-ADT-02 · Park brake",
+		"TEST-ADT-02 · Turbo",
+	]);
+	assert.match(panel.content, /Ticket open/);
+});
+
+test("tapping a top fault opens its ticket form for that machine and site", async () => {
+	const { definition, report, handlers, context } = await topRiskPage();
+	const opened = [];
+	context.engineering.fault_tickets.open = (fault) => opened.push(fault);
+	definition.onload(report);
+	await definition.after_refresh(report);
+	handlers["click.top_risk [data-fault]"]({ currentTarget: { __element: true, attrs: { "data-fault": "1" } } });
+	assert.equal(opened.length, 1);
+	const { asset, asset_category, site, fault_code } = opened[0];
+	assert.deepEqual({ asset, asset_category, site, fault_code }, {
+		asset: "TEST-ADT-02",
+		asset_category: "ADT",
+		site: "Test Site",
+		fault_code: "3.3",
+	});
 });

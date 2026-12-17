@@ -92,6 +92,7 @@ def summary(
 		"condition_critical": 0,
 		"condition": condition,
 		"findings": [],
+		"faults": [],
 		"more_findings": 0,
 		"breakdowns": breakdowns,
 		"breakdown_hours": hours,
@@ -175,6 +176,45 @@ class SummarizeTests(unittest.TestCase):
 		result = top.summarize(rows, {})
 		self.assertEqual((result["critical"], result["high"], result["medium"]), (0, 0, 0))
 		self.assertEqual((result["findings"], result["risk"]), ([], "No data"))
+
+
+class FaultTicketTests(unittest.TestCase):
+	def fault_row(self, code, severity, name):
+		return {
+			**row(report.SECTION_IOT, severity, name),
+			"fault_code": code,
+			"detail": "ECU " + code,
+			"fault_last": "2026-12-06 22:00:00",
+		}
+
+	def test_summary_keeps_high_and_critical_fault_codes(self):
+		rows = [
+			self.fault_row("1.1", "Critical", "Coolant low"),
+			self.fault_row("2.2", "High", "Harsh braking"),
+			self.fault_row("3.3", "Medium", "Detorque"),
+			row(report.SECTION_CONDITION, "High", "Breakdowns"),
+		]
+		faults = top.summarize(rows, {})["faults"]
+		self.assertEqual([f["fault_code"] for f in faults], ["1.1", "2.2"])
+		self.assertEqual(set(faults[0]), set(top.FAULT_FIELDS))
+
+	def test_tickets_attach_per_machine_and_reach_the_rows(self):
+		grades = {
+			"A1": {**summary(iot_critical=1), "faults": [self.fault_row("1.1", "Critical", "Coolant low")]},
+			"A2": {**summary(iot_high=1), "faults": [self.fault_row("1.1", "High", "Coolant low")]},
+		}
+		result = run(grades)
+		ticket = {
+			"name": "TEST-MSR-1",
+			"status": "Open",
+			"description_of_breakdown": "[1.1] Coolant low\nPriority: Critical\nAssigned to: Engineering Foreman",
+			"end_time": None,
+		}
+		top.attach_machine_tickets(result["machines"], {"A1": [ticket]})
+		rows = {r["asset"]: r for r in top.build_rows(result, filters())}
+		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-MSR-1")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Engineering Foreman")
+		self.assertNotIn("ticket", rows["A2"]["faults"][0])
 
 
 class RankingTests(unittest.TestCase):

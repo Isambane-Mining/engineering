@@ -39,21 +39,10 @@
 		OK: "green",
 	};
 
-	// Fault tickets are Mechanical Service Reports; the server reads them back by this text.
-	const TICKET_DOCTYPE = "Mechanical Service Report";
-	const TICKET_ROLES = [
-		"Engineering Supervisor",
-		"Engineering Foreman",
-		"Engineering Plant Manager",
-		"Engineering Area Manager",
-		"Engineering Manager",
-	];
-	const TICKET_PILLS = { Open: "orange", Closed: "green" };
-	const TICKET_SEVERITIES = ["Critical", "High"];
+	// The fault cards and ticket form, shared with Top Risk Machines.
+	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
 
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
-	const esc = (text) => frappe.utils.escape_html(String(text ?? ""));
-	const pill = (label, colour) => `<span class="indicator-pill ${colour}">${esc(label)}</span>`;
 
 	// Only links into the desk that the server built.
 	const source_link = (url) => typeof url === "string" && url.startsWith("/app/");
@@ -110,79 +99,22 @@
 		return filters;
 	}
 
-	// High and Critical fault codes of the report, worst first (the server already sorts them).
-	const ticket_faults = (rows) =>
-		(rows || []).filter((row) => row.fault_code && TICKET_SEVERITIES.includes(row.severity));
-
-	function ticket_text(fault, assigned_to) {
-		return [
-			`[${fault.fault_code}] ${fault.indicator}`,
-			`Priority: ${fault.severity}`,
-			`Assigned to: ${assigned_to}`,
-		].join("\n");
-	}
-
-	// One tappable card per fault, in Frappe's themed border and radius: name and severity, then details and ticket status. Stacks on a phone.
-	function faults_list(faults) {
-		if (!faults.length) {
-			return `<p class="text-muted">${esc(__("No High or Critical fault codes in this period."))}</p>`;
-		}
-		const items = faults.map((fault, index) => {
-			const ticket = fault.ticket
-				? pill(
-						fault.ticket_status === "Closed" ? __("Ticket closed") : __("Ticket open"),
-						TICKET_PILLS[fault.ticket_status] || "gray"
-					)
-				: pill(__("No ticket"), "gray");
-			return `<div role="button" tabindex="0" class="border rounded p-3 mb-2" data-fault="${index}">
-				<div class="d-flex justify-content-between align-items-start">
-					<b class="mr-2">${esc(fault.indicator)}</b>
-					${pill(__(fault.severity), PILLS[fault.severity] || "gray")}
-				</div>
-				<div class="d-flex justify-content-between align-items-center flex-wrap mt-2">
-					<span class="text-muted small mr-2">${esc(fault.detail)}</span>
-					${ticket}
-				</div>
-			</div>`;
-		});
-		return items.join("");
-	}
-
-	function print_ticket(name) {
-		const query = new URLSearchParams({ doctype: TICKET_DOCTYPE, name, trigger_print: 1 });
-		window.open(`/printview?${query}`, "_blank", "noopener");
-	}
-
-	// Opens a new, unsaved MSR with the fault filled in; the rest is captured on the MSR form.
-	function create_ticket(report, fault, assigned_to) {
-		frappe.new_doc(TICKET_DOCTYPE, {
-			site: value(report, "site"),
+	// High and Critical fault codes of the report, worst first (the server already sorts them),
+	// with the machine they belong to.
+	function ticket_faults(report) {
+		const machine = {
 			asset: value(report, "asset"),
-			service_date: frappe.datetime.get_today(),
-			start_time: frappe.datetime.now_datetime(),
-			service_breakdown: "Breakdown",
-			outsourced: "No",
-			description_of_breakdown: ticket_text(fault, assigned_to),
-		});
+			asset_category: value(report, "asset_category"),
+			site: value(report, "site"),
+		};
+		const severities = engineering.fault_tickets.SEVERITIES;
+		return (report.data || [])
+			.filter((row) => row.fault_code && severities.includes(row.severity))
+			.map((row) => ({ ...row, ...machine }));
 	}
-
-	async function close_ticket(report, fault, action_taken) {
-		await frappe.db.set_value(TICKET_DOCTYPE, fault.ticket, {
-			description_of_work_done: action_taken,
-			end_time: frappe.datetime.now_datetime(),
-		});
-		frappe.show_alert({ message: __("Ticket {0} closed", [esc(fault.ticket)]), indicator: "green" });
-		report.refresh();
-	}
-
-	const machine_line = (report) =>
-		[value(report, "asset"), value(report, "asset_category"), value(report, "site")]
-			.filter(Boolean)
-			.map(esc)
-			.join(" · ");
 
 	// The fault cards, always shown on the page between the filters and the summary.
-	function render_fault_panel(report) {
+	async function render_fault_panel(report) {
 		const panel = report.$report_message;
 		if (!panel) {
 			return;
@@ -191,71 +123,19 @@
 			panel.empty().hide();
 			return;
 		}
+		await frappe.require(FAULT_TICKETS_JS);
+		const tickets = engineering.fault_tickets;
+		const machine = [value(report, "asset"), value(report, "asset_category"), value(report, "site")];
 		panel
 			.html(
-				`<div class="text-body">
-					<p class="mb-2"><b>${esc(__("Fault Tickets"))}</b> · ${machine_line(report)}</p>
-					${faults_list(ticket_faults(report.data))}
-				</div>`
+				tickets.panel(
+					__("Fault Tickets"),
+					machine.filter(Boolean).join(" · "),
+					ticket_faults(report),
+					__("No High or Critical fault codes in this period.")
+				)
 			)
 			.show();
-	}
-
-	// The small ticket form for one fault.
-	function open_ticket(report, fault) {
-		const closed = fault.ticket_status === "Closed";
-		const dialog = new frappe.ui.Dialog({
-			title: __("Fault Code Ticket"),
-			fields: [
-				{ fieldtype: "HTML", fieldname: "machine", options: `<p class="text-muted">${machine_line(report)}</p>` },
-				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1, default: fault.indicator },
-				{
-					fieldtype: "HTML",
-					fieldname: "priority",
-					options: `<div class="form-group"><label class="control-label">${esc(__("Priority"))}</label>
-						<div>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</div></div>`,
-				},
-				{
-					fieldtype: "Select",
-					fieldname: "assigned_to",
-					label: __("Assigned to"),
-					options: TICKET_ROLES.join("\n"),
-					default: fault.ticket ? fault.ticket_assigned_to || "" : TICKET_ROLES[0],
-					read_only: fault.ticket ? 1 : 0,
-				},
-				{
-					fieldtype: "Small Text",
-					fieldname: "action_taken",
-					label: __("Action taken"),
-					default: fault.ticket_action || "",
-					read_only: closed ? 1 : 0,
-					hidden: fault.ticket ? 0 : 1,
-				},
-			],
-		});
-		if (!fault.ticket) {
-			dialog.set_primary_action(__("Create Ticket"), ({ assigned_to }) => {
-				dialog.hide();
-				create_ticket(report, fault, assigned_to || TICKET_ROLES[0]);
-			});
-		} else {
-			dialog.set_secondary_action_label(__("Print"));
-			dialog.set_secondary_action(() => print_ticket(fault.ticket));
-			if (!closed) {
-				dialog.set_primary_action(__("Close Ticket"), ({ action_taken }) => {
-					if (!(action_taken || "").trim()) {
-						frappe.msgprint(__("Fill in the action taken before closing the ticket."));
-						return;
-					}
-					dialog.hide();
-					close_ticket(report, fault, action_taken.trim());
-				});
-			} else {
-				dialog.set_primary_action(__("Open Ticket"), () => frappe.set_route("Form", TICKET_DOCTYPE, fault.ticket));
-			}
-		}
-		dialog.show();
-		return dialog;
 	}
 
 	// All filters on one row on wide screens, two per row on narrow ones (Bootstrap grid classes
@@ -331,9 +211,9 @@
 		onload(report) {
 			lay_out_filters(report);
 			report.page.wrapper.on("click", "[data-fault]", (event) => {
-				const fault = ticket_faults(report.data)[Number(event.currentTarget.dataset.fault)];
+				const fault = ticket_faults(report)[Number(event.currentTarget.dataset.fault)];
 				if (fault) {
-					open_ticket(report, fault);
+					engineering.fault_tickets.open(fault, () => report.refresh());
 				}
 			});
 		},

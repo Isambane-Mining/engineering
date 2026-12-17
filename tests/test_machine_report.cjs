@@ -46,11 +46,15 @@ function loadReport() {
 				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
 		},
 	};
+	const context = vm.createContext({ frappe, __: (text) => text });
+	frappe.provide = (name) => (context[name] = context[name] || {});
+	frappe.require = async () => {};
+	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
 	const source = fs.readFileSync(
 		"engineering/engineering/report/machine_report/machine_report.js",
 		"utf8"
 	);
-	vm.runInNewContext(source, { frappe, __: (text) => text });
+	vm.runInContext(source, context);
 	const definition = frappe.query_reports["Machine Report"];
 	return { frappe, definition, filter: (name) => definition.filters.find((f) => f.fieldname === name) };
 }
@@ -235,7 +239,7 @@ const FAULTS = [
 ];
 
 // Runs the report once with FAULTS and returns a way to tap a fault card.
-function runReport(data = FAULTS) {
+async function runReport(data = FAULTS) {
 	const { frappe, definition } = loadReport();
 	const dialogs = [];
 	const calls = { new_doc: [], set_value: [], alerts: [] };
@@ -251,7 +255,7 @@ function runReport(data = FAULTS) {
 	report.page = { wrapper: fakeElement() };
 	report.filters = [fakeFilter()];
 	definition.onload(report);
-	definition.after_refresh(report);
+	await definition.after_refresh(report);
 	const tap = (index) => {
 		report.page.wrapper.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
 		return dialogs.at(-1);
@@ -259,8 +263,8 @@ function runReport(data = FAULTS) {
 	return { report, calls, tap, panel: report.$report_message };
 }
 
-test("fault cards show on the page with only High and Critical fault codes, escaped", () => {
-	const { panel } = runReport();
+test("fault cards show on the page with only High and Critical fault codes, escaped", async () => {
+	const { panel } = await runReport();
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
 	assert.match(panel.content, /class="border rounded p-3 mb-2" data-fault="0"/);
@@ -270,11 +274,11 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /No ticket/);
 	assert.match(panel.content, /Ticket open/);
 	assert.doesNotMatch(panel.content, /Detorque|Breakdowns/);
-	assert.match(runReport([]).panel.content, /No High or Critical fault codes/);
+	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
 });
 
-test("tapping a fault without a ticket opens a new MSR with the fault filled in", () => {
-	const { calls, tap } = runReport();
+test("tapping a fault without a ticket opens a new MSR with the fault filled in", async () => {
+	const { calls, tap } = await runReport();
 	const dialog = tap(0);
 	assert.equal(dialog.shown, true);
 	assert.equal(dialog.field.fault.default, "Coolant <low>");
@@ -295,7 +299,7 @@ test("tapping a fault without a ticket opens a new MSR with the fault filled in"
 });
 
 test("an open ticket needs the action taken before it closes", async () => {
-	const { calls, tap, report } = runReport();
+	const { calls, tap, report } = await runReport();
 	const dialog = tap(1);
 	assert.equal(dialog.primary.label, "Close Ticket");
 	assert.equal(dialog.secondary_label, "Print");
@@ -313,14 +317,14 @@ test("an open ticket needs the action taken before it closes", async () => {
 	assert.equal(report.refreshes, 1);
 });
 
-test("no fault panel before an asset is picked", () => {
-	const { report, panel } = runReport();
+test("no fault panel before an asset is picked", async () => {
+	const { report, panel } = await runReport();
 	report.values.asset = "";
-	loadReport().definition.after_refresh(report);
+	await loadReport().definition.after_refresh(report);
 	assert.equal(panel.shown, false);
 });
 
-test("filters sit on one row on wide screens and two per row on narrow ones", () => {
-	const { report } = runReport();
+test("filters sit on one row on wide screens and two per row on narrow ones", async () => {
+	const { report } = await runReport();
 	assert.deepEqual([...report.filters[0].classes].sort(), ["col-6", "col-lg", "frappe-control"]);
 });

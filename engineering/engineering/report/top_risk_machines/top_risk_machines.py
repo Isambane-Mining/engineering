@@ -69,6 +69,9 @@ DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
+# Fault codes that can get a fault ticket, and what the page needs of each.
+TICKET_SEVERITIES = ("Critical", "High")
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_last")
 
 
 def execute(filters=None):
@@ -81,6 +84,9 @@ def execute(filters=None):
 			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
 		)
 	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
+	attach_machine_tickets(
+		result["machines"], ticket_records([m["asset"] for m in result["machines"] if m["faults"]])
+	)
 	return (
 		get_columns(),
 		build_rows(result, filters),
@@ -158,6 +164,27 @@ def site_machines(site):
 		order_by="name asc",
 		limit_page_length=0,
 	)
+
+
+def ticket_records(assets):
+	"""The machines' fault tickets (Machine Report's get_tickets for many machines), newest first."""
+	if not assets:
+		return {}
+	rows = frappe.get_all(
+		report.TICKET_DOCTYPE,
+		filters={"asset": ["in", assets], "description_of_breakdown": ["like", "[%"]},
+		fields=[
+			"name",
+			"asset",
+			"status",
+			"description_of_breakdown",
+			"description_of_work_done",
+			"end_time",
+		],
+		order_by="creation desc",
+		limit_page_length=0,
+	)
+	return _group(rows)
 
 
 def latest_settlements(assets):
@@ -527,6 +554,12 @@ def summarize(rows, data):
 		"condition": 0,
 	}
 	findings, iot_faults = [], []
+	# Fault codes that can be ticketed, worst first as the Machine Report sorts them.
+	faults = [
+		{field: row.get(field) for field in FAULT_FIELDS}
+		for row in rows
+		if row.get("fault_code") and row.get("severity") in TICKET_SEVERITIES
+	]
 	for row in rows:
 		section = row.get("section")
 		if section not in report.RISK_SECTIONS:
@@ -554,6 +587,7 @@ def summarize(rows, data):
 	summary.update(
 		{
 			"findings": [finding["indicator"] for finding in findings[:MAX_FINDINGS]],
+			"faults": faults,
 			"more_findings": max(0, len(findings) - MAX_FINDINGS),
 			# Level of the highest IoT finding (Medium and up), shown in the IoT column.
 			"iot_level": max(iot_faults, key=report.SEVERITY_RANK.get) if iot_faults else "",
@@ -633,6 +667,12 @@ def collect(assets, settlements, filters, grade_machine):
 	}
 
 
+def attach_machine_tickets(machines, tickets_by_asset):
+	for machine in machines:
+		report.attach_tickets(machine["faults"], tickets_by_asset.get(machine["asset"], []))
+	return machines
+
+
 def machine_report_url(asset, filters):
 	query = {
 		"asset": asset,
@@ -669,6 +709,8 @@ def build_rows(result, filters):
 				"status": _("New finding since {0}").format(_day(m["since"])) if m["settlement"] else "",
 				"report_url": machine_report_url(m["asset"], filters),
 				"settlement": "",
+				# Not a column: the page's top fault tickets come from these.
+				"faults": m["faults"],
 			}
 		)
 	if filters["show_settled"]:
