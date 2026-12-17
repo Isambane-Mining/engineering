@@ -202,11 +202,15 @@
 			const fault = faults[selected];
 			dialog.set_df_property("ticket_section", "hidden", !fault);
 			dialog.set_df_property("action_section", "hidden", !fault || !fault.ticket);
+			if (fault) {
+				show_ticket(fault);
+			}
+			// Last: setting an action shows its button again.
 			dialog.get_primary_btn().toggleClass("hide", !fault);
 			dialog.get_secondary_btn().toggleClass("hide", !fault || !fault.ticket);
-			if (!fault) {
-				return;
-			}
+		};
+
+		const show_ticket = (fault) => {
 			const closed = fault.ticket_status === "Closed";
 			dialog.set_value("fault", fault.indicator);
 			dialog.fields_dict.priority.$wrapper.html(
