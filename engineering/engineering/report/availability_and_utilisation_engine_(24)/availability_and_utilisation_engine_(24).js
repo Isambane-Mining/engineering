@@ -12,10 +12,10 @@
     const formula_details = {
         'Industry Formula': {
             availability: 'Available = Shift Hours − Raw Breakdown − Raw Planned Maintenance\nAvailability = Available Hours / Shift Hours',
-            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = Shift Hours\nUtilisation = Calculation Working Hours / Shift Hours',
+            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = eligible Shift Hours\nUtilisation = Calculation Working Hours / Utilisation Available Hours',
             variables: 'Shift Hours = configured Industry Calculation Hours by site, shift and day type (normal shift duration if unset). Raw Breakdown and Raw Planned Maintenance = recorded downtime within those hours from shift start, including startup/fatigue overlap. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
             example: 'One 12-hour shift: breakdown 2 h, planned maintenance 1 h, working 9 h. Available = 9 h; availability = 9 / 12 = 75%. Use of Availability available = 9 h; Use of Availability = 9 / 9 = 100%. Utilisation = 9 / 12 = 75%.',
-            rules: 'No startup, fatigue, safety meeting or tramming out deductions. Exclude zero-planned MPP shifts. Use Industry Calculation Hours from Startup and Fatigue specifications. Raw downtime is used within the calculation window without startup/fatigue overlap exclusions. Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
+            rules: 'No startup, fatigue, safety meeting or tramming out deductions. Exclude zero-planned MPP shifts. Under All Machines, spare machine-days with zero recorded work are excluded only from utilisation; availability and use of availability are unchanged. Use Industry Calculation Hours from Startup and Fatigue specifications. Raw downtime is used within the calculation window without startup/fatigue overlap exclusions. Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
         },
         'Isambane Formula': {
             availability: 'Remaining Required Hours = MAX(Required Hours − PBM Total Downtime, 0)\nAvailability Available Hours = MAX(Working Hours, Remaining Required Hours)\nAvailability = Availability Available Hours / Required Hours',
@@ -155,8 +155,8 @@
                 ], 'utilisation')}
 
                 ${card('Utilisation', [
-                    'Utilisation Available Hours = Shift Hours',
-                    'Utilisation % = Calculation Working Hours / Shift Hours'
+                    'Utilisation Available Hours = eligible Shift Hours (idle spare days excluded under All Machines)',
+                    'Utilisation % = Calculation Working Hours / Utilisation Available Hours'
                 ], 'utilisation')}
 
                 <section class="au24-isambane-example">
@@ -410,12 +410,12 @@
         const definitions = {
             availability_available: [
                 'Availability Available Hours (h)', 'availability',
-                '12 − Raw Breakdowns − Raw Planned Maintenance',
+                'Shift Hours − Raw Breakdowns − Raw Planned Maintenance',
                 'MAX(Working Hours, MAX(Required Hours − PBM Total Downtime, 0))'
             ],
             availability_percent: [
                 'Availability (%)', 'availability',
-                'Availability Available Hours ÷ 12',
+                'Availability Available Hours ÷ Shift Hours',
                 'Availability Available Hours ÷ Required Hours'
             ],
             use_of_availability_available: [
@@ -430,12 +430,12 @@
             ],
             utilisation_available: [
                 'Utilisation Available Hours (h)', 'utilisation',
-                '12 hours per shift',
+                'Eligible Shift Hours (idle spare days excluded under All Machines)',
                 'MAX(Required Hours − PBM Total Downtime, MIN(Working Hours, Required Hours))'
             ],
             utilisation_percent: [
                 'Utilisation (%)', 'utilisation',
-                'Calculation Working Hours ÷ Shift Hours',
+                'Calculation Working Hours ÷ Utilisation Available Hours',
                 'Working Hours ÷ Utilisation Available Hours'
             ]
         };
@@ -742,6 +742,9 @@
             if (['availability_available', 'utilisation_available', 'use_of_availability_available'].includes(column.fieldname) && value != null) {
                 const kind = column.fieldname === 'availability_available' ? 'availability' : column.fieldname === 'use_of_availability_available' ? 'use' : 'utilisation';
                 rendered = `<span class="au24-calculated-hours au24-${kind}">${rendered}</span>`;
+            }
+            if (data?.utilisation_excluded && ['utilisation_available', 'utilisation_percent'].includes(column.fieldname)) {
+                rendered = `<span class="text-muted" title="${escape(__('Idle spare machine-day: excluded from utilisation only.'))}">${rendered}</span>`;
             }
             const formulaHelp = value != null
                 ? get_formula_tooltip(data, column.fieldname)

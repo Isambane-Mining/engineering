@@ -100,6 +100,19 @@ def filter_assets_by_exclusion(assets, excluded_assets):
     return result
 
 
+def build_industry_planning_map(planning, from_date, to_date):
+    """Attach spare classification from the exact permitted MPP for each day."""
+    days = {}
+    for plan in planning:
+        plan_days = sources.build_planning_map([plan])
+        spares = sources.get_spare_swing_assets(
+            from_date, to_date, [plan.location], planning_names=[plan.name]
+        )
+        for key, day in plan_days.items():
+            days[key] = dict(day, spare_assets=spares)
+    return days
+
+
 def read_assets(f):
 
     sites = permitted_sites(f.sites)
@@ -111,7 +124,10 @@ def read_assets(f):
     planning = [p for p in planning if p.name in allowed_plans]
     if not planning:
         return [], {}
-    days = sources.build_planning_map(planning)
+    if f.formula == "Industry Formula" and f.machine_scope == "All Machines":
+        days = build_industry_planning_map(planning, f.from_date, f.to_date)
+    else:
+        days = sources.build_planning_map(planning)
     assets = sources.get_assets(planning, f.assets, f.companies, f.asset_ownership, f.from_date, f.to_date)
     allowed_assets = set(frappe.get_list('Asset', filters={'name': ['in', [a.name for a in assets]]},
         pluck='name', limit_page_length=0)) if assets else set()
@@ -246,6 +262,9 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
 
                 shifts = set(sources.get_shifts(system)) | observed_shifts[key]
 
+                # Collect the actual scheduled rows first: an active spare includes
+                # every scheduled shift of its day, not only the shift it worked.
+                day_rows = []
                 for shift in sorted(shifts):
                     # a moved machine counts at the site it was at when the shift started
                     if not asset_site_history.at_site(asset, system, shift, day):
@@ -308,7 +327,18 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
                         row["performance_warning"] = warning
                         warnings.add(warning)
 
-                    shift_rows.append(row)
+                    day_rows.append(row)
+
+                if (f.get("machine_scope", "All Machines") == "All Machines"
+                        and any(str(value).strip() in planning.get("spare_assets", ())
+                                for value in (asset.name, asset.asset_name))
+                        and not any(row["working_hours"] > 0 for row in day_rows)):
+                    for row in day_rows:
+                        row["utilisation_available"] = 0.0
+                        row["utilisation_percent"] = None
+                        row["utilisation_excluded"] = True
+
+                shift_rows.extend(day_rows)
 
             day += timedelta(days=1)
 
@@ -489,7 +519,7 @@ def execute(filters=None):
     f = validate_filters(filters)
     if f.formula == 'Industry Formula':
         rows, warnings = build_rows(f, *read_sources(f))
-        notes = [_('Industry: exclude zero-planned MPP shifts. Positive MPP shifts use site/shift/day-type Industry Calculation Hours, or normal shift duration if unset. Availability deducts raw breakdown and maintenance within the calculation window from shift start, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Shift Hours. No startup, fatigue, safety or tramming deduction. Shift rows show recorded Working Hours. Totals sum Working Hours capped at each scheduled shift duration. Warnings appear on affected shifts.')]
+        notes = [_('Industry: exclude zero-planned MPP shifts. Positive MPP shifts use site/shift/day-type Industry Calculation Hours, or normal shift duration if unset. Availability deducts raw breakdown and maintenance within the calculation window from shift start, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Utilisation Available Hours. Under All Machines, idle spare machine-days contribute no Utilisation Available Hours; availability and use of availability are unchanged. No startup, fatigue, safety or tramming deduction. Shift rows show recorded Working Hours. Totals sum Working Hours capped at each scheduled shift duration. Warnings appear on affected shifts.')]
     else:
         rows, warnings = build_isambane_rows(f)
         notes = [_('Isambane: original Engine Required Hours, PBM startup/fatigue exclusions, Pre-Use status/integrity rules and Sunday handling. MAX/MIN formulas run per shift before summing. Safety, Fatigue and Tramming columns are not separate deductions.')]
@@ -677,6 +707,9 @@ def total_row(rows, formula='Industry Formula', isambane_basis='100% A & U'):
         result[field] = None if any(v is None for v in values) else sum(values)
     if formula == 'Industry Formula':
         result['working_hours'] = result['effective_working_hours']
+        result['utilisation_excluded'] = bool(rows) and all(
+            row.get('utilisation_excluded') for row in rows
+        )
     result['availability_percent'] = ratio(result['availability_available'], result['total_hours'])
     result['utilisation_percent'] = ratio(result['working_hours'], result['utilisation_available'])
     if formula == 'Industry Formula':

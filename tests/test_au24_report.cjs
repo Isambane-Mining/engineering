@@ -127,3 +127,13 @@ test('normal and Isambane cells retain their values without anomaly warnings', (
         assert.ok(!percent.includes('⚠'));
     }
 });
+
+test('idle spare utilisation shows exclusion tooltip without hiding availability', () => {
+    const { settings } = load();
+    const data = { formula: 'Industry Formula', is_atomic: true, utilisation_excluded: true };
+    const format = (value, fieldname) => settings.formatter(value, null, {fieldname}, data, String);
+    assert.ok(format(null, 'utilisation_percent').includes('Idle spare machine-day'));
+    assert.ok(format(0, 'utilisation_available').includes('Idle spare machine-day'));
+    assert.ok(!format(.75, 'availability_percent').includes('Idle spare machine-day'));
+    assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'));
+});

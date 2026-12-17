@@ -247,6 +247,84 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Koppie', day, 'Day', 12, cfg), 8)
         self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Other', day, 'Day', 12, cfg), 12)
 
+    def test_industry_all_machine_idle_spare_days_excluded_only_from_utilisation(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        f = frappe._dict(from_date=date(2026, 12, 18), to_date=date(2026, 12, 19),
+                         formula='Industry Formula', machine_scope='All Machines')
+        assets = [frappe._dict(name=name, asset_name=fleet, location='Koppie', asset_category='ADT')
+                  for name, fleet in [('ASSET-SPARE', 'IS01'), ('ASSET-PROD', 'IS02')]]
+        days = {('Koppie', str(day)): dict(shift_system='2x12Hour', shift_day_hours=9,
+                    shift_night_hours=9, spare_assets={'ASSET-SPARE'})
+                for day in [f.from_date, f.to_date]}
+        preuse = {('Koppie', '2026-12-18', 'Day', 'IS01'): dict(eng_hrs_start=100, eng_hrs_end=107),
+                  ('Koppie', '2026-12-19', 'Day', 'IS01'): dict(eng_hrs_start=107, eng_hrs_end=107),
+                  ('Koppie', '2026-12-19', 'Night', 'IS02'): dict(eng_hrs_start=100, eng_hrs_end=106)}
+        pbm = [frappe._dict(location='Koppie', asset_name='IS01', downtime_type='Breakdown',
+                           breakdown_start_datetime=datetime(2026, 12, 19, 6),
+                           resolved_datetime=datetime(2026, 12, 19, 8))]
+        with patch.object(c, '_', side_effect=lambda text: text), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 21)):
+            tree, warnings = c.build_rows(f, assets, days, preuse, pbm)
+            atoms = [row for row in tree if row.get('is_atomic')]
+            idle = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-19']
+            active = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-18']
+            self.assertEqual(len(idle), 2)
+            self.assertTrue(all(row['utilisation_excluded'] for row in idle))
+            self.assertTrue(all(row['utilisation_percent'] is None for row in idle))
+            self.assertTrue(all(row['utilisation_available'] == 12 for row in active))
+            self.assertEqual(tree[-1]['total_hours'], 96)
+            self.assertEqual(tree[-1]['availability_available'], 94)
+            self.assertEqual(tree[-1]['use_of_availability_available'], 94)
+            self.assertEqual(tree[-1]['utilisation_available'], 72)
+            self.assertAlmostEqual(tree[-1]['utilisation_percent'], 13 / 72)
+            self.assertAlmostEqual(tree[-1]['availability_percent'], 94 / 96)
+            filtered = c.build_report_tree(idle)
+            self.assertEqual(filtered[-1]['total_hours'], 24)
+            self.assertIsNone(filtered[-1]['utilisation_percent'])
+            self.assertTrue(filtered[-1]['utilisation_excluded'])
+
+            f.machine_scope = 'Spare Machines'
+            spare_tree, _ = c.build_rows(f, assets[:1], days, preuse, pbm)
+            self.assertEqual(spare_tree[-1]['utilisation_available'], 48)
+            self.assertAlmostEqual(spare_tree[-1]['utilisation_percent'], 7 / 48)
+
+    def test_industry_all_machine_spare_classification_is_site_and_plan_specific(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        plans = [frappe._dict(name='first', location='Koppie'),
+                 frappe._dict(name='next', location='Koppie'),
+                 frappe._dict(name='other', location='Other')]
+        maps = {('Koppie', '2026-12-18'): dict(shift_system='2x12Hour'),
+                ('Koppie', '2026-12-19'): dict(shift_system='2x12Hour'),
+                ('Other', '2026-12-18'): dict(shift_system='2x12Hour')}
+        with patch.object(c.sources, 'build_planning_map', side_effect=[{k:v} for k,v in maps.items()]), \
+                patch.object(c.sources, 'get_spare_swing_assets', side_effect=[{'IS01'}, set(), {'IS02'}]) as lookup:
+            days = c.build_industry_planning_map(plans, date(2026,12,18), date(2026,12,19))
+        self.assertEqual(days[('Koppie','2026-12-18')]['spare_assets'], {'IS01'})
+        self.assertEqual(days[('Koppie','2026-12-19')]['spare_assets'], set())
+        self.assertEqual(days[('Other','2026-12-18')]['spare_assets'], {'IS02'})
+        self.assertEqual([call.kwargs['planning_names'] for call in lookup.call_args_list],
+                         [['first'], ['next'], ['other']])
+
+    def test_spare_lookup_exact_mpp_constraint_is_opt_in(self):
+        c = importlib.import_module(MODULE)
+        engine = c.sources
+        with patch.object(engine, 'frappe') as frappe_mock:
+            db = frappe_mock.db
+            db.sql.return_value = []
+            self.assertEqual(engine.get_spare_swing_assets(date(2026,12,18),
+                date(2026,12,19), ['Koppie'], planning_names=['MPP-1']), set())
+            self.assertEqual(db.sql.call_count, 3)
+            for call in db.sql.call_args_list:
+                sql, params = call.args
+                self.assertIn("mpp.name IN %(planning_names)s", sql)
+                self.assertEqual(params['planning_names'], ('MPP-1',))
+            db.sql.reset_mock()
+            engine.get_spare_swing_assets(date(2026,12,18), date(2026,12,19), ['Koppie'])
+            for call in db.sql.call_args_list:
+                self.assertNotIn("mpp.name IN %(planning_names)s", call.args[0])
+
     def test_isambane_weighted_tree_and_basis_remain_original_engine_results(self):
         c = importlib.import_module(MODULE)
         engine = c.sources
