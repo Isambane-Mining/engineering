@@ -340,7 +340,8 @@ def execute(filters=None):
                 }
             ]
         },
-        "type": "line",
+        # one period is a single point, which a line chart cannot draw
+        "type": "line" if len(periods) > 1 else "bar",
         "fieldtype": "Float"
     }
     return columns, data, None, chart_data, [], None
