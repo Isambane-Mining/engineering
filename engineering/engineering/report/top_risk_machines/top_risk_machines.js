@@ -41,6 +41,14 @@
 		});
 	}
 
+	// All filters on one row on wide screens, two per row on narrow ones (Bootstrap grid classes
+	// in place of Frappe's col-md-2).
+	const lay_out_filters = (report) => {
+		for (const filter of report.filters || []) {
+			filter.$wrapper.removeClass("col-md-2").addClass("col-6 col-lg");
+		}
+	};
+
 	frappe.query_reports["Top Risk Machines"] = {
 		filters: [
 			{
@@ -93,6 +101,7 @@
 		],
 
 		onload(report) {
+			lay_out_filters(report);
 			$(report.page.wrapper)
 				.off("click.top_risk")
 				.on("click.top_risk", "[data-settle]", (event) => {

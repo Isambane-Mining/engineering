@@ -203,6 +203,16 @@ function fakeElement() {
 	};
 }
 
+// A filter whose wrapper records its classes, like a jQuery element.
+function fakeFilter() {
+	const classes = new Set(["frappe-control", "col-md-2"]);
+	const $wrapper = {
+		removeClass: (name) => (name.split(" ").forEach((c) => classes.delete(c)), $wrapper),
+		addClass: (name) => (name.split(" ").forEach((c) => classes.add(c)), $wrapper),
+	};
+	return { $wrapper, classes };
+}
+
 const FAULTS = [
 	{
 		section: "IoT",
@@ -239,6 +249,7 @@ function runReport(data = FAULTS) {
 	report.data = data;
 	report.$report_message = fakeElement();
 	report.page = { wrapper: fakeElement() };
+	report.filters = [fakeFilter()];
 	definition.onload(report);
 	definition.after_refresh(report);
 	const tap = (index) => {
@@ -307,4 +318,9 @@ test("no fault panel before an asset is picked", () => {
 	report.values.asset = "";
 	loadReport().definition.after_refresh(report);
 	assert.equal(panel.shown, false);
+});
+
+test("filters sit on one row on wide screens and two per row on narrow ones", () => {
+	const { report } = runReport();
+	assert.deepEqual([...report.filters[0].classes].sort(), ["col-6", "col-lg", "frappe-control"]);
 });

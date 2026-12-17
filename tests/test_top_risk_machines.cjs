@@ -179,3 +179,22 @@ test("Put back confirms, reopens the settlement and refreshes", async () => {
 	]);
 	assert.equal(refreshes, 1);
 });
+
+// A filter whose wrapper records its classes, like a jQuery element.
+function fakeFilter() {
+	const classes = new Set(["frappe-control", "col-md-2"]);
+	const $wrapper = {
+		removeClass: (name) => (name.split(" ").forEach((c) => classes.delete(c)), $wrapper),
+		addClass: (name) => (name.split(" ").forEach((c) => classes.add(c)), $wrapper),
+	};
+	return { $wrapper, classes };
+}
+
+test("filters sit on one row on wide screens and two per row on narrow ones", () => {
+	const { definition } = loadReport();
+	const filters = [fakeFilter(), fakeFilter()];
+	definition.onload({ page: { wrapper: {} }, filters, refresh: () => {} });
+	for (const filter of filters) {
+		assert.deepEqual([...filter.classes].sort(), ["col-6", "col-lg", "frappe-control"]);
+	}
+});
