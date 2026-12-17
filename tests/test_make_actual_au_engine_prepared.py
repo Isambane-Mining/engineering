@@ -56,5 +56,16 @@ class MakeLiveTest(unittest.TestCase):
 		self.assertEqual(run_patch(set(), "make_au_report_live"), [])
 
 
+class MakeEnginesPreparedTest(unittest.TestCase):
+	def test_sets_prepared_on_both_engines(self):
+		names = {"Availability and Utilisation Engine", "Availability and Utilisation Engine (24)"}
+		calls = run_patch(names, "make_au_engines_prepared")
+		self.assertEqual(sorted(calls), sorted(("Report", n, "prepared_report", 1) for n in names))
+
+	def test_skips_a_missing_engine(self):
+		calls = run_patch({"Availability and Utilisation Engine"}, "make_au_engines_prepared")
+		self.assertEqual(calls, [("Report", "Availability and Utilisation Engine", "prepared_report", 1)])
+
+
 if __name__ == "__main__":
 	unittest.main()
