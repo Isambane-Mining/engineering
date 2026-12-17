@@ -258,12 +258,12 @@ async function topRiskPage() {
 	return { ...loaded, report };
 }
 
-test("top 5 fault tickets: Critical first, then in ranking order, with the machine", async () => {
+test("top 6 fault tickets: Critical first, then in ranking order, with the machine", async () => {
 	const { definition, report } = await topRiskPage();
 	await definition.after_refresh(report);
 	const panel = report.$report_message;
 	assert.equal(panel.shown, true);
-	assert.match(panel.content, /Top 5 Fault Tickets<\/b> · Test Site/);
+	assert.match(panel.content, /Top 6 Fault Tickets<\/b> · Test Site/);
 	const names = [...panel.content.matchAll(/<b class="mr-2">([^<]*)<\/b>/g)].map((m) => m[1]);
 	assert.deepEqual(names, [
 		"TEST-ADT-01 · Coolant &lt;low&gt;",
@@ -271,6 +271,7 @@ test("top 5 fault tickets: Critical first, then in ranking order, with the machi
 		"TEST-ADT-01 · Harsh braking",
 		"TEST-ADT-02 · Park brake",
 		"TEST-ADT-02 · Turbo",
+		"TEST-ADT-02 · Idle",
 	]);
 	assert.match(panel.content, /Ticket open/);
 });

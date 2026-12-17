@@ -267,7 +267,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	const { panel } = await runReport();
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
-	assert.match(panel.content, /class="border rounded p-3 mb-2" data-fault="0"/);
+	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div role="button" tabindex="0" class="border rounded p-3 h-100" data-fault="0">/);
 	assert.doesNotMatch(panel.content, /list-group/);
 	assert.match(panel.content, /Coolant &lt;low&gt;/);
 	assert.match(panel.content, /Harsh braking/);

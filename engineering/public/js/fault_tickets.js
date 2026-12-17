@@ -45,15 +45,17 @@ engineering.fault_tickets = (() => {
 	}
 
 	// One tappable card per fault, in Frappe's themed border and radius: name and severity, then
-	// details and ticket status. Stacks on a phone. with_machine puts the asset before the fault.
+	// details and ticket status. Two per row on wide screens, one on narrow ones (Bootstrap grid).
+	// with_machine puts the asset before the fault.
 	function cards(faults, empty_text, { with_machine = false } = {}) {
 		if (!faults.length) {
 			return `<p class="text-muted">${esc(empty_text)}</p>`;
 		}
-		return faults
+		const items = faults
 			.map((fault, index) => {
 				const name = with_machine ? `${esc(fault.asset)} · ${esc(fault.indicator)}` : esc(fault.indicator);
-				return `<div role="button" tabindex="0" class="border rounded p-3 mb-2" data-fault="${index}">
+				return `<div class="col-12 col-lg-6 mb-2">
+				<div role="button" tabindex="0" class="border rounded p-3 h-100" data-fault="${index}">
 					<div class="d-flex justify-content-between align-items-start">
 						<b class="mr-2">${name}</b>
 						${severity_pill(fault.severity)}
@@ -62,9 +64,11 @@ engineering.fault_tickets = (() => {
 						<span class="text-muted small mr-2">${esc(fault.detail)}</span>
 						${ticket_pill(fault)}
 					</div>
+				</div>
 				</div>`;
 			})
 			.join("");
+		return `<div class="row">${items}</div>`;
 	}
 
 	// The cards under a bold title, for a report's message area.
