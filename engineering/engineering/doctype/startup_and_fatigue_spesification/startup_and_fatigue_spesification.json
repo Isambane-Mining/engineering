@@ -13,7 +13,9 @@
   "startup_start",
   "startup_end",
   "fatigue_start",
-  "fatigue_end"
+  "fatigue_end",
+  "planned_work_hours",
+  "industry_calculation_hours"
  ],
  "fields": [
   {
@@ -68,6 +70,20 @@
    "label": "Day Type",
    "options": "Weekday\nSaturday\nSunday",
    "reqd": 1
+  },
+  {
+   "fieldname": "planned_work_hours",
+   "fieldtype": "Float",
+   "label": "Planned Work Hours",
+   "non_negative": 1,
+   "description": "Typical planned working hours per shift. Actual scheduled work is determined by Monthly Production Planning."
+  },
+  {
+   "fieldname": "industry_calculation_hours",
+   "fieldtype": "Float",
+   "label": "Industry Calculation Hours",
+   "non_negative": 1,
+   "description": "Hours per shift used by the Industry A&U Formula. Leave zero for the normal shift duration."
   }
  ],
  "grid_page_length": 50,

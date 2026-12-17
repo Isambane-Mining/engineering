@@ -54,7 +54,7 @@ test('current filters, Isambane default, explicit Run Report, no summaries', () 
 test('configuration only in dialog, selected sites passed, all four types and escaping', async () => {
     const { settings, state } = load();
     const buttons = [];
-    state.rows = ['Weekday', 'Saturday', 'Sunday', 'Holiday'].map(day_type => ({ site: '<script>', day_type, configured: false }));
+    state.rows = ['Weekday', 'Saturday', 'Sunday', 'Holiday'].map(day_type => ({ site: '<script>', day_type, planned_work_hours: 7, industry_calculation_hours: 9 }));
     const report = { get_filter_value: () => ['Uitgevallen'], get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action() {}, add_inner_button: (label, fn) => buttons.push(fn) } };
     settings.onload(report);
     await buttons[0]();
@@ -62,7 +62,11 @@ test('configuration only in dialog, selected sites passed, all four types and es
     const dialog = state.dialogs[0];
     assert.equal(dialog.shown, true);
     for (const day of ['Weekday', 'Saturday', 'Sunday', 'Holiday']) assert.ok(dialog.html.includes(day));
-    assert.ok(dialog.html.includes('Read-only view'));
+    assert.ok(dialog.html.includes('Read-only site specifications'));
+    assert.ok(dialog.html.includes('Planned Work Hours'));
+    assert.ok(dialog.html.includes('Industry Calculation Hours'));
+    assert.ok(dialog.html.includes('<td>7</td>'));
+    assert.ok(dialog.html.includes('<td>9</td>'));
     assert.ok(dialog.html.includes('&lt;script&gt;'));
     assert.ok(!dialog.html.includes('<script>'));
     report.get_filter_value = () => [];

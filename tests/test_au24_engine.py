@@ -202,7 +202,7 @@ class Engine24Tests(unittest.TestCase):
         with patch.object(c, '_', side_effect=lambda text: text), \
                 patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 8)):
             tree, warnings = c.build_rows(f, [asset],
-                {('LAB', '2026-12-01'): dict(shift_system='2x12Hour')}, preuse, [])
+                {('LAB', '2026-12-01'): dict(shift_system='2x12Hour', shift_day_hours=9, shift_night_hours=9)}, preuse, [])
         self.assertEqual(preuse, original)
         day = next(row for row in tree if row.get('is_atomic') and row['shift'] == 'Day')
         self.assertEqual(day['working_hours'], 33163)
@@ -210,6 +210,42 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(tree[-1]['working_hours'], 12)
         self.assertEqual(tree[-1]['effective_working_hours'], 12)
         self.assertTrue(warnings)
+
+    def test_industry_mpp_and_site_configured_hours(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        configs = {('Koppie', 'Day', 'Saturday'): 9,
+                   ('Koppie', 'Night', 'Saturday'): 8}
+        f = frappe._dict(from_date=date(2026, 12, 18), to_date=date(2026, 12, 20),
+                         formula='Industry Formula')
+        asset = frappe._dict(name='IS01', asset_name='IS01', location='Koppie', asset_category='ADT')
+        days = {('Koppie', '2026-12-18'): dict(shift_system='2x12Hour', shift_day_hours=9, shift_night_hours=9),
+                ('Koppie', '2026-12-19'): dict(shift_system='2x12Hour', shift_day_hours=7, shift_night_hours=6),
+                ('Koppie', '2026-12-20'): dict(shift_system='2x12Hour', shift_day_hours=0, shift_night_hours=0)}
+        preuse = {('Koppie', '2026-12-19', 'Day', 'IS01'): dict(eng_hrs_start=100, eng_hrs_end=107),
+                  ('Koppie', '2026-12-20', 'Day', 'IS01'): dict(eng_hrs_start=107, eng_hrs_end=110)}
+        pbm = [frappe._dict(location='Koppie', asset_name='IS01', downtime_type='Breakdown',
+                           breakdown_start_datetime=datetime(2026, 12, 19, 14),
+                           resolved_datetime=datetime(2026, 12, 19, 17))]
+        with patch.object(c, '_', side_effect=lambda text: text), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 21)):
+            tree, warnings = c.build_rows(f, [asset], days, preuse, pbm, configs)
+        atoms = {(row['shift_date'], row['shift']): row for row in tree if row.get('is_atomic')}
+        self.assertEqual(len(atoms), 4)
+        self.assertEqual(atoms[('2026-12-19', 'Day')]['total_hours'], 9)
+        self.assertEqual(atoms[('2026-12-19', 'Day')]['breakdown_hours'], 1)
+        self.assertEqual(atoms[('2026-12-19', 'Night')]['total_hours'], 8)
+        self.assertEqual(tree[-1]['total_hours'], 41)
+        self.assertEqual(tree[-1]['working_hours'], 7)
+        self.assertAlmostEqual(tree[-1]['utilisation_percent'], 7 / 41)
+
+    def test_zero_planned_shift_and_site_specific_fallback(self):
+        c = importlib.import_module(MODULE)
+        day = date(2026, 12, 20)
+        cfg = {('Koppie', 'Day', 'Sunday'): 8}
+        self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=0), 'Koppie', day, 'Day', 12, cfg), 0)
+        self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Koppie', day, 'Day', 12, cfg), 8)
+        self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Other', day, 'Day', 12, cfg), 12)
 
     def test_isambane_weighted_tree_and_basis_remain_original_engine_results(self):
         c = importlib.import_module(MODULE)
