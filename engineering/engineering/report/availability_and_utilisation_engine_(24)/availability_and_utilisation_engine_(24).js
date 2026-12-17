@@ -3,7 +3,8 @@
     const name = 'Availability and Utilisation Engine (24)';
     const endpoint = 'engineering.engineering.report.availability_and_utilisation_engine_(24).availability_and_utilisation_engine_(24)';
     const escape = value => frappe.utils.escape_html(String(value ?? ''));
-    const run_button = report => report.page.set_primary_action(__('Run Report'), () => report.refresh());
+    // A prepared report keeps Frappe's own Generate New Report button.
+    const run_button = report => !report.prepared_report && report.page.set_primary_action(__('Run Report'), () => report.refresh());
     const link_filter = (fieldname, label, options) => ({
         fieldname, label: __(label), fieldtype: 'MultiSelectList', options,
         get_data: text => frappe.db.get_link_options(options, text),
