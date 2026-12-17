@@ -149,41 +149,13 @@ test("Read from column links to the source records", () => {
 	);
 });
 
-// A stand-in for frappe.ui.Dialog: keeps field values, properties and the two actions.
+// A stand-in for frappe.ui.Dialog: keeps the fields and the two actions.
 function fakeDialog(dialogs) {
 	return class {
 		constructor(options) {
 			this.options = options;
-			this.values = {};
-			this.props = {};
-			this.hidden = { primary: false, secondary: false };
-			this.fields_dict = {};
-			for (const df of options.fields) {
-				const html = { content: "", handlers: [] };
-				this.fields_dict[df.fieldname] = {
-					$wrapper: {
-						html: (content) => (html.content = content),
-						on: (event, selector, handler) => html.handlers.push(handler),
-					},
-					html,
-				};
-			}
+			this.field = Object.fromEntries(options.fields.map((df) => [df.fieldname, df]));
 			dialogs.push(this);
-		}
-		set_df_property(fieldname, prop, value) {
-			this.props[`${fieldname}.${prop}`] = value;
-		}
-		set_value(fieldname, value) {
-			this.values[fieldname] = value;
-		}
-		button(kind) {
-			return { toggleClass: (name, on) => (this.hidden[kind] = on) };
-		}
-		get_primary_btn() {
-			return this.button("primary");
-		}
-		get_secondary_btn() {
-			return this.button("secondary");
 		}
 		set_primary_action(label, action) {
 			this.primary = { label, action };
@@ -194,15 +166,40 @@ function fakeDialog(dialogs) {
 		set_secondary_action(action) {
 			this.secondary = action;
 		}
-		click(index) {
-			this.fields_dict.faults.html.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
-		}
 		show() {
 			this.shown = true;
 		}
 		hide() {
 			this.shown = false;
 		}
+	};
+}
+
+// A stand-in for a jQuery element: keeps its html, shown state and click handlers.
+function fakeElement() {
+	return {
+		content: "",
+		shown: false,
+		handlers: [],
+		html(content) {
+			this.content = content;
+			return this;
+		},
+		empty() {
+			this.content = "";
+			return this;
+		},
+		show() {
+			this.shown = true;
+			return this;
+		},
+		hide() {
+			this.shown = false;
+			return this;
+		},
+		on(event, selector, handler) {
+			this.handlers.push(handler);
+		},
 	};
 }
 
@@ -227,11 +224,11 @@ const FAULTS = [
 	{ section: "Condition", indicator: "Breakdowns", severity: "High" },
 ];
 
-function openTickets() {
-	const loaded = loadReport();
-	const { frappe, definition } = loaded;
+// Runs the report once with FAULTS and returns a way to tap a fault card.
+function runReport(data = FAULTS) {
+	const { frappe, definition } = loadReport();
 	const dialogs = [];
-	const calls = { new_doc: [], set_value: [], buttons: [], alerts: [] };
+	const calls = { new_doc: [], set_value: [], alerts: [] };
 	frappe.ui = { Dialog: fakeDialog(dialogs) };
 	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
 	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
@@ -239,35 +236,40 @@ function openTickets() {
 	frappe.show_alert = (alert) => calls.alerts.push(alert);
 	frappe.msgprint = (message) => calls.alerts.push(message);
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
-	report.data = FAULTS;
-	report.page = { set_primary_action: (label, action) => calls.buttons.push({ label, action }) };
+	report.data = data;
+	report.$report_message = fakeElement();
+	report.page = { wrapper: fakeElement() };
 	definition.onload(report);
-	calls.buttons[0].action();
-	return { dialog: dialogs[0], calls, report };
+	definition.after_refresh(report);
+	const tap = (index) => {
+		report.page.wrapper.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
+		return dialogs.at(-1);
+	};
+	return { report, calls, tap, panel: report.$report_message };
 }
 
-test("Fault Tickets window lists only High and Critical fault codes, escaped", () => {
-	const { dialog, calls } = openTickets();
-	assert.equal(calls.buttons[0].label, "Fault Tickets");
-	assert.equal(dialog.shown, true);
-	const table = dialog.fields_dict.faults.html.content;
-	assert.match(table, /class="list-group"/);
-	assert.match(table, /Coolant &lt;low&gt;/);
-	assert.match(table, /No ticket/);
-	assert.match(table, /Ticket open/);
-	assert.match(table, /Harsh braking/);
-	assert.doesNotMatch(table, /Detorque|Breakdowns/);
-	assert.match(dialog.options.fields[0].options, /TEST-ADT-01 · ADT · Test Site/);
-	// The worst fault is picked first, ready to ticket.
-	assert.equal(dialog.values.fault, "Coolant <low>");
-	assert.equal(dialog.primary.label, "Create Ticket");
-	assert.equal(dialog.hidden.secondary, true);
+test("fault cards show on the page with only High and Critical fault codes, escaped", () => {
+	const { panel } = runReport();
+	assert.equal(panel.shown, true);
+	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
+	assert.match(panel.content, /class="list-group"/);
+	assert.match(panel.content, /Coolant &lt;low&gt;/);
+	assert.match(panel.content, /Harsh braking/);
+	assert.match(panel.content, /No ticket/);
+	assert.match(panel.content, /Ticket open/);
+	assert.doesNotMatch(panel.content, /Detorque|Breakdowns/);
+	assert.match(runReport([]).panel.content, /No High or Critical fault codes/);
 });
 
-test("Create Ticket opens a new MSR with the fault filled in", () => {
-	const { dialog, calls } = openTickets();
+test("tapping a fault without a ticket opens a new MSR with the fault filled in", () => {
+	const { calls, tap } = runReport();
+	const dialog = tap(0);
+	assert.equal(dialog.shown, true);
+	assert.equal(dialog.field.fault.default, "Coolant <low>");
+	assert.equal(dialog.field.action_taken.hidden, 1);
+	assert.equal(dialog.secondary, undefined);
+	assert.equal(dialog.primary.label, "Create Ticket");
 	dialog.primary.action({ assigned_to: "Engineering Plant Manager" });
-	assert.equal(calls.new_doc.length, 1);
 	const { doctype, values } = calls.new_doc[0];
 	assert.equal(doctype, "Mechanical Service Report");
 	assert.equal(values.asset, "TEST-ADT-01");
@@ -281,12 +283,12 @@ test("Create Ticket opens a new MSR with the fault filled in", () => {
 });
 
 test("an open ticket needs the action taken before it closes", async () => {
-	const { dialog, calls, report } = openTickets();
-	dialog.click(1);
+	const { calls, tap, report } = runReport();
+	const dialog = tap(1);
 	assert.equal(dialog.primary.label, "Close Ticket");
-	assert.equal(dialog.values.assigned_to, "Engineering Foreman");
-	assert.equal(dialog.props["assigned_to.read_only"], 1);
-	assert.equal(dialog.hidden.secondary, false);
+	assert.equal(dialog.secondary_label, "Print");
+	assert.equal(dialog.field.assigned_to.default, "Engineering Foreman");
+	assert.equal(dialog.field.assigned_to.read_only, 1);
 	await dialog.primary.action({ action_taken: "  " });
 	assert.equal(calls.set_value.length, 0);
 	await dialog.primary.action({ action_taken: "Checked the brakes" });
@@ -297,4 +299,11 @@ test("an open ticket needs the action taken before it closes", async () => {
 		values: { description_of_work_done: "Checked the brakes", end_time: "2026-12-10 09:00:00" },
 	});
 	assert.equal(report.refreshes, 1);
+});
+
+test("no fault panel before an asset is picked", () => {
+	const { report, panel } = runReport();
+	report.values.asset = "";
+	loadReport().definition.after_refresh(report);
+	assert.equal(panel.shown, false);
 });

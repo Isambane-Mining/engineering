@@ -123,7 +123,7 @@
 	}
 
 	// One tappable card per fault: name and severity, then details and ticket status. Stacks on a phone.
-	function faults_list(faults, selected) {
+	function faults_list(faults) {
 		if (!faults.length) {
 			return `<p class="text-muted">${esc(__("No High or Critical fault codes in this period."))}</p>`;
 		}
@@ -134,8 +134,7 @@
 						TICKET_PILLS[fault.ticket_status] || "gray"
 					)
 				: pill(__("No ticket"), "gray");
-			const picked = index === selected ? "list-group-item-secondary" : "";
-			return `<button type="button" class="list-group-item list-group-item-action ${picked}" data-fault="${index}">
+			return `<button type="button" class="list-group-item list-group-item-action" data-fault="${index}">
 				<div class="d-flex justify-content-between align-items-start">
 					<b class="mr-2">${esc(fault.indicator)}</b>
 					${pill(__(fault.severity), PILLS[fault.severity] || "gray")}
@@ -176,66 +175,73 @@
 		report.refresh();
 	}
 
-	function open_tickets(report) {
-		const faults = ticket_faults(report.data);
-		const machine = [value(report, "asset"), value(report, "asset_category"), value(report, "site")]
+	const machine_line = (report) =>
+		[value(report, "asset"), value(report, "asset_category"), value(report, "site")]
 			.filter(Boolean)
 			.map(esc)
 			.join(" · ");
+
+	// The fault cards, always shown on the page between the filters and the summary.
+	function render_fault_panel(report) {
+		const panel = report.$report_message;
+		if (!panel) {
+			return;
+		}
+		if (!value(report, "asset") || !report.data) {
+			panel.empty().hide();
+			return;
+		}
+		panel
+			.html(
+				`<div class="text-body">
+					<p class="mb-2"><b>${esc(__("Fault Tickets"))}</b> · ${machine_line(report)}</p>
+					${faults_list(ticket_faults(report.data))}
+				</div>`
+			)
+			.show();
+	}
+
+	// The small ticket form for one fault.
+	function open_ticket(report, fault) {
+		const closed = fault.ticket_status === "Closed";
 		const dialog = new frappe.ui.Dialog({
-			title: __("Fault Tickets"),
-			size: "large",
+			title: __("Fault Code Ticket"),
 			fields: [
-				{ fieldtype: "HTML", fieldname: "machine", options: `<p class="text-muted">${machine}</p>` },
-				{ fieldtype: "HTML", fieldname: "faults" },
-				{ fieldtype: "Section Break", fieldname: "ticket_section", label: __("Fault Code Ticket"), hidden: 1 },
-				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1 },
-				{ fieldtype: "HTML", fieldname: "priority" },
-				{ fieldtype: "Column Break" },
+				{ fieldtype: "HTML", fieldname: "machine", options: `<p class="text-muted">${machine_line(report)}</p>` },
+				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1, default: fault.indicator },
+				{
+					fieldtype: "HTML",
+					fieldname: "priority",
+					options: `<div class="form-group"><label class="control-label">${esc(__("Priority"))}</label>
+						<div>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</div></div>`,
+				},
 				{
 					fieldtype: "Select",
 					fieldname: "assigned_to",
 					label: __("Assigned to"),
 					options: TICKET_ROLES.join("\n"),
-					default: TICKET_ROLES[0],
+					default: fault.ticket ? fault.ticket_assigned_to || "" : TICKET_ROLES[0],
+					read_only: fault.ticket ? 1 : 0,
 				},
-				{ fieldtype: "Section Break", fieldname: "action_section", hidden: 1 },
-				{ fieldtype: "Small Text", fieldname: "action_taken", label: __("Action taken") },
+				{
+					fieldtype: "Small Text",
+					fieldname: "action_taken",
+					label: __("Action taken"),
+					default: fault.ticket_action || "",
+					read_only: closed ? 1 : 0,
+					hidden: fault.ticket ? 0 : 1,
+				},
 			],
 		});
-
-		const show = (selected) => {
-			dialog.fields_dict.faults.$wrapper.html(faults_list(faults, selected));
-			const fault = faults[selected];
-			dialog.set_df_property("ticket_section", "hidden", !fault);
-			dialog.set_df_property("action_section", "hidden", !fault || !fault.ticket);
-			if (fault) {
-				show_ticket(fault);
-			}
-			// Last: setting an action shows its button again.
-			dialog.get_primary_btn().toggleClass("hide", !fault);
-			dialog.get_secondary_btn().toggleClass("hide", !fault || !fault.ticket);
-		};
-
-		const show_ticket = (fault) => {
-			const closed = fault.ticket_status === "Closed";
-			dialog.set_value("fault", fault.indicator);
-			dialog.fields_dict.priority.$wrapper.html(
-				`<div class="form-group"><label class="control-label">${esc(__("Priority"))}</label>
-				<div>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</div></div>`
-			);
-			dialog.set_value("assigned_to", fault.ticket ? fault.ticket_assigned_to || "" : TICKET_ROLES[0]);
-			dialog.set_df_property("assigned_to", "read_only", fault.ticket ? 1 : 0);
-			dialog.set_value("action_taken", fault.ticket_action || "");
-			dialog.set_df_property("action_taken", "read_only", closed ? 1 : 0);
+		if (!fault.ticket) {
+			dialog.set_primary_action(__("Create Ticket"), ({ assigned_to }) => {
+				dialog.hide();
+				create_ticket(report, fault, assigned_to || TICKET_ROLES[0]);
+			});
+		} else {
 			dialog.set_secondary_action_label(__("Print"));
 			dialog.set_secondary_action(() => print_ticket(fault.ticket));
-			if (!fault.ticket) {
-				dialog.set_primary_action(__("Create Ticket"), ({ assigned_to }) => {
-					dialog.hide();
-					create_ticket(report, fault, assigned_to || TICKET_ROLES[0]);
-				});
-			} else if (!closed) {
+			if (!closed) {
 				dialog.set_primary_action(__("Close Ticket"), ({ action_taken }) => {
 					if (!(action_taken || "").trim()) {
 						frappe.msgprint(__("Fill in the action taken before closing the ticket."));
@@ -247,14 +253,9 @@
 			} else {
 				dialog.set_primary_action(__("Open Ticket"), () => frappe.set_route("Form", TICKET_DOCTYPE, fault.ticket));
 			}
-		};
-
-		dialog.fields_dict.faults.$wrapper.on("click", "[data-fault]", (event) => {
-			show(Number(event.currentTarget.dataset.fault));
-		});
-		// Start on the worst fault, as the report lists it first.
-		show(faults.length ? 0 : -1);
+		}
 		dialog.show();
+		return dialog;
 	}
 
 	frappe.query_reports["Machine Report"] = {
@@ -320,9 +321,15 @@
 		],
 
 		onload(report) {
-			// The main button, so it shows in the header on a phone too.
-			report.page.set_primary_action(__("Fault Tickets"), () => open_tickets(report));
+			report.page.wrapper.on("click", "[data-fault]", (event) => {
+				const fault = ticket_faults(report.data)[Number(event.currentTarget.dataset.fault)];
+				if (fault) {
+					open_ticket(report, fault);
+				}
+			});
 		},
+
+		after_refresh: render_fault_panel,
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);
