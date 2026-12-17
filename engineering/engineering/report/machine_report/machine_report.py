@@ -16,7 +16,6 @@ Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
 """
 
-import html
 import json
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -91,7 +90,7 @@ def execute(filters=None):
 	check_access("Asset", filters["asset"])
 	data = fetch_machine_data(filters)
 	rows = build_rows(data, filters)
-	return get_columns(), rows, build_message(rows), None, build_summary(rows, data, filters)
+	return get_columns(), rows, None, None, build_summary(rows, data, filters)
 
 
 def check_access(doctype, name):
@@ -849,32 +848,6 @@ def smr(data):
 	if readings:
 		return max(readings)[1], "Pre-Use"
 	return None, None
-
-
-def build_message(rows):
-	engineering, production, data_notes = [], [], []
-	for row in rows:
-		rank = SEVERITY_RANK[row["severity"]]
-		text = "{0} ({1})".format(row["indicator"], row["detail"]) if row["detail"] else row["indicator"]
-		if row["severity"] in ("Data issue", "No data"):
-			data_notes.append(text)
-		elif row["section"] == SECTION_SHIFT and rank >= 2:
-			production.append(text)
-		elif row["section"] == SECTION_IOT and row["indicator"] in OPERATOR_EVENT_CODES.values():
-			production.append("{0}: {1}".format(row["indicator"], row["value"]))
-		elif rank >= 3:
-			engineering.append(text)
-	lines = [
-		(_("Engineering"), engineering),
-		(_("Production"), production),
-		(_("Data"), data_notes),
-	]
-	paragraphs = [
-		"<p><b>{0}:</b> {1}</p>".format(html.escape(label), html.escape("; ".join(items[:4])))
-		for label, items in lines
-		if items
-	]
-	return "".join(paragraphs) or "<p>{0}</p>".format(html.escape(_("No findings for this period.")))
 
 
 # ---------------------------------------------------------------------------

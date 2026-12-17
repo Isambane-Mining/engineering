@@ -27,7 +27,6 @@ Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
 """
 
-import html
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -85,7 +84,7 @@ def execute(filters=None):
 	return (
 		get_columns(),
 		build_rows(result, filters),
-		build_message(result, filters),
+		None,
 		None,
 		build_summary(result),
 	)
@@ -691,30 +690,6 @@ def build_rows(result, filters):
 				}
 			)
 	return rows
-
-
-def build_message(result, filters):
-	totals = result["totals"]
-	lines = [
-		_(
-			"Ranked by: 1. High IoT faults (Critical, then High), 2. other IoT faults, "
-			"then condition and breakdown hours. Shift checks don't count."
-		)
-	]
-	if filters["min_risk"]:
-		lines.append(
-			_(
-				"Showing machines the Machine Report rates High or Critical. Set Risk Level to All for every machine."
-			)
-		)
-	if totals["settled"] and not filters["show_settled"]:
-		if totals["settled"] == 1:
-			lines.append(_("1 settled machine is hidden. Tick Show Settled to see it."))
-		else:
-			lines.append(
-				_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
-			)
-	return "".join("<p>{0}</p>".format(html.escape(line)) for line in lines)
 
 
 def build_summary(result):

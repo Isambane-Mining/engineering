@@ -367,8 +367,7 @@ class ExecuteTests(unittest.TestCase):
 		self.assertEqual(summary[2]["value"], "Critical")
 		self.assertEqual(summary[3]["label"], "Breakdown hours (10 Nov - 10 Dec)")
 		self.assertIn("1 critical", summary[4]["value"])
-		self.assertIn("&lt;low&gt;", message)
-		self.assertNotIn("<low>", message)
+		self.assertIsNone(message)
 		self.assertTrue(any(row["indicator"] == "Unproductive hours" for row in rows))
 
 
