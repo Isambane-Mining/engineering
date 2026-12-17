@@ -122,7 +122,7 @@
 		].join("\n");
 	}
 
-	// One tappable card per fault: name and severity, then details and ticket status. Stacks on a phone.
+	// One tappable card per fault, in Frappe's themed border and radius: name and severity, then details and ticket status. Stacks on a phone.
 	function faults_list(faults) {
 		if (!faults.length) {
 			return `<p class="text-muted">${esc(__("No High or Critical fault codes in this period."))}</p>`;
@@ -134,7 +134,7 @@
 						TICKET_PILLS[fault.ticket_status] || "gray"
 					)
 				: pill(__("No ticket"), "gray");
-			return `<button type="button" class="list-group-item list-group-item-action" data-fault="${index}">
+			return `<div role="button" tabindex="0" class="border rounded p-3 mb-2" data-fault="${index}">
 				<div class="d-flex justify-content-between align-items-start">
 					<b class="mr-2">${esc(fault.indicator)}</b>
 					${pill(__(fault.severity), PILLS[fault.severity] || "gray")}
@@ -143,9 +143,9 @@
 					<span class="text-muted small mr-2">${esc(fault.detail)}</span>
 					${ticket}
 				</div>
-			</button>`;
+			</div>`;
 		});
-		return `<div class="list-group">${items.join("")}</div>`;
+		return items.join("");
 	}
 
 	function print_ticket(name) {
