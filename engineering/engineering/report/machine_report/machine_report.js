@@ -122,24 +122,31 @@
 		].join("\n");
 	}
 
-	function faults_table(faults, selected) {
+	// One tappable card per fault: name and severity, then details and ticket status. Stacks on a phone.
+	function faults_list(faults, selected) {
 		if (!faults.length) {
 			return `<p class="text-muted">${esc(__("No High or Critical fault codes in this period."))}</p>`;
 		}
-		const rows = faults.map((fault, index) => {
-			const status = fault.ticket ? pill(__(fault.ticket_status), TICKET_PILLS[fault.ticket_status] || "gray") : "—";
-			const action = fault.ticket ? __("View Ticket") : __("Create Ticket");
-			return `<tr class="${index === selected ? "table-active" : ""}">
-				<td>${esc(fault.indicator)}<div class="text-muted small">${esc(fault.detail)}</div></td>
-				<td>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</td>
-				<td>${status}</td>
-				<td class="text-right"><button class="btn btn-xs btn-default" data-fault="${index}">${esc(action)}</button></td>
-			</tr>`;
+		const items = faults.map((fault, index) => {
+			const ticket = fault.ticket
+				? pill(
+						fault.ticket_status === "Closed" ? __("Ticket closed") : __("Ticket open"),
+						TICKET_PILLS[fault.ticket_status] || "gray"
+					)
+				: pill(__("No ticket"), "gray");
+			const picked = index === selected ? "list-group-item-secondary" : "";
+			return `<button type="button" class="list-group-item list-group-item-action ${picked}" data-fault="${index}">
+				<div class="d-flex justify-content-between align-items-start">
+					<b class="mr-2">${esc(fault.indicator)}</b>
+					${pill(__(fault.severity), PILLS[fault.severity] || "gray")}
+				</div>
+				<div class="d-flex justify-content-between align-items-center flex-wrap mt-2">
+					<span class="text-muted small mr-2">${esc(fault.detail)}</span>
+					${ticket}
+				</div>
+			</button>`;
 		});
-		return `<table class="table table-bordered">
-			<thead><tr><th>${esc(__("Fault"))}</th><th>${esc(__("Severity"))}</th><th>${esc(__("Ticket"))}</th><th></th></tr></thead>
-			<tbody>${rows.join("")}</tbody>
-		</table>`;
+		return `<div class="list-group">${items.join("")}</div>`;
 	}
 
 	function print_ticket(name) {
@@ -179,7 +186,7 @@
 			title: __("Fault Tickets"),
 			size: "large",
 			fields: [
-				{ fieldtype: "HTML", fieldname: "machine", options: `<h5>${machine}</h5>` },
+				{ fieldtype: "HTML", fieldname: "machine", options: `<p class="text-muted">${machine}</p>` },
 				{ fieldtype: "HTML", fieldname: "faults" },
 				{ fieldtype: "Section Break", fieldname: "ticket_section", label: __("Fault Code Ticket"), hidden: 1 },
 				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1 },
@@ -198,7 +205,7 @@
 		});
 
 		const show = (selected) => {
-			dialog.fields_dict.faults.$wrapper.html(faults_table(faults, selected));
+			dialog.fields_dict.faults.$wrapper.html(faults_list(faults, selected));
 			const fault = faults[selected];
 			dialog.set_df_property("ticket_section", "hidden", !fault);
 			dialog.set_df_property("action_section", "hidden", !fault || !fault.ticket);
@@ -313,7 +320,8 @@
 		],
 
 		onload(report) {
-			report.page.add_inner_button(__("Fault Tickets"), () => open_tickets(report));
+			// The main button, so it shows in the header on a phone too.
+			report.page.set_primary_action(__("Fault Tickets"), () => open_tickets(report));
 		},
 
 		formatter(value, row, column, data, default_formatter) {

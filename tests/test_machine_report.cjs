@@ -240,7 +240,7 @@ function openTickets() {
 	frappe.msgprint = (message) => calls.alerts.push(message);
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
 	report.data = FAULTS;
-	report.page = { add_inner_button: (label, action) => calls.buttons.push({ label, action }) };
+	report.page = { set_primary_action: (label, action) => calls.buttons.push({ label, action }) };
 	definition.onload(report);
 	calls.buttons[0].action();
 	return { dialog: dialogs[0], calls, report };
@@ -251,7 +251,10 @@ test("Fault Tickets window lists only High and Critical fault codes, escaped", (
 	assert.equal(calls.buttons[0].label, "Fault Tickets");
 	assert.equal(dialog.shown, true);
 	const table = dialog.fields_dict.faults.html.content;
+	assert.match(table, /class="list-group"/);
 	assert.match(table, /Coolant &lt;low&gt;/);
+	assert.match(table, /No ticket/);
+	assert.match(table, /Ticket open/);
 	assert.match(table, /Harsh braking/);
 	assert.doesNotMatch(table, /Detorque|Breakdowns/);
 	assert.match(dialog.options.fields[0].options, /TEST-ADT-01 · ADT · Test Site/);
