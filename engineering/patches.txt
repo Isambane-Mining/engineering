@@ -24,3 +24,4 @@ engineering.patches.backfill_wearcheck_machine_mappings
 engineering.patches.seed_failure_classification_keywords
 engineering.patches.backfill_bell_fault_severity_v1
 engineering.patches.make_actual_au_engine_prepared
+engineering.patches.make_au_report_live
