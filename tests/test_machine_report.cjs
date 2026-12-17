@@ -148,3 +148,150 @@ test("Read from column links to the source records", () => {
 		"Bell Results"
 	);
 });
+
+// A stand-in for frappe.ui.Dialog: keeps field values, properties and the two actions.
+function fakeDialog(dialogs) {
+	return class {
+		constructor(options) {
+			this.options = options;
+			this.values = {};
+			this.props = {};
+			this.hidden = { primary: false, secondary: false };
+			this.fields_dict = {};
+			for (const df of options.fields) {
+				const html = { content: "", handlers: [] };
+				this.fields_dict[df.fieldname] = {
+					$wrapper: {
+						html: (content) => (html.content = content),
+						on: (event, selector, handler) => html.handlers.push(handler),
+					},
+					html,
+				};
+			}
+			dialogs.push(this);
+		}
+		set_df_property(fieldname, prop, value) {
+			this.props[`${fieldname}.${prop}`] = value;
+		}
+		set_value(fieldname, value) {
+			this.values[fieldname] = value;
+		}
+		button(kind) {
+			return { toggleClass: (name, on) => (this.hidden[kind] = on) };
+		}
+		get_primary_btn() {
+			return this.button("primary");
+		}
+		get_secondary_btn() {
+			return this.button("secondary");
+		}
+		set_primary_action(label, action) {
+			this.primary = { label, action };
+		}
+		set_secondary_action_label(label) {
+			this.secondary_label = label;
+		}
+		set_secondary_action(action) {
+			this.secondary = action;
+		}
+		click(index) {
+			this.fields_dict.faults.html.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
+		}
+		show() {
+			this.shown = true;
+		}
+		hide() {
+			this.shown = false;
+		}
+	};
+}
+
+const FAULTS = [
+	{
+		section: "IoT",
+		indicator: "Coolant <low>",
+		detail: "ECU 100.1",
+		severity: "Critical",
+		fault_code: "100.1",
+	},
+	{
+		section: "IoT",
+		indicator: "Harsh braking",
+		severity: "High",
+		fault_code: "18032.31",
+		ticket: "TEST-MSR-1",
+		ticket_status: "Open",
+		ticket_assigned_to: "Engineering Foreman",
+	},
+	{ section: "IoT", indicator: "Detorque", severity: "Medium", fault_code: "300.1" },
+	{ section: "Condition", indicator: "Breakdowns", severity: "High" },
+];
+
+function openTickets() {
+	const loaded = loadReport();
+	const { frappe, definition } = loaded;
+	const dialogs = [];
+	const calls = { new_doc: [], set_value: [], buttons: [], alerts: [] };
+	frappe.ui = { Dialog: fakeDialog(dialogs) };
+	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
+	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
+	frappe.db.set_value = async (doctype, name, values) => calls.set_value.push({ doctype, name, values });
+	frappe.show_alert = (alert) => calls.alerts.push(alert);
+	frappe.msgprint = (message) => calls.alerts.push(message);
+	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
+	report.data = FAULTS;
+	report.page = { add_inner_button: (label, action) => calls.buttons.push({ label, action }) };
+	definition.onload(report);
+	calls.buttons[0].action();
+	return { dialog: dialogs[0], calls, report };
+}
+
+test("Fault Tickets window lists only High and Critical fault codes, escaped", () => {
+	const { dialog, calls } = openTickets();
+	assert.equal(calls.buttons[0].label, "Fault Tickets");
+	assert.equal(dialog.shown, true);
+	const table = dialog.fields_dict.faults.html.content;
+	assert.match(table, /Coolant &lt;low&gt;/);
+	assert.match(table, /Harsh braking/);
+	assert.doesNotMatch(table, /Detorque|Breakdowns/);
+	assert.match(dialog.options.fields[0].options, /TEST-ADT-01 · ADT · Test Site/);
+	// The worst fault is picked first, ready to ticket.
+	assert.equal(dialog.values.fault, "Coolant <low>");
+	assert.equal(dialog.primary.label, "Create Ticket");
+	assert.equal(dialog.hidden.secondary, true);
+});
+
+test("Create Ticket opens a new MSR with the fault filled in", () => {
+	const { dialog, calls } = openTickets();
+	dialog.primary.action({ assigned_to: "Engineering Plant Manager" });
+	assert.equal(calls.new_doc.length, 1);
+	const { doctype, values } = calls.new_doc[0];
+	assert.equal(doctype, "Mechanical Service Report");
+	assert.equal(values.asset, "TEST-ADT-01");
+	assert.equal(values.site, "Test Site");
+	assert.equal(values.service_breakdown, "Breakdown");
+	assert.equal(
+		values.description_of_breakdown,
+		"[100.1] Coolant <low>\nPriority: Critical\nAssigned to: Engineering Plant Manager"
+	);
+	assert.equal(dialog.shown, false);
+});
+
+test("an open ticket needs the action taken before it closes", async () => {
+	const { dialog, calls, report } = openTickets();
+	dialog.click(1);
+	assert.equal(dialog.primary.label, "Close Ticket");
+	assert.equal(dialog.values.assigned_to, "Engineering Foreman");
+	assert.equal(dialog.props["assigned_to.read_only"], 1);
+	assert.equal(dialog.hidden.secondary, false);
+	await dialog.primary.action({ action_taken: "  " });
+	assert.equal(calls.set_value.length, 0);
+	await dialog.primary.action({ action_taken: "Checked the brakes" });
+	await settle();
+	assert.deepEqual(JSON.parse(JSON.stringify(calls.set_value[0])), {
+		doctype: "Mechanical Service Report",
+		name: "TEST-MSR-1",
+		values: { description_of_work_done: "Checked the brakes", end_time: "2026-12-10 09:00:00" },
+	});
+	assert.equal(report.refreshes, 1);
+});

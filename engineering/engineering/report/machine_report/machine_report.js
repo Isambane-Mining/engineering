@@ -39,7 +39,21 @@
 		OK: "green",
 	};
 
+	// Fault tickets are Mechanical Service Reports; the server reads them back by this text.
+	const TICKET_DOCTYPE = "Mechanical Service Report";
+	const TICKET_ROLES = [
+		"Engineering Supervisor",
+		"Engineering Foreman",
+		"Engineering Plant Manager",
+		"Engineering Area Manager",
+		"Engineering Manager",
+	];
+	const TICKET_PILLS = { Open: "orange", Closed: "green" };
+	const TICKET_SEVERITIES = ["Critical", "High"];
+
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
+	const esc = (text) => frappe.utils.escape_html(String(text ?? ""));
+	const pill = (label, colour) => `<span class="indicator-pill ${colour}">${esc(label)}</span>`;
 
 	// Only links into the desk that the server built.
 	const source_link = (url) => typeof url === "string" && url.startsWith("/app/");
@@ -94,6 +108,142 @@
 			filters.item_code = value(report, "item_code");
 		}
 		return filters;
+	}
+
+	// High and Critical fault codes of the report, worst first (the server already sorts them).
+	const ticket_faults = (rows) =>
+		(rows || []).filter((row) => row.fault_code && TICKET_SEVERITIES.includes(row.severity));
+
+	function ticket_text(fault, assigned_to) {
+		return [
+			`[${fault.fault_code}] ${fault.indicator}`,
+			`Priority: ${fault.severity}`,
+			`Assigned to: ${assigned_to}`,
+		].join("\n");
+	}
+
+	function faults_table(faults, selected) {
+		if (!faults.length) {
+			return `<p class="text-muted">${esc(__("No High or Critical fault codes in this period."))}</p>`;
+		}
+		const rows = faults.map((fault, index) => {
+			const status = fault.ticket ? pill(__(fault.ticket_status), TICKET_PILLS[fault.ticket_status] || "gray") : "—";
+			const action = fault.ticket ? __("View Ticket") : __("Create Ticket");
+			return `<tr class="${index === selected ? "table-active" : ""}">
+				<td>${esc(fault.indicator)}<div class="text-muted small">${esc(fault.detail)}</div></td>
+				<td>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</td>
+				<td>${status}</td>
+				<td class="text-right"><button class="btn btn-xs btn-default" data-fault="${index}">${esc(action)}</button></td>
+			</tr>`;
+		});
+		return `<table class="table table-bordered">
+			<thead><tr><th>${esc(__("Fault"))}</th><th>${esc(__("Severity"))}</th><th>${esc(__("Ticket"))}</th><th></th></tr></thead>
+			<tbody>${rows.join("")}</tbody>
+		</table>`;
+	}
+
+	function print_ticket(name) {
+		const query = new URLSearchParams({ doctype: TICKET_DOCTYPE, name, trigger_print: 1 });
+		window.open(`/printview?${query}`, "_blank", "noopener");
+	}
+
+	// Opens a new, unsaved MSR with the fault filled in; the rest is captured on the MSR form.
+	function create_ticket(report, fault, assigned_to) {
+		frappe.new_doc(TICKET_DOCTYPE, {
+			site: value(report, "site"),
+			asset: value(report, "asset"),
+			service_date: frappe.datetime.get_today(),
+			start_time: frappe.datetime.now_datetime(),
+			service_breakdown: "Breakdown",
+			outsourced: "No",
+			description_of_breakdown: ticket_text(fault, assigned_to),
+		});
+	}
+
+	async function close_ticket(report, fault, action_taken) {
+		await frappe.db.set_value(TICKET_DOCTYPE, fault.ticket, {
+			description_of_work_done: action_taken,
+			end_time: frappe.datetime.now_datetime(),
+		});
+		frappe.show_alert({ message: __("Ticket {0} closed", [esc(fault.ticket)]), indicator: "green" });
+		report.refresh();
+	}
+
+	function open_tickets(report) {
+		const faults = ticket_faults(report.data);
+		const machine = [value(report, "asset"), value(report, "asset_category"), value(report, "site")]
+			.filter(Boolean)
+			.map(esc)
+			.join(" · ");
+		const dialog = new frappe.ui.Dialog({
+			title: __("Fault Tickets"),
+			size: "large",
+			fields: [
+				{ fieldtype: "HTML", fieldname: "machine", options: `<h5>${machine}</h5>` },
+				{ fieldtype: "HTML", fieldname: "faults" },
+				{ fieldtype: "Section Break", fieldname: "ticket_section", label: __("Fault Code Ticket"), hidden: 1 },
+				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1 },
+				{ fieldtype: "HTML", fieldname: "priority" },
+				{ fieldtype: "Column Break" },
+				{
+					fieldtype: "Select",
+					fieldname: "assigned_to",
+					label: __("Assigned to"),
+					options: TICKET_ROLES.join("\n"),
+					default: TICKET_ROLES[0],
+				},
+				{ fieldtype: "Section Break", fieldname: "action_section", hidden: 1 },
+				{ fieldtype: "Small Text", fieldname: "action_taken", label: __("Action taken") },
+			],
+		});
+
+		const show = (selected) => {
+			dialog.fields_dict.faults.$wrapper.html(faults_table(faults, selected));
+			const fault = faults[selected];
+			dialog.set_df_property("ticket_section", "hidden", !fault);
+			dialog.set_df_property("action_section", "hidden", !fault || !fault.ticket);
+			dialog.get_primary_btn().toggleClass("hide", !fault);
+			dialog.get_secondary_btn().toggleClass("hide", !fault || !fault.ticket);
+			if (!fault) {
+				return;
+			}
+			const closed = fault.ticket_status === "Closed";
+			dialog.set_value("fault", fault.indicator);
+			dialog.fields_dict.priority.$wrapper.html(
+				`<div class="form-group"><label class="control-label">${esc(__("Priority"))}</label>
+				<div>${pill(__(fault.severity), PILLS[fault.severity] || "gray")}</div></div>`
+			);
+			dialog.set_value("assigned_to", fault.ticket ? fault.ticket_assigned_to || "" : TICKET_ROLES[0]);
+			dialog.set_df_property("assigned_to", "read_only", fault.ticket ? 1 : 0);
+			dialog.set_value("action_taken", fault.ticket_action || "");
+			dialog.set_df_property("action_taken", "read_only", closed ? 1 : 0);
+			dialog.set_secondary_action_label(__("Print"));
+			dialog.set_secondary_action(() => print_ticket(fault.ticket));
+			if (!fault.ticket) {
+				dialog.set_primary_action(__("Create Ticket"), ({ assigned_to }) => {
+					dialog.hide();
+					create_ticket(report, fault, assigned_to || TICKET_ROLES[0]);
+				});
+			} else if (!closed) {
+				dialog.set_primary_action(__("Close Ticket"), ({ action_taken }) => {
+					if (!(action_taken || "").trim()) {
+						frappe.msgprint(__("Fill in the action taken before closing the ticket."));
+						return;
+					}
+					dialog.hide();
+					close_ticket(report, fault, action_taken.trim());
+				});
+			} else {
+				dialog.set_primary_action(__("Open Ticket"), () => frappe.set_route("Form", TICKET_DOCTYPE, fault.ticket));
+			}
+		};
+
+		dialog.fields_dict.faults.$wrapper.on("click", "[data-fault]", (event) => {
+			show(Number(event.currentTarget.dataset.fault));
+		});
+		// Start on the worst fault, as the report lists it first.
+		show(faults.length ? 0 : -1);
+		dialog.show();
 	}
 
 	frappe.query_reports["Machine Report"] = {
@@ -157,6 +307,10 @@
 				default: "Medium and up",
 			},
 		],
+
+		onload(report) {
+			report.page.add_inner_button(__("Fault Tickets"), () => open_tickets(report));
+		},
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);

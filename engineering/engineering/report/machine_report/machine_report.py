@@ -17,6 +17,7 @@ tests run without a bench.
 """
 
 import json
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -83,13 +84,17 @@ SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
+# Fault tickets are Mechanical Service Reports whose breakdown description starts with
+# "[<fault code>] <fault>", then "Priority: ..." and "Assigned to: ..." lines (see the .js).
+TICKET_DOCTYPE = "Mechanical Service Report"
+TICKET_FIRST_LINE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
 
 
 def execute(filters=None):
 	filters = clean_filters(filters)
 	check_access("Asset", filters["asset"])
 	data = fetch_machine_data(filters)
-	rows = build_rows(data, filters)
+	rows = attach_tickets(build_rows(data, filters), get_tickets(filters["asset"]))
 	return get_columns(), rows, None, None, build_summary(rows, data, filters)
 
 
@@ -322,6 +327,18 @@ def _fetch_faults(values):
             AND occurred_at BETWEEN %(start_dt)s AND %(end_dt)s
         """,
 		values,
+	)
+
+
+def get_tickets(asset):
+	"""Fault tickets of the machine, newest first. Not part of fetch_machine_data: they don't
+	count toward the risk level, so Top Risk Machines doesn't need them."""
+	return frappe.get_all(
+		TICKET_DOCTYPE,
+		filters={"asset": asset, "description_of_breakdown": ["like", "[%"]},
+		fields=["name", "status", "description_of_breakdown", "description_of_work_done", "end_time"],
+		order_by="creation desc",
+		limit=200,
 	)
 
 
@@ -613,8 +630,60 @@ def fault_rows(events, threshold):
 			group["severity"],
 			"Bell Equipment Fault Codes",
 		)
+		row["fault_code"] = code
+		row["fault_last"] = group["last"].isoformat(sep=" ") if group["last"] else ""
 		rows.append(_ref(row, fault_code=code))
 	return rows, max(0, len(kept) - MAX_IOT_ROWS)
+
+
+def parse_ticket(description):
+	"""Fault code, priority and role from a ticket's breakdown description; None if it isn't one."""
+	lines = str(description or "").strip().splitlines()
+	first = TICKET_FIRST_LINE.match(lines[0].strip()) if lines else None
+	if not first:
+		return None
+	fields = {}
+	for line in lines[1:]:
+		label, _sep, text = line.partition(":")
+		fields[label.strip().lower()] = text.strip()
+	return {
+		"code": first.group(1).strip(),
+		"fault": first.group(2).strip(),
+		"priority": fields.get("priority", ""),
+		"assigned_to": fields.get("assigned to", ""),
+	}
+
+
+def attach_tickets(rows, tickets):
+	"""Give each fault row its latest ticket (tickets come newest first). A ticket closed before
+	the fault was last seen no longer counts, so the fault can be ticketed again."""
+	latest = {}
+	for ticket in tickets:
+		parsed = parse_ticket(ticket.get("description_of_breakdown"))
+		if parsed and parsed["code"] not in latest:
+			latest[parsed["code"]] = (ticket, parsed)
+	for row in rows:
+		found = latest.get(row.get("fault_code"))
+		if not found:
+			continue
+		ticket, parsed = found
+		closed = _datetime(ticket.get("end_time"))
+		last = _datetime(row.get("fault_last"))
+		if ticket.get("status") == "Closed" and closed and last and closed < last:
+			continue
+		row.update(
+			{
+				"ticket": ticket["name"],
+				"ticket_status": ticket.get("status") or "Open",
+				"ticket_priority": parsed["priority"],
+				"ticket_assigned_to": parsed["assigned_to"],
+				"ticket_action": ticket.get("description_of_work_done") or "",
+				"ticket_url": "/app/{0}/{1}".format(
+					_slug(TICKET_DOCTYPE), quote(str(ticket["name"]), safe="")
+				),
+			}
+		)
+	return rows
 
 
 def breakdown_rows(records, last_service):

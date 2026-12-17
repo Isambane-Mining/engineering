@@ -289,6 +289,59 @@ class OilAndIdleTests(unittest.TestCase):
 		self.assertEqual(rows[0]["severity"], "High")
 
 
+class TicketTests(unittest.TestCase):
+	DESCRIPTION = "[100.1] Coolant level too low\nPriority: Critical\nAssigned to: Engineering Supervisor"
+
+	def ticket(self, name, status="Open", end_time=None, description=DESCRIPTION, action=""):
+		return {
+			"name": name,
+			"status": status,
+			"description_of_breakdown": description,
+			"description_of_work_done": action,
+			"end_time": end_time,
+		}
+
+	def fault_row(self, when="2026-12-06 22:00:00"):
+		rows, _hidden = report.fault_rows([fault("100.1", "CRITICAL!", when, "Coolant level too low")], 0)
+		return rows
+
+	def test_parse_ticket(self):
+		self.assertEqual(
+			report.parse_ticket(self.DESCRIPTION),
+			{
+				"code": "100.1",
+				"fault": "Coolant level too low",
+				"priority": "Critical",
+				"assigned_to": "Engineering Supervisor",
+			},
+		)
+		self.assertIsNone(report.parse_ticket("R/H strut low"))
+		self.assertIsNone(report.parse_ticket(None))
+
+	def test_fault_rows_keep_code_and_last_seen(self):
+		row = self.fault_row()[0]
+		self.assertEqual((row["fault_code"], row["fault_last"]), ("100.1", "2026-12-06 22:00:00"))
+
+	def test_latest_open_ticket_is_attached(self):
+		tickets = [self.ticket("TEST-MSR-2"), self.ticket("TEST-MSR-1", "Closed", "2026-12-01 10:00:00")]
+		row = report.attach_tickets(self.fault_row(), tickets)[0]
+		self.assertEqual((row["ticket"], row["ticket_status"]), ("TEST-MSR-2", "Open"))
+		self.assertEqual(row["ticket_assigned_to"], "Engineering Supervisor")
+		self.assertEqual(row["ticket_url"], "/app/mechanical-service-report/TEST-MSR-2")
+
+	def test_closed_ticket_counts_until_the_fault_comes_back(self):
+		closed = [self.ticket("TEST-MSR-1", "Closed", "2026-12-07 08:00:00", action="Topped up")]
+		row = report.attach_tickets(self.fault_row(), closed)[0]
+		self.assertEqual((row["ticket_status"], row["ticket_action"]), ("Closed", "Topped up"))
+		again = report.attach_tickets(self.fault_row("2026-12-08 22:00:00"), closed)[0]
+		self.assertNotIn("ticket", again)
+
+	def test_other_codes_and_plain_msrs_are_ignored(self):
+		other = self.ticket("TEST-MSR-3", description="[200.5] Other\nPriority: High")
+		plain = self.ticket("TEST-MSR-4", description="R/H strut low")
+		self.assertNotIn("ticket", report.attach_tickets(self.fault_row(), [other, plain])[0])
+
+
 class LinkTests(unittest.TestCase):
 	START, END = date(2026, 11, 10), date(2026, 12, 10)
 
@@ -359,8 +412,18 @@ class ExecuteTests(unittest.TestCase):
 			"oil_samples": [],
 		}
 		filters = {"asset": "TEST-ADT-01", "from_date": "2026-11-10", "to_date": "2026-12-10"}
-		with patch.object(report, "fetch_machine_data", return_value=data):
+		ticket = {
+			"name": "TEST-MSR-1",
+			"status": "Open",
+			"description_of_breakdown": "[100.1] Oil pressure\nPriority: Critical\nAssigned to: Engineering Foreman",
+			"end_time": None,
+		}
+		with (
+			patch.object(report, "fetch_machine_data", return_value=data),
+			patch.object(report, "get_tickets", return_value=[ticket]),
+		):
 			columns, rows, message, chart, summary = report.execute(filters)
+		self.assertEqual(next(r for r in rows if r.get("fault_code") == "100.1")["ticket"], "TEST-MSR-1")
 		self.assertEqual(columns[5]["fieldname"], "severity")
 		self.assertIsNone(chart)
 		self.assertEqual(summary[1]["label"], "SMR (Bell)")
