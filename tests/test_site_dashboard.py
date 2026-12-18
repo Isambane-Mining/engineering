@@ -11,7 +11,7 @@ import unittest
 from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
@@ -47,6 +47,28 @@ with patch.dict(sys.modules, modules):
 
 
 FRESH = date(2026, 12, 7)  # the day after the snapshot
+
+
+class IndustryEngineeringMetricsTest(unittest.TestCase):
+    def test_fleet_kpi_uses_available_hours_not_scheduled_hours(self):
+        engine = Mock()
+        engine.TARGETS = {"Industry Formula": (0.85, 0.75)}
+        engine.read_sources.return_value = ()
+        engine.build_rows.return_value = ([
+            {"asset_type": "ADT", "indent": 0, "availability_percent": 9 / 12,
+             "utilisation_percent": 6 / 12, "use_of_availability_percent": 6 / 9},
+            {"asset_type": "Dozer", "indent": 0, "availability_percent": 0,
+             "utilisation_percent": 0, "use_of_availability_percent": None},
+        ], [])
+        with patch.object(dashboard.frappe, "db", new=Mock(), create=True), \
+             patch.object(dashboard, "can_read", return_value=True), \
+             patch.object(dashboard, "import_module", return_value=engine):
+            result = dashboard.engineering_metrics("Klipfontein", FRESH, FRESH)
+        self.assertEqual(result["adts"]["availability"], 0.75)
+        self.assertAlmostEqual(result["adts"]["utilisation"], 6 / 9)
+        self.assertIsNone(result["dozers"]["utilisation"])
+        self.assertEqual(result["utilisation_target"], 0.75)
+        self.assertEqual(engine.validate_filters.call_args.args[0]["formula"], "Industry Formula")
 
 
 class MonthOutlookTest(unittest.TestCase):

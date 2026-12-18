@@ -181,7 +181,7 @@ def industry_totals(rows):
 
     return {
         "avail": percent("availability_percent"),
-        "util": percent("utilisation_percent"),
+        "util": percent("use_of_availability_percent"),
     }
 
 

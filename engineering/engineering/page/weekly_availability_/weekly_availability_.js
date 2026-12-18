@@ -641,7 +641,7 @@ function render_weekly_availability_dashboard_page(wrapper) {
       <div class="eng-site eng-site--${escape_html(slugify(site))}">
         <div class="eng-site-heading">
           <div class="eng-site-title">
-            ${escape_html(site)} • ${escape_html(startLabel)} → ${escape_html(endLabel)} • Industry Formula
+            ${escape_html(site)} • ${escape_html(startLabel)} → ${escape_html(endLabel)} • Industry Formula (Utilisation = Use of Availability)
           </div>
 
           ${render_trend_summary(site, fromDate, toDate, seriesMap)}

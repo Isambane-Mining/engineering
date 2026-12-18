@@ -52,7 +52,7 @@ window.au_month_end_update_target_legend = function() {
 	}
 
 	if (target_filter === "Industry Formula") {
-		legend.text(__("Industry targets: Availability 85%, Utilisation 75%. Daily dashboard Util. bubbles match Use of Availability (%)."));
+		legend.text(__("Industry targets: Availability 85%, Utilisation (Use of Availability) 75%. Scheduled-Hours Utilisation is a diagnostic without target colours."));
 		return;
 	}
 
@@ -299,8 +299,12 @@ Loader`,
 			)
 		);
 
-		if (is_na_percentage && column.fieldname === "use_of_availability_percent") {
-			return __("N/A");
+		const target_filter =
+			frappe.query_report.get_filter_value("au_target_filter") ||
+			"85% A & U";
+		const industry = target_filter === "Industry Formula";
+		if (industry && column.fieldname === "util_percent") {
+			return is_na_percentage ? __("N/A") : value;
 		}
 
 		if (is_na_percentage) {
@@ -476,11 +480,9 @@ Loader`,
 
 
 
-		const percent_fields = [
-			"avail_percent",
-			"util_percent",
-			"emp_avail_percent"
-		];
+		const percent_fields = industry
+			? ["avail_percent", "use_of_availability_percent"]
+			: ["avail_percent", "util_percent", "emp_avail_percent"];
 
 		if (percent_fields.includes(column.fieldname)) {
 			if (is_na_percentage) {
@@ -494,14 +496,9 @@ Loader`,
 			let bg = "#fee2e2";
 			let color = "#991b1b";
 
-			const target_filter =
-				frappe.query_report.get_filter_value("au_target_filter") ||
-				"85% A & U";
-
-			const target =
-				target_filter === "Industry Formula"
-					? (column.fieldname === "util_percent" ? 75 : 85)
-					: (target_filter === "85% A & U" ? 85 : 100);
+			const target = industry
+				? (column.fieldname === "use_of_availability_percent" ? 75 : 85)
+				: (target_filter === "85% A & U" ? 85 : 100);
 
 			const warning = target - 10;
 

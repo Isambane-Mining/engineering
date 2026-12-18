@@ -54,7 +54,7 @@ class WeeklyIndustryTests(unittest.TestCase):
         self.assertEqual([r["site"] for r in result], ["Klipfontein"])
         return result[0]
 
-    def test_badges_and_bars_use_weighted_engine_totals_and_scheduled_sunday(self):
+    def test_badges_bars_and_trends_use_weighted_engine_use_of_availability(self):
         rows = [
             atom("ADT001", "2026-12-11", 6, 3, 12),
             atom("ADT001", "2026-12-13", 9, 0, 8),
@@ -68,13 +68,19 @@ class WeeklyIndustryTests(unittest.TestCase):
         series = json.loads(result["series_json"])
         machines = json.loads(result["asset_series_json"])["ADTs"]
         self.assertAlmostEqual(summary["ADTs"]["avail"], 100 * 23 / 28)
-        self.assertAlmostEqual(summary["ADTs"]["util"], 70)
-        self.assertEqual(machines[0], {"plant_no": "ADT001", "avail": 85.0, "util": 70.0})
-        self.assertEqual(machines[1], {"plant_no": "ADT002", "avail": 75.0, "util": None})
+        self.assertAlmostEqual(summary["ADTs"]["util"], 100 * 14 / 23)
+        self.assertEqual(machines[0]["plant_no"], "ADT001")
+        self.assertEqual(machines[0]["avail"], 85.0)
+        self.assertAlmostEqual(machines[0]["util"], 100 * 14 / 17)
+        self.assertEqual(machines[1], {"plant_no": "ADT002", "avail": 75.0, "util": 0.0})
         self.assertEqual(series["ADTs"][1], {"date": "2026-12-12", "avail": None, "util": None})
-        self.assertEqual(series["ADTs"][2], {"date": "2026-12-13", "avail": 87.5, "util": 100.0})
+        self.assertEqual(series["ADTs"][2]["date"], "2026-12-13")
+        self.assertEqual(series["ADTs"][2]["avail"], 87.5)
+        self.assertAlmostEqual(series["ADTs"][2]["util"], 100 * 8 / 14)
         self.assertAlmostEqual(series["All"][2]["avail"], 100 * 20 / 24)
-        self.assertEqual(series["All"][2]["util"], 62.5)
+        self.assertEqual(series["All"][2]["util"], 50.0)
+        self.assertAlmostEqual(series["ADTs"][0]["util"], 100 * 6 / 9)
+        self.assertNotEqual(series["ADTs"][0]["util"], 50.0)
 
     def test_missing_ownership_defaults_to_all_assets(self):
         self.filters.pop("asset_ownership")

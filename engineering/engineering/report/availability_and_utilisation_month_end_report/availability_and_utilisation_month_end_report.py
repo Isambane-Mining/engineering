@@ -4225,18 +4225,18 @@ def _execute_month_end_industry(filters):
             "available_hrs": "Availability Hours",
             "available_hrs_above_100": "Use of Availability Hours",
             "mechanical_downtime": "Breakdown / Maintenance Hours",
-            "util_percent": "Industry Utilisation (%)",
+            "util_percent": "Scheduled-Hours Utilisation (%)",
         }.get(column["fieldname"])
         if label:
             column["label"] = _(label)
             column["width"] = max(column["width"], 155)
     index = next(i for i, column in enumerate(columns) if column["fieldname"] == "util_percent")
-    columns.insert(index + 1, dict(label=_("Use of Availability (%)"), fieldname="use_of_availability_percent",
-                                   fieldtype="Percent", precision=1, width=175))
+    columns.insert(index, dict(label=_("Utilisation (%) - Use of Availability"), fieldname="use_of_availability_percent",
+                               fieldtype="Percent", precision=1, width=210))
     _month_end_add_planned_reason_column(columns)
     return (
         columns, _month_end_industry_rows(filters),
-        _("Industry Utilisation uses scheduled calculation hours. The Daily dashboard’s Util. bubbles show Use of Availability, shown here separately."),
+        _("Industry Utilisation uses Use of Availability and matches the Daily dashboard. Scheduled-Hours Utilisation is shown separately as a diagnostic."),
     )
 
 

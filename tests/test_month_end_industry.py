@@ -31,6 +31,29 @@ class MonthEndIndustry(unittest.TestCase):
             "asset_ownership": ["Suppliers Assets"], "au_target_filter": ["Industry Formula"],
         })
 
+    def test_operational_utilisation_is_first_and_diagnostic_stays_separate(self):
+        ns = dict(
+            _=lambda x: x,
+            get_columns=lambda: [
+                {"label": "Avail (%)", "fieldname": "avail_percent", "width": 90},
+                {"label": "Util (%)", "fieldname": "util_percent", "width": 90},
+            ],
+            _month_end_add_planned_reason_column=lambda _: None,
+            _month_end_industry_rows=lambda _: [{
+                "use_of_availability_percent": 80,
+                "util_percent": 66.7,
+            }],
+        )
+        execute = load_fn(MONTH_END, "_execute_month_end_industry", ns)
+        columns, rows, note = execute({})
+        self.assertEqual([(c["fieldname"], c["label"]) for c in columns], [
+            ("avail_percent", "Avail (%)"),
+            ("use_of_availability_percent", "Utilisation (%) - Use of Availability"),
+            ("util_percent", "Scheduled-Hours Utilisation (%)"),
+        ])
+        self.assertEqual(rows[0], {"use_of_availability_percent": 80, "util_percent": 66.7})
+        self.assertIn("diagnostic", note)
+
     def test_industry_rows_keep_both_metrics_and_forward_configured_hours(self):
         supply = ([SimpleNamespace(name="asset-1", asset_name="IS001")], {}, {}, [],
                   {("Klipfontein", "Day", "Weekday"): 9})
