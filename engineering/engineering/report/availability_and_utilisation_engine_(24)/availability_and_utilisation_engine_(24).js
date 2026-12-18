@@ -11,11 +11,11 @@
 
     const formula_details = {
         'Industry Formula': {
-            availability: 'Available = 12 − Raw Breakdown − Raw Planned Maintenance\nAvailability = Available Hours / 12',
-            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = 12 hours per shift\nUtilisation = Calculation Working Hours / Shift Hours',
-            variables: 'Shift Hours = 12 hours per scheduled shift. Raw Breakdown and Raw Planned Maintenance = recorded downtime hours, including startup/fatigue overlap. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
+            availability: 'Available = Shift Hours − Raw Breakdown − Raw Planned Maintenance\nAvailability = Available Hours / Shift Hours',
+            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = eligible Shift Hours\nUtilisation = Calculation Working Hours / Utilisation Available Hours',
+            variables: 'Shift Hours = configured Industry Calculation Hours by site, shift and day type (normal shift duration if unset). Raw Breakdown and Raw Planned Maintenance = recorded downtime within those hours from shift start, including startup/fatigue overlap. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
             example: 'One 12-hour shift: breakdown 2 h, planned maintenance 1 h, working 9 h. Available = 9 h; availability = 9 / 12 = 75%. Use of Availability available = 9 h; Use of Availability = 9 / 9 = 100%. Utilisation = 9 / 12 = 75%.',
-            rules: 'No startup, fatigue, safety meeting or tramming out deductions. No Site Specific Startup and Fatigue lookup or old 18-hour threshold. Raw downtime is used without startup/fatigue overlap exclusions. Calculate each scheduled shift separately (12 h for 2x12Hour). Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
+            rules: 'No startup, fatigue, safety meeting or tramming out deductions. Exclude zero-planned MPP shifts. Under All Machines, spare machine-days with zero recorded work are excluded only from utilisation; availability and use of availability are unchanged. Use Industry Calculation Hours from Startup and Fatigue specifications. Raw downtime is used within the calculation window without startup/fatigue overlap exclusions. Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
         },
         'Isambane Formula': {
             availability: 'Remaining Required Hours = MAX(Required Hours − PBM Total Downtime, 0)\nAvailability Available Hours = MAX(Working Hours, Remaining Required Hours)\nAvailability = Availability Available Hours / Required Hours',
@@ -145,8 +145,8 @@
                 <h3>Industry Formula</h3>
 
                 ${card('Availability', [
-                    'Available Hours = 12 - Raw Breakdown - Raw Planned Maintenance',
-                    'Availability % = Available Hours / 12'
+                    'Available Hours = Shift Hours - Raw Breakdown - Raw Planned Maintenance',
+                    'Availability % = Available Hours / Shift Hours'
                 ], 'availability')}
 
                 ${card('Use of Availability', [
@@ -155,8 +155,8 @@
                 ], 'utilisation')}
 
                 ${card('Utilisation', [
-                    'Utilisation Available Hours = 12 hours per shift',
-                    'Utilisation % = Calculation Working Hours / Shift Hours'
+                    'Utilisation Available Hours = eligible Shift Hours (idle spare days excluded under All Machines)',
+                    'Utilisation % = Calculation Working Hours / Utilisation Available Hours'
                 ], 'utilisation')}
 
                 <section class="au24-isambane-example">
@@ -410,12 +410,12 @@
         const definitions = {
             availability_available: [
                 'Availability Available Hours (h)', 'availability',
-                '12 − Raw Breakdowns − Raw Planned Maintenance',
+                'Shift Hours − Raw Breakdowns − Raw Planned Maintenance',
                 'MAX(Working Hours, MAX(Required Hours − PBM Total Downtime, 0))'
             ],
             availability_percent: [
                 'Availability (%)', 'availability',
-                'Availability Available Hours ÷ 12',
+                'Availability Available Hours ÷ Shift Hours',
                 'Availability Available Hours ÷ Required Hours'
             ],
             use_of_availability_available: [
@@ -430,12 +430,12 @@
             ],
             utilisation_available: [
                 'Utilisation Available Hours (h)', 'utilisation',
-                '12 hours per shift',
+                'Eligible Shift Hours (idle spare days excluded under All Machines)',
                 'MAX(Required Hours − PBM Total Downtime, MIN(Working Hours, Required Hours))'
             ],
             utilisation_percent: [
                 'Utilisation (%)', 'utilisation',
-                'Calculation Working Hours ÷ Shift Hours',
+                'Calculation Working Hours ÷ Utilisation Available Hours',
                 'Working Hours ÷ Utilisation Available Hours'
             ]
         };
@@ -616,7 +616,7 @@
             title: __('Site Startup & Fatigue Configuration'), size: 'extra-large',
             fields: [{ fieldname: 'configuration', fieldtype: 'HTML' }],
         });
-        const headings = ['Site', 'Shift', 'Day Type', 'Startup', 'Fatigue'];
+        const headings = ['Site', 'Shift', 'Day Type', 'Startup', 'Fatigue', 'Planned Work Hours', 'Industry Calculation Hours'];
         const time_text = value => {
             if (!value) return '-';
             const match = String(value).match(/^(\\d{1,2}):(\\d{2})/);
@@ -632,14 +632,16 @@
                 <td>${escape(row.day_type)}</td>
                 <td>${interval_text(row, 'startup')}</td>
                 <td>${interval_text(row, 'fatigue')}</td>
+                <td>${escape(row.planned_work_hours || '0')}</td>
+                <td>${escape(row.industry_calculation_hours || __('Normal shift'))}</td>
             </tr>`
         ).join('');
 
         dialog.fields_dict.configuration.$wrapper.html(
             '<div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr>' +
             headings.map(label => `<th>${escape(__(label))}</th>`).join('') +
-            `</tr></thead><tbody>${body || `<tr><td colspan="5">${escape(__('No existing configurations found.'))}</td></tr>`}</tbody></table></div>` +
-            `<p class="text-muted small">${escape(__('Read-only view of the original Startup and Fatigue specifications. Day and Night shifts are shown separately.'))}</p>`
+            `</tr></thead><tbody>${body || `<tr><td colspan="7">${escape(__('No existing configurations found.'))}</td></tr>`}</tbody></table></div>` +
+            `<p class="text-muted small">${escape(__('Read-only site specifications. MPP determines whether shifts run; Industry Calculation Hours determine the Industry denominator.'))}</p>`
         );
         dialog.show();
     }
@@ -740,6 +742,9 @@
             if (['availability_available', 'utilisation_available', 'use_of_availability_available'].includes(column.fieldname) && value != null) {
                 const kind = column.fieldname === 'availability_available' ? 'availability' : column.fieldname === 'use_of_availability_available' ? 'use' : 'utilisation';
                 rendered = `<span class="au24-calculated-hours au24-${kind}">${rendered}</span>`;
+            }
+            if (data?.utilisation_excluded && ['utilisation_available', 'utilisation_percent'].includes(column.fieldname)) {
+                rendered = `<span class="text-muted" title="${escape(__('Idle spare machine-day: excluded from utilisation only.'))}">${rendered}</span>`;
             }
             const formulaHelp = value != null
                 ? get_formula_tooltip(data, column.fieldname)

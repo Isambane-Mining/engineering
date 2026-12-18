@@ -2845,6 +2845,7 @@ def get_spare_swing_assets(
     from_date,
     to_date,
     locations,
+    planning_names=None,
 ):
     conditions = [
         "mpp.docstatus < 2",
@@ -2871,6 +2872,12 @@ def get_spare_swing_assets(
         values["locations"] = tuple(
             locations
         )
+
+    if planning_names is not None:
+        if not planning_names:
+            return set()
+        conditions.append("mpp.name IN %(planning_names)s")
+        values["planning_names"] = tuple(planning_names)
 
     condition_sql = " AND ".join(
         conditions
@@ -2943,6 +2950,8 @@ def get_spare_swing_assets(
                         ).strip()
                     )
         except Exception:
+            if planning_names is not None:
+                raise  # A scoped Industry lookup must not silently classify spares as production.
             frappe.log_error(
                 frappe.get_traceback(),
                 (

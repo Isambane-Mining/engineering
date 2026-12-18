@@ -100,6 +100,19 @@ def filter_assets_by_exclusion(assets, excluded_assets):
     return result
 
 
+def build_industry_planning_map(planning, from_date, to_date):
+    """Attach spare classification from the exact permitted MPP for each day."""
+    days = {}
+    for plan in planning:
+        plan_days = sources.build_planning_map([plan])
+        spares = sources.get_spare_swing_assets(
+            from_date, to_date, [plan.location], planning_names=[plan.name]
+        )
+        for key, day in plan_days.items():
+            days[key] = dict(day, spare_assets=spares)
+    return days
+
+
 def read_assets(f):
 
     sites = permitted_sites(f.sites)
@@ -111,7 +124,10 @@ def read_assets(f):
     planning = [p for p in planning if p.name in allowed_plans]
     if not planning:
         return [], {}
-    days = sources.build_planning_map(planning)
+    if f.formula == "Industry Formula" and f.machine_scope == "All Machines":
+        days = build_industry_planning_map(planning, f.from_date, f.to_date)
+    else:
+        days = sources.build_planning_map(planning)
     assets = sources.get_assets(planning, f.assets, f.companies, f.asset_ownership, f.from_date, f.to_date)
     allowed_assets = set(frappe.get_list('Asset', filters={'name': ['in', [a.name for a in assets]]},
         pluck='name', limit_page_length=0)) if assets else set()
@@ -134,7 +150,7 @@ def read_assets(f):
 def read_sources(f):
     assets, days = read_assets(f)
     if not assets:
-        return [], days, {}, []
+        return [], days, {}, [], {}
     sites = sorted({a.location for a in assets})
     preuse = read_preuse(f, sites, assets)
     start = datetime.combine(f.from_date, time(6))
@@ -146,7 +162,15 @@ def read_sources(f):
         'breakdown_start_datetime': ['<', end]},
         or_filters=[['resolved_datetime', '>=', start], ['resolved_datetime', 'is', 'not set']],
         fields=['asset_name', 'location', 'downtime_type', 'breakdown_start_datetime', 'resolved_datetime'], limit_page_length=0)
-    return assets, days, preuse, pbm
+    configurations = frappe.get_all(
+        CONFIG, filters={"site": ["in", sites]},
+        fields=["site", "shift", "day_type", "industry_calculation_hours"],
+    )
+    calculation_hours = {
+        (row.site, row.shift, row.day_type): row.industry_calculation_hours
+        for row in configurations
+    }
+    return assets, days, preuse, pbm, calculation_hours
 
 
 def read_preuse(f, sites, assets):
@@ -176,8 +200,21 @@ def read_preuse(f, sites, assets):
     return result
 
 
-def build_rows(f, assets, days, preuse, pbm):
+def industry_shift_hours(planning, site, day, shift, duration, configurations):
+    """Actual MPP determines whether a shift runs; specification sets duration."""
+    planned = float(planning.get("shift_" + shift.lower() + "_hours") or 0)
+    if planned <= 0:
+        return 0.0
+    configured = float(configurations.get((site, shift, day_type(day, ()))) or 0)
+    if not 0 <= configured <= duration:
+        frappe.throw(_("Invalid Industry Calculation Hours for {0}, {1}, {2}.").format(
+            site, shift, day))
+    return configured or duration
+
+
+def build_rows(f, assets, days, preuse, pbm, configurations=None):
     """Industry calculations are performed independently per scheduled shift."""
+    configurations = configurations or {}
     warnings = set()
     downtime = defaultdict(list)
     clock = now_datetime()
@@ -225,6 +262,9 @@ def build_rows(f, assets, days, preuse, pbm):
 
                 shifts = set(sources.get_shifts(system)) | observed_shifts[key]
 
+                # Collect the actual scheduled rows first: an active spare includes
+                # every scheduled shift of its day, not only the shift it worked.
+                day_rows = []
                 for shift in sorted(shifts):
                     # a moved machine counts at the site it was at when the shift started
                     if not asset_site_history.at_site(asset, system, shift, day):
@@ -237,6 +277,15 @@ def build_rows(f, assets, days, preuse, pbm):
                             "Cannot calculate Industry shift hours for {0} on {1}. "
                             "Shift timings are unavailable for shift system {2}."
                         ).format(shift, day, system or _("not configured")))
+
+                    shift_hours = industry_shift_hours(
+                        planning, asset.location, day, shift,
+                        (end - start).total_seconds() / 3600, configurations,
+                    )
+                    if not shift_hours:
+                        continue
+                    # Scope both raw PBM measures to the same calculation window.
+                    end = start + timedelta(hours=shift_hours)
 
                     working = shift_work[(asset.location, str(day), asset.asset_name, shift)]
 
@@ -258,7 +307,7 @@ def build_rows(f, assets, days, preuse, pbm):
                         working=working,
                         breakdown=breakdown,
                         planned_maintenance=maintenance,
-                        shift_hours=(end - start).total_seconds() / 3600,
+                        shift_hours=shift_hours,
                     )
 
                     row.update(
@@ -278,7 +327,18 @@ def build_rows(f, assets, days, preuse, pbm):
                         row["performance_warning"] = warning
                         warnings.add(warning)
 
-                    shift_rows.append(row)
+                    day_rows.append(row)
+
+                if (f.get("machine_scope", "All Machines") == "All Machines"
+                        and any(str(value).strip() in planning.get("spare_assets", ())
+                                for value in (asset.name, asset.asset_name))
+                        and not any(row["working_hours"] > 0 for row in day_rows)):
+                    for row in day_rows:
+                        row["utilisation_available"] = 0.0
+                        row["utilisation_percent"] = None
+                        row["utilisation_excluded"] = True
+
+                shift_rows.extend(day_rows)
 
             day += timedelta(days=1)
 
@@ -459,7 +519,7 @@ def execute(filters=None):
     f = validate_filters(filters)
     if f.formula == 'Industry Formula':
         rows, warnings = build_rows(f, *read_sources(f))
-        notes = [_('Industry: every scheduled shift uses its scheduled duration (12 hours for 2x12Hour); availability deducts raw breakdown and raw maintenance, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Shift Hours. No startup, fatigue, safety or tramming deduction. Shift rows show recorded Working Hours. Totals sum Working Hours capped at each scheduled shift duration. Warnings appear on affected shifts.')]
+        notes = [_('Industry: exclude zero-planned MPP shifts. Positive MPP shifts use site/shift/day-type Industry Calculation Hours, or normal shift duration if unset. Availability deducts raw breakdown and maintenance within the calculation window from shift start, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Utilisation Available Hours. Under All Machines, idle spare machine-days contribute no Utilisation Available Hours; availability and use of availability are unchanged. No startup, fatigue, safety or tramming deduction. Shift rows show recorded Working Hours. Totals sum Working Hours capped at each scheduled shift duration. Warnings appear on affected shifts.')]
     else:
         rows, warnings = build_isambane_rows(f)
         notes = [_('Isambane: original Engine Required Hours, PBM startup/fatigue exclusions, Pre-Use status/integrity rules and Sunday handling. MAX/MIN formulas run per shift before summing. Safety, Fatigue and Tramming columns are not separate deductions.')]
@@ -469,7 +529,7 @@ def execute(filters=None):
         notes.append(_('Reference targets only: Availability {0}; Utilisation {1}. Targets do not scale results.').format(
             format(availability_target, '.0%'), format(utilisation_target, '.0%')))
     notes.append(_('Tree: category, date, machine, shift. Industry and Isambane calculations are performed per shift. Parent totals sum the underlying shift hours. Collapsing a branch does not remove its data from totals.'))
-    notes.append(_('Decimal ratios are formatted as percentages; totals divide summed underlying hours. A dash means unavailable or a zero denominator. The separate configuration dialog does not affect either formula.'))
+    notes.append(_('Decimal ratios are formatted as percentages; totals divide summed underlying hours. A dash means unavailable or a zero denominator. The configuration dialog shows Industry Calculation Hours; Isambane calculations are unchanged.'))
     message = None  # Suppress the long report-wide message block.
     return get_columns(f.formula), rows, message, None, None, True
 
@@ -529,6 +589,8 @@ def get_site_configurations(sites=None):
             "startup_end",
             "fatigue_start",
             "fatigue_end",
+            "planned_work_hours",
+            "industry_calculation_hours",
         ],
         order_by="site asc, day_type asc, shift asc",
         limit_page_length=0,
@@ -645,6 +707,9 @@ def total_row(rows, formula='Industry Formula', isambane_basis='100% A & U'):
         result[field] = None if any(v is None for v in values) else sum(values)
     if formula == 'Industry Formula':
         result['working_hours'] = result['effective_working_hours']
+        result['utilisation_excluded'] = bool(rows) and all(
+            row.get('utilisation_excluded') for row in rows
+        )
     result['availability_percent'] = ratio(result['availability_available'], result['total_hours'])
     result['utilisation_percent'] = ratio(result['working_hours'], result['utilisation_available'])
     if formula == 'Industry Formula':
