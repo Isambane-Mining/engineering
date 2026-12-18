@@ -89,7 +89,7 @@ def send_critical_alert(asset, fault_code):
 		return
 	report.attach_seen([fault], report.get_views([asset], fault["fault_since"]).get(asset, []))
 	machine = {"asset": asset, "label": frappe.db.get_value("Asset", asset, "asset_name") or asset}
-	link = get_url(risk.machine_report_url(asset, filters))
+	link = get_url(risk.machine_report_url(asset, {**filters, "iot_faults": report.DEFAULT_IOT_FILTER}))
 	make(
 		doctype="Asset",
 		name=asset,
@@ -196,19 +196,20 @@ def fault_list_html(title, items, base_url, machine_links):
 		views = fault.get("seen_by") or []
 		return ", ".join(f"{view['by']} {when(view['at'])}" for view in views) or "Not seen yet"
 
+	def machine_cell(machine):
+		link = f'<a href="{escape(machine_links[machine["asset"]])}">{escape(machine["asset"])}</a>'
+		label = machine.get("label")
+		return f"{link}<br>{escape(label)}" if label and label != machine["asset"] else link
+
 	rows = "".join(
 		"<tr>"
-		f'<td><a href="{escape(machine_links[machine["asset"]])}">{escape(machine["asset"])}</a>'
-		f"<br>{escape(machine.get('label') or '')}</td>"
+		f"<td>{machine_cell(machine)}</td>"
 		f"<td>{escape(fault['indicator'])}<br>{escape(fault.get('detail') or '')}</td>"
 		f"<td>{escape(fault['severity'])}</td>"
-		f"<td>{escape(when(fault.get('fault_last')))}</td>"
 		f"<td>{ticket(fault)}</td>"
 		f"<td>{escape(seen(fault))}</td>"
 		"</tr>"
 		for machine, fault in items
 	)
-	head = "".join(
-		f"<th>{label}</th>" for label in ("Machine", "Fault", "Severity", "Last seen", "Ticket", "Seen by")
-	)
+	head = "".join(f"<th>{label}</th>" for label in ("Machine", "Fault", "Severity", "Ticket", "Seen by"))
 	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>'

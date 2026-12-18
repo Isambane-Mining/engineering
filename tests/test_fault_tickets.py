@@ -79,7 +79,7 @@ class RecipientTests(unittest.TestCase):
 MACHINES = [
 	{
 		"asset": "TEST-ADT-01",
-		"label": "Test ADT",
+		"label": "TEST-ADT-01",
 		"faults": [
 			fault(
 				"1.1",
@@ -120,6 +120,8 @@ class FaultListTests(unittest.TestCase):
 		html = alerts.fault_list_html("Unattended at <Site A>", items, "https://site.test", links)
 		self.assertIn("Unattended at &lt;Site A&gt;", html)
 		self.assertIn("Test &lt;Dozer&gt;", html)
+		# A label that is only the machine code isn't repeated.
+		self.assertNotIn("TEST-ADT-01</a><br>", html)
 		self.assertIn('href="https://site.test/app/mechanical-service-report/TEST-MSR-1"', html)
 		self.assertIn("open since 07 Dec 06:20 (Test Foreman)", html)
 		self.assertIn("Test Supervisor 07 Dec 07:45", html)
