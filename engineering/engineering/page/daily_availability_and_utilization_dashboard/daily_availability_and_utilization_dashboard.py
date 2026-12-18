@@ -132,10 +132,11 @@ def fetch_industry_rows(location, start_date, end_date, machine_scope, asset_own
     filters = engine.validate_filters(industry_filters(
         location, start_date, end_date, machine_scope, asset_ownership
     ))
-    assets, days, preuse, pbm = engine.read_sources(filters)
+    inputs = engine.read_sources(filters)
+    assets = inputs[0]
     if not assets:
         return []
-    rows, _warnings = engine.build_rows(filters, assets, days, preuse, pbm)
+    rows, _warnings = engine.build_rows(filters, *inputs)
     spare_ids = au_engine.get_spare_swing_assets(filters.from_date, filters.to_date, filters.sites)
     spare_fleets = {a.asset_name for a in engine.filter_assets_by_scope(assets, spare_ids, "Spare Machines")}
     asset_ids = {a.asset_name: a.name for a in assets}
@@ -7062,6 +7063,7 @@ def get_tyre_breakdown_details(
             "name",
             "asset_name",
             "breakdown_reason",
+            "failure_classification",
             "breakdown_start_datetime",
             "resolved_datetime",
         ],
@@ -7091,6 +7093,7 @@ def get_tyre_breakdown_details(
             "name": record.name,
             "fleet": selected[record.name]["machine"],
             "reason": record.breakdown_reason or "",
+            "failure_classification": record.failure_classification,
             "start": str(start) if start else None,
             "resolved": str(resolved) if resolved else None,
             "standing_hours": duration,

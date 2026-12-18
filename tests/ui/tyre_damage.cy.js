@@ -29,7 +29,7 @@ describe('Daily Engine tyre damage KPI on LAB', () => {
         ['hours', 'au'].forEach(tab => {
             cy.get(`.daily-dashboard-tab-button[data-tab="${tab}"]`).click();
             cy.get(`[data-panel="${tab}"] .daily-tyre-kpi`).should('have.length', 1);
-            cy.get(`[data-panel="${tab}"] .daily-tyre-kpi[data-category="ADT"]`).should('be.visible').and('contain', 'Classified tyre / wheel breakdowns').and('contain', '0');
+            cy.get(`[data-panel="${tab}"] .daily-tyre-kpi[data-category="ADT"]`).should('be.visible').and('contain', 'Classified tyre-related breakdowns').and('contain', '0');
             cy.get(`[data-panel="${tab}"] .daily-tyre-kpi`).first().parent().then(row => {
                 const cards = row.children('.frappe-card');
                 expect(cards.length).eq(3);

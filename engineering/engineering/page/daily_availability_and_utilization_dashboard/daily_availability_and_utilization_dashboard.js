@@ -718,7 +718,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                 }
 
                 const dialog = new frappe.ui.Dialog({
-                    title: __(`${category} Tyre / Wheel Breakdowns`),
+                    title: __(`${category} Tyre-Related Breakdowns`),
                     size: "extra-large"
                 });
 
@@ -735,6 +735,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                         <td>${date_part(row.start)}</td>
                         <td><strong>${esc(row.fleet)}</strong></td>
                         <td style="white-space:normal;min-width:180px;">${esc(row.reason || "No reason captured")}</td>
+                        <td>${esc(row.failure_classification || "—")}</td>
                         <td>${time_part(row.start)}</td>
                         <td>${time_part(row.resolved)}</td>
                         <td style="text-align:right;font-weight:700;">${hours(row.standing_hours)}</td>
@@ -763,12 +764,13 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                         </div>
                         <div style="overflow:auto;max-height:55vh;border:1px solid #e2e8f0;border-radius:8px;">
                             <table class="table table-bordered tyre-breakdown-table"
-                                style="font-size:12px;margin-bottom:0;min-width:780px;">
+                                style="font-size:12px;margin-bottom:0;min-width:920px;">
                                 <thead style="background:#f1f5f9;">
                                     <tr>
                                         <th data-sort="start" style="cursor:pointer;">Date ↕</th>
                                         <th data-sort="fleet" style="cursor:pointer;">Fleet No ↕</th>
                                         <th>Breakdown Reason</th>
+                                        <th>Failure Classification</th>
                                         <th>Start Time</th>
                                         <th>Resolved Time</th>
                                         <th data-sort="standing_hours" style="cursor:pointer;">Standing Hours ↕</th>
@@ -776,7 +778,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    ${table_rows || `<tr><td colspan="7"
+                                    ${table_rows || `<tr><td colspan="8"
                                         style="text-align:center;padding:25px;color:#64748b;">
                                         No classified tyre-related breakdowns found
                                         for these filters.</td></tr>`}
