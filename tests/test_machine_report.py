@@ -26,6 +26,7 @@ def _throw(message, exc=None):
 stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.throw = _throw
+stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in.db = types.SimpleNamespace()
 # execute() first applies Frappe's User Permission rules to the asset; allowed unless a test says no.
 stand_in.get_doc = lambda doctype, name: {"doctype": doctype, "name": name}
@@ -33,6 +34,8 @@ stand_in.permissions = types.SimpleNamespace(has_user_permission=lambda doc: Tru
 stand_in.PermissionError = PermissionError
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-10"
+stand_in_utils.get_datetime = lambda value: value
+stand_in_utils.get_fullname = lambda user: user
 stand_in.utils = stand_in_utils
 
 SOURCE = (
@@ -330,11 +333,48 @@ class TicketTests(unittest.TestCase):
 		self.assertEqual(row["ticket_url"], "/app/mechanical-service-report/TEST-MSR-2")
 
 	def test_closed_ticket_counts_until_the_fault_comes_back(self):
-		closed = [self.ticket("TEST-MSR-1", "Closed", "2026-12-07 08:00:00", action="Topped up")]
-		row = report.attach_tickets(self.fault_row(), closed)[0]
+		closed = [
+			{
+				**self.ticket("TEST-MSR-1", "Closed", "2026-12-07 08:00:00", action="Topped up"),
+				"opened_by": "Test Foreman",
+				"creation": "2026-12-07 06:20:00",
+			}
+		]
+		row = report.attach_tickets(self.fault_row(), closed, {"TEST-MSR-1": "Test Supervisor"})[0]
 		self.assertEqual((row["ticket_status"], row["ticket_action"]), ("Closed", "Topped up"))
+		self.assertEqual(
+			(
+				row["ticket_opened_by"],
+				row["ticket_opened_at"],
+				row["ticket_closed_by"],
+				row["ticket_closed_at"],
+			),
+			("Test Foreman", "2026-12-07 06:20:00", "Test Supervisor", "2026-12-07 08:00:00"),
+		)
+		self.assertFalse(report.is_unattended(row))
+		# Back after the close: unattended again from the close, with no ticket.
 		again = report.attach_tickets(self.fault_row("2026-12-08 22:00:00"), closed)[0]
 		self.assertNotIn("ticket", again)
+		self.assertEqual(again["fault_since"], "2026-12-08 22:00:00")
+		self.assertTrue(report.is_unattended(again))
+
+	def test_seen_by_counts_views_since_the_fault_became_unattended(self):
+		rows = report.attach_tickets(self.fault_row(), [])
+		self.assertEqual(str(report.seen_since(rows)), "2026-12-06 22:00:00")
+		views = [
+			("Test Foreman", "2026-12-05 07:00:00"),
+			("Test Supervisor", "2026-12-07 06:10:00"),
+			("Test Foreman", "2026-12-07 07:45:00"),
+			("Test Supervisor", "2026-12-07 09:00:00"),
+		]
+		row = report.attach_seen(rows, views)[0]
+		self.assertEqual(
+			row["seen_by"],
+			[
+				{"by": "Test Foreman", "at": "2026-12-07 07:45:00"},
+				{"by": "Test Supervisor", "at": "2026-12-07 09:00:00"},
+			],
+		)
 
 	def test_other_codes_and_plain_msrs_are_ignored(self):
 		other = self.ticket("TEST-MSR-3", description="[200.5] Other\nPriority: High")
@@ -418,12 +458,21 @@ class ExecuteTests(unittest.TestCase):
 			"description_of_breakdown": "[100.1] Oil pressure\nPriority: Critical\nAssigned to: Engineering Foreman",
 			"end_time": None,
 		}
+		views = {
+			"TEST-ADT-01": [("Test Foreman", "2026-12-06 21:00:00"), ("Test Foreman", "2026-12-07 06:10:00")]
+		}
 		with (
 			patch.object(report, "fetch_machine_data", return_value=data),
 			patch.object(report, "get_tickets", return_value=[ticket]),
+			patch.object(report, "get_ticket_closers", return_value={}),
+			patch.object(report, "get_views", return_value=views) as get_views,
 		):
 			columns, rows, message, chart, summary = report.execute(filters)
-		self.assertEqual(next(r for r in rows if r.get("fault_code") == "100.1")["ticket"], "TEST-MSR-1")
+		fault_row = next(r for r in rows if r.get("fault_code") == "100.1")
+		self.assertEqual(fault_row["ticket"], "TEST-MSR-1")
+		# Views are read from when the fault appeared; one before it doesn't count.
+		self.assertEqual(str(get_views.call_args.args[1]), "2026-12-06 22:00:00")
+		self.assertEqual(fault_row["seen_by"], [{"by": "Test Foreman", "at": "2026-12-07 06:10:00"}])
 		self.assertEqual(columns[5]["fieldname"], "severity")
 		self.assertIsNone(chart)
 		self.assertEqual(summary[1]["label"], "SMR (Bell)")

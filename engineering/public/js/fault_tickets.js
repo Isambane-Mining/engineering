@@ -5,7 +5,9 @@
 // ticket form. A ticket is a Mechanical Service Report; the server finds it again by the first
 // line of its breakdown description, "[<fault code>] <fault>".
 // A fault has asset, asset_category, site, fault_code, indicator, detail and severity, and when
-// it has a ticket also ticket, ticket_status, ticket_assigned_to and ticket_action.
+// it has a ticket also ticket, ticket_status, ticket_assigned_to, ticket_action and who opened and
+// closed it (ticket_opened_by/_at, ticket_closed_by/_at). An unattended fault (High or Critical,
+// not closed) also has seen_by: [{by, at}], who opened the machine in Machine Report since.
 frappe.provide("engineering");
 
 engineering.fault_tickets = (() => {
@@ -27,6 +29,38 @@ engineering.fault_tickets = (() => {
 	const severity_pill = (severity) => pill(__(severity), SEVERITY_PILLS[severity] || "gray");
 	const machine_line = (fault) =>
 		[fault.asset, fault.asset_category, fault.site].filter(Boolean).map(esc).join(" · ");
+	const is_unattended = (fault) => SEVERITIES.includes(fault.severity) && fault.ticket_status !== "Closed";
+	const when = (at) => (at ? frappe.datetime.str_to_user(at) : "");
+
+	// "Seen by A, B" on a card; only unattended faults carry seen_by.
+	function seen_line(fault) {
+		if (!Array.isArray(fault.seen_by)) {
+			return "";
+		}
+		const names = fault.seen_by.map((seen) => esc(seen.by)).join(", ");
+		const text = names ? `${esc(__("Seen by"))} ${names}` : esc(__("Not seen yet"));
+		return `<div class="text-muted small mt-1">${text}</div>`;
+	}
+
+	// Who opened, closed and saw it, for the ticket form.
+	function history(fault) {
+		const lines = [];
+		if (fault.ticket_opened_by) {
+			lines.push(`${esc(__("Opened by"))} ${esc(fault.ticket_opened_by)} · ${esc(when(fault.ticket_opened_at))}`);
+		}
+		if (fault.ticket_status === "Closed") {
+			// Tickets closed before closers were recorded have no name.
+			const closed = fault.ticket_closed_by
+				? `${esc(__("Closed by"))} ${esc(fault.ticket_closed_by)}`
+				: esc(__("Closed"));
+			lines.push(`${closed} · ${esc(when(fault.ticket_closed_at))}`);
+		}
+		if (Array.isArray(fault.seen_by)) {
+			const seen = fault.seen_by.map((view) => `${esc(view.by)} ${esc(when(view.at))}`).join(", ");
+			lines.push(seen ? `${esc(__("Seen by"))} ${seen}` : esc(__("Not seen yet")));
+		}
+		return lines.map((line) => `<div>${line}</div>`).join("");
+	}
 
 	function ticket_text(fault, assigned_to) {
 		return [
@@ -64,6 +98,7 @@ engineering.fault_tickets = (() => {
 						<span class="text-muted small mr-2">${esc(fault.detail)}</span>
 						${ticket_pill(fault)}
 					</div>
+					${seen_line(fault)}
 				</div>
 				</div>`;
 			})
@@ -114,6 +149,7 @@ engineering.fault_tickets = (() => {
 			title: __("Fault Code Ticket"),
 			fields: [
 				{ fieldtype: "HTML", fieldname: "machine", options: `<p class="text-muted">${machine_line(fault)}</p>` },
+				{ fieldtype: "HTML", fieldname: "history", options: `<div class="text-muted small mb-3">${history(fault)}</div>` },
 				{ fieldtype: "Data", fieldname: "fault", label: __("Fault"), read_only: 1, default: fault.indicator },
 				{
 					fieldtype: "HTML",
@@ -164,5 +200,5 @@ engineering.fault_tickets = (() => {
 		return dialog;
 	}
 
-	return { SEVERITIES, cards, panel, open, ticket_text };
+	return { SEVERITIES, cards, panel, open, ticket_text, is_unattended };
 })();

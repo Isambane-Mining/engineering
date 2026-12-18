@@ -138,6 +138,37 @@
 			.show();
 	}
 
+	// Opening a machine with unattended faults counts as seeing them. The report runs read-only,
+	// so the view is logged by its own call; the server skips it when the user already saw the
+	// newest of those faults. Returns whether a view was logged.
+	async function log_seen(report) {
+		const asset = value(report, "asset");
+		if (!asset || !report.data) {
+			return false;
+		}
+		await frappe.require(FAULT_TICKETS_JS);
+		const unattended = report.data.filter(engineering.fault_tickets.is_unattended);
+		const since = unattended
+			.map((row) => row.fault_since)
+			.filter(Boolean)
+			.sort()
+			.pop();
+		if (!since) {
+			return false;
+		}
+		const logged = await frappe.xcall(
+			"engineering.engineering.report.machine_report.machine_report.log_seen",
+			{ asset, since }
+		);
+		if (logged) {
+			const seen = { by: frappe.session.user_fullname, at: frappe.datetime.now_datetime() };
+			for (const row of unattended) {
+				row.seen_by = [...(row.seen_by || []).filter((view) => view.by !== seen.by), seen];
+			}
+		}
+		return logged;
+	}
+
 	// All filters on one row on wide screens, two per row on narrow ones (Bootstrap grid classes
 	// in place of Frappe's col-md-2).
 	const lay_out_filters = (report) => {
@@ -218,7 +249,12 @@
 			});
 		},
 
-		after_refresh: render_fault_panel,
+		async after_refresh(report) {
+			await render_fault_panel(report);
+			if (await log_seen(report)) {
+				await render_fault_panel(report);
+			}
+		},
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);

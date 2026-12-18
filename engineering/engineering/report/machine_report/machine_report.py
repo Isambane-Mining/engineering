@@ -24,7 +24,7 @@ from urllib.parse import quote, urlencode
 
 import frappe
 from frappe import _
-from frappe.utils import nowdate
+from frappe.utils import get_datetime, get_fullname, nowdate
 
 SEVERITY_RANK = {
 	"No data": 0,
@@ -88,14 +88,48 @@ RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 # "[<fault code>] <fault>", then "Priority: ..." and "Assigned to: ..." lines (see the .js).
 TICKET_DOCTYPE = "Mechanical Service Report"
 TICKET_FIRST_LINE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
+TICKET_SEVERITIES = ("Critical", "High")
+TICKET_FIELDS = [
+	"name",
+	"asset",
+	"status",
+	"description_of_breakdown",
+	"description_of_work_done",
+	"end_time",
+	"owner",
+	"creation",
+]
+# Timeline comment added when a ticket is closed (controllers/fault_tickets.py); its author is who closed it.
+TICKET_CLOSED_COMMENT = "Fault ticket closed"
 
 
 def execute(filters=None):
 	filters = clean_filters(filters)
 	check_access("Asset", filters["asset"])
 	data = fetch_machine_data(filters)
-	rows = attach_tickets(build_rows(data, filters), get_tickets(filters["asset"]))
+	tickets = get_tickets(filters["asset"])
+	rows = attach_tickets(build_rows(data, filters), tickets, get_ticket_closers(tickets))
+	attach_seen(rows, get_views([filters["asset"]], seen_since(rows)).get(filters["asset"], []))
 	return get_columns(), rows, None, None, build_summary(rows, data, filters)
+
+
+@frappe.whitelist(methods=["POST"])
+def log_seen(asset, since):
+	"""Record that the user opened a machine with unattended High or Critical faults: one View
+	Log on the Asset, unless the user already has one since the newest of those faults appeared.
+	The report itself runs read-only, so the page calls this after it loads."""
+	if not frappe.get_doc("Report", "Machine Report").is_permitted():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	check_access("Asset", asset)
+	seen = {
+		"viewed_by": frappe.session.user,
+		"reference_doctype": "Asset",
+		"reference_name": asset,
+	}
+	if frappe.db.exists("View Log", {**seen, "creation": [">=", get_datetime(since)]}):
+		return False
+	frappe.get_doc({"doctype": "View Log", **seen}).insert(ignore_permissions=True)
+	return True
 
 
 def check_access(doctype, name):
@@ -333,13 +367,59 @@ def _fetch_faults(values):
 def get_tickets(asset):
 	"""Fault tickets of the machine, newest first. Not part of fetch_machine_data: they don't
 	count toward the risk level, so Top Risk Machines doesn't need them."""
-	return frappe.get_all(
+	tickets = frappe.get_all(
 		TICKET_DOCTYPE,
 		filters={"asset": asset, "description_of_breakdown": ["like", "[%"]},
-		fields=["name", "status", "description_of_breakdown", "description_of_work_done", "end_time"],
+		fields=TICKET_FIELDS,
 		order_by="creation desc",
 		limit=200,
 	)
+	return name_ticket_openers(tickets)
+
+
+def name_ticket_openers(tickets):
+	for ticket in tickets:
+		ticket["opened_by"] = get_fullname(ticket["owner"])
+	return tickets
+
+
+def get_ticket_closers(tickets):
+	"""{ticket: full name of who closed it}, from the comment added on closing."""
+	if not tickets:
+		return {}
+	comments = frappe.get_all(
+		"Comment",
+		filters={
+			"reference_doctype": TICKET_DOCTYPE,
+			"reference_name": ["in", [ticket["name"] for ticket in tickets]],
+			"comment_type": "Info",
+			"content": TICKET_CLOSED_COMMENT,
+		},
+		fields=["reference_name", "comment_email"],
+		order_by="creation asc",
+	)
+	return {comment["reference_name"]: get_fullname(comment["comment_email"]) for comment in comments}
+
+
+def get_views(assets, since):
+	"""{asset: [(full name, when), ...]} from the View Logs on the machines since a time, oldest first."""
+	if not assets or since is None:
+		return {}
+	logs = frappe.get_all(
+		"View Log",
+		filters={
+			"reference_doctype": "Asset",
+			"reference_name": ["in", list(assets)],
+			"creation": [">=", since],
+		},
+		fields=["reference_name", "viewed_by", "creation"],
+		order_by="creation asc",
+		limit_page_length=0,
+	)
+	views = {}
+	for log in logs:
+		views.setdefault(log["reference_name"], []).append((get_fullname(log["viewed_by"]), log["creation"]))
+	return views
 
 
 def _fetch_breakdowns(values):
@@ -597,13 +677,16 @@ def fault_rows(events, threshold):
 	for event in events:
 		code = str(event.get("fault_code") or "").strip() or "?"
 		group = groups.setdefault(
-			code, {"count": 0, "severity": "Unrated", "last": None, "description": "", "source": ""}
+			code,
+			{"count": 0, "severity": "Unrated", "first": None, "last": None, "description": "", "source": ""},
 		)
 		group["count"] += 1
 		severity = normalize_bell_severity(event.get("severity"))
 		if SEVERITY_RANK[severity] > SEVERITY_RANK[group["severity"]]:
 			group["severity"] = severity
 		when = _datetime(event.get("occurred_at"))
+		if when and (group["first"] is None or when < group["first"]):
+			group["first"] = when
 		if when and (group["last"] is None or when > group["last"]):
 			group["last"] = when
 			group["description"] = event.get("description") or group["description"]
@@ -631,6 +714,7 @@ def fault_rows(events, threshold):
 			"Bell Equipment Fault Codes",
 		)
 		row["fault_code"] = code
+		row["fault_first"] = group["first"].isoformat(sep=" ") if group["first"] else ""
 		row["fault_last"] = group["last"].isoformat(sep=" ") if group["last"] else ""
 		rows.append(_ref(row, fault_code=code))
 	return rows, max(0, len(kept) - MAX_IOT_ROWS)
@@ -654,22 +738,31 @@ def parse_ticket(description):
 	}
 
 
-def attach_tickets(rows, tickets):
+def attach_tickets(rows, tickets, closers=None):
 	"""Give each fault row its latest ticket (tickets come newest first). A ticket closed before
-	the fault was last seen no longer counts, so the fault can be ticketed again."""
+	the fault was last seen no longer counts, so the fault can be ticketed again.
+
+	Each fault row also gets fault_since: when it last became unattended, which is its first
+	occurrence in the period, or the close of a ticket it came back after."""
+	closers = closers or {}
 	latest = {}
 	for ticket in tickets:
 		parsed = parse_ticket(ticket.get("description_of_breakdown"))
 		if parsed and parsed["code"] not in latest:
 			latest[parsed["code"]] = (ticket, parsed)
 	for row in rows:
-		found = latest.get(row.get("fault_code"))
+		if not row.get("fault_code"):
+			continue
+		row["fault_since"] = row.get("fault_first") or ""
+		found = latest.get(row["fault_code"])
 		if not found:
 			continue
 		ticket, parsed = found
 		closed = _datetime(ticket.get("end_time"))
 		last = _datetime(row.get("fault_last"))
 		if ticket.get("status") == "Closed" and closed and last and closed < last:
+			first = _datetime(row.get("fault_first"))
+			row["fault_since"] = max(closed, first).isoformat(sep=" ") if first else closed.isoformat(sep=" ")
 			continue
 		row.update(
 			{
@@ -678,11 +771,49 @@ def attach_tickets(rows, tickets):
 				"ticket_priority": parsed["priority"],
 				"ticket_assigned_to": parsed["assigned_to"],
 				"ticket_action": ticket.get("description_of_work_done") or "",
+				"ticket_opened_by": ticket.get("opened_by") or "",
+				"ticket_opened_at": _iso(ticket.get("creation")),
+				"ticket_closed_by": closers.get(ticket["name"], ""),
+				"ticket_closed_at": _iso(closed),
 				"ticket_url": "/app/{0}/{1}".format(
 					_slug(TICKET_DOCTYPE), quote(str(ticket["name"]), safe="")
 				),
 			}
 		)
+	return rows
+
+
+def is_unattended(row):
+	"""A High or Critical fault code that isn't settled: no ticket, or its ticket is still open."""
+	return (
+		bool(row.get("fault_code"))
+		and row.get("severity") in TICKET_SEVERITIES
+		and (row.get("ticket_status") != "Closed")
+	)
+
+
+def seen_since(rows):
+	"""Earliest time an unattended fault became unattended, or None: how far back to read views."""
+	times = [_datetime(row.get("fault_since")) for row in rows if is_unattended(row)]
+	times = [when for when in times if when]
+	return min(times) if times else None
+
+
+def attach_seen(rows, views):
+	"""Give each unattended fault row seen_by: who opened the machine since the fault became
+	unattended, each person once at their latest view, oldest first. views: [(name, when)]."""
+	for row in rows:
+		if not is_unattended(row):
+			continue
+		since = _datetime(row.get("fault_since"))
+		latest = {}
+		for name, when in views:
+			when = _datetime(when)
+			if since is None or when >= since:
+				latest[name] = when
+		row["seen_by"] = [
+			{"by": name, "at": _iso(when)} for name, when in sorted(latest.items(), key=lambda item: item[1])
+		]
 	return rows
 
 
@@ -1046,6 +1177,11 @@ def _date(value):
 	if isinstance(value, date):
 		return value
 	return date.fromisoformat(str(value)[:10])
+
+
+def _iso(value):
+	when = _datetime(value)
+	return when.isoformat(sep=" ", timespec="seconds") if when else ""
 
 
 def _datetime(value):

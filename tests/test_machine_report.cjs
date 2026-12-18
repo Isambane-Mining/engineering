@@ -224,6 +224,8 @@ const FAULTS = [
 		detail: "ECU 100.1",
 		severity: "Critical",
 		fault_code: "100.1",
+		fault_since: "2026-12-08 22:00:00",
+		seen_by: [],
 	},
 	{
 		section: "IoT",
@@ -233,6 +235,10 @@ const FAULTS = [
 		ticket: "TEST-MSR-1",
 		ticket_status: "Open",
 		ticket_assigned_to: "Engineering Foreman",
+		ticket_opened_by: "Test Foreman",
+		ticket_opened_at: "2026-12-09 06:20:00",
+		fault_since: "2026-12-09 05:00:00",
+		seen_by: [{ by: "Test Supervisor", at: "2026-12-09 07:45:00" }],
 	},
 	{ section: "IoT", indicator: "Detorque", severity: "Medium", fault_code: "300.1" },
 	{ section: "Condition", indicator: "Breakdowns", severity: "High" },
@@ -242,15 +248,18 @@ const FAULTS = [
 async function runReport(data = FAULTS) {
 	const { frappe, definition } = loadReport();
 	const dialogs = [];
-	const calls = { new_doc: [], set_value: [], alerts: [] };
+	const calls = { new_doc: [], set_value: [], alerts: [], xcall: [] };
 	frappe.ui = { Dialog: fakeDialog(dialogs) };
 	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
+	frappe.datetime.str_to_user = (at) => at;
+	frappe.session = { user_fullname: "Test User" };
+	frappe.xcall = async (method, args) => calls.xcall.push({ method, args }) === 1;
 	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
 	frappe.db.set_value = async (doctype, name, values) => calls.set_value.push({ doctype, name, values });
 	frappe.show_alert = (alert) => calls.alerts.push(alert);
 	frappe.msgprint = (message) => calls.alerts.push(message);
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
-	report.data = data;
+	report.data = structuredClone(data);
 	report.$report_message = fakeElement();
 	report.page = { wrapper: fakeElement() };
 	report.filters = [fakeFilter()];
@@ -264,7 +273,16 @@ async function runReport(data = FAULTS) {
 }
 
 test("fault cards show on the page with only High and Critical fault codes, escaped", async () => {
-	const { panel } = await runReport();
+	const { panel, calls } = await runReport();
+	// Opening the machine logs one view, from the newest unattended fault, and the cards show it.
+	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall)), [
+		{
+			method: "engineering.engineering.report.machine_report.machine_report.log_seen",
+			args: { asset: "TEST-ADT-01", since: "2026-12-09 05:00:00" },
+		},
+	]);
+	assert.match(panel.content, /Seen by Test User</);
+	assert.match(panel.content, /Seen by Test Supervisor, Test User</);
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
 	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div role="button" tabindex="0" class="border rounded p-3 h-100" data-fault="0">/);
@@ -305,6 +323,8 @@ test("an open ticket needs the action taken before it closes", async () => {
 	assert.equal(dialog.secondary_label, "Print");
 	assert.equal(dialog.field.assigned_to.default, "Engineering Foreman");
 	assert.equal(dialog.field.assigned_to.read_only, 1);
+	assert.match(dialog.field.history.options, /Opened by Test Foreman · 2026-12-09 06:20:00/);
+	assert.match(dialog.field.history.options, /Seen by Test Supervisor 2026-12-09 07:45:00, Test User 2026-12-10 09:00:00/);
 	await dialog.primary.action({ action_taken: "  " });
 	assert.equal(calls.set_value.length, 0);
 	await dialog.primary.action({ action_taken: "Checked the brakes" });

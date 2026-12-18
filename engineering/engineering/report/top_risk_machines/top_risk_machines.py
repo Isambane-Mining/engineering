@@ -70,23 +70,14 @@ MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
 # Fault codes that can get a fault ticket, and what the page needs of each.
-TICKET_SEVERITIES = ("Critical", "High")
-FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_last")
+TICKET_SEVERITIES = report.TICKET_SEVERITIES
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_first", "fault_last")
 
 
 def execute(filters=None):
 	filters = clean_filters(filters)
 	report.check_access("Location", filters["site"])
-	assets = site_machines(filters["site"])
-	settlements = latest_settlements([asset["name"] for asset in assets])
-	for settlement in settlements.values():
-		settlement["settled_by_name"] = (
-			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
-		)
-	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
-	attach_machine_tickets(
-		result["machines"], ticket_records([m["asset"] for m in result["machines"] if m["faults"]])
-	)
+	result = rank_site(filters)
 	return (
 		get_columns(),
 		build_rows(result, filters),
@@ -149,6 +140,30 @@ def put_back_machine(settlement):
 # ---------------------------------------------------------------------------
 
 
+def rank_site(filters):
+	"""The site's ranked machines, each fault with its ticket and who has seen it. Also used by
+	the shift fault list (controllers/fault_tickets.py)."""
+	assets = site_machines(filters["site"])
+	settlements = latest_settlements([asset["name"] for asset in assets])
+	for settlement in settlements.values():
+		settlement["settled_by_name"] = (
+			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
+		)
+	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
+	with_faults = [machine for machine in result["machines"] if machine["faults"]]
+	tickets = ticket_records([machine["asset"] for machine in with_faults])
+	attach_machine_tickets(
+		with_faults, tickets, report.get_ticket_closers([t for rows in tickets.values() for t in rows])
+	)
+	views = report.get_views(
+		[machine["asset"] for machine in with_faults],
+		report.seen_since([fault for machine in with_faults for fault in machine["faults"]]),
+	)
+	for machine in with_faults:
+		report.attach_seen(machine["faults"], views.get(machine["asset"], []))
+	return result
+
+
 def site_machines(site):
 	# Like the Machine Report, access comes from the report's roles, not Asset permissions:
 	# Fleet Manager can open both reports but has no read permission on Asset.
@@ -173,18 +188,11 @@ def ticket_records(assets):
 	rows = frappe.get_all(
 		report.TICKET_DOCTYPE,
 		filters={"asset": ["in", assets], "description_of_breakdown": ["like", "[%"]},
-		fields=[
-			"name",
-			"asset",
-			"status",
-			"description_of_breakdown",
-			"description_of_work_done",
-			"end_time",
-		],
+		fields=report.TICKET_FIELDS,
 		order_by="creation desc",
 		limit_page_length=0,
 	)
-	return _group(rows)
+	return _group(report.name_ticket_openers(rows))
 
 
 def latest_settlements(assets):
@@ -667,9 +675,9 @@ def collect(assets, settlements, filters, grade_machine):
 	}
 
 
-def attach_machine_tickets(machines, tickets_by_asset):
+def attach_machine_tickets(machines, tickets_by_asset, closers=None):
 	for machine in machines:
-		report.attach_tickets(machine["faults"], tickets_by_asset.get(machine["asset"], []))
+		report.attach_tickets(machine["faults"], tickets_by_asset.get(machine["asset"], []), closers)
 	return machines
 
 

@@ -30,6 +30,7 @@ stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in.db = types.SimpleNamespace()
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-11"
+stand_in_utils.get_datetime = lambda value: value
 stand_in_utils.get_fullname = lambda user: user
 stand_in.utils = stand_in_utils
 
