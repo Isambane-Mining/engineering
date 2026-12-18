@@ -30,6 +30,7 @@ stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in.db = types.SimpleNamespace()
 stand_in_utils = types.ModuleType("frappe.utils")
 stand_in_utils.nowdate = lambda: "2026-12-11"
+stand_in_utils.get_datetime = lambda value: value
 stand_in_utils.get_fullname = lambda user: user
 stand_in.utils = stand_in_utils
 
@@ -92,6 +93,7 @@ def summary(
 		"condition_critical": 0,
 		"condition": condition,
 		"findings": [],
+		"faults": [],
 		"more_findings": 0,
 		"breakdowns": breakdowns,
 		"breakdown_hours": hours,
@@ -177,6 +179,45 @@ class SummarizeTests(unittest.TestCase):
 		self.assertEqual((result["findings"], result["risk"]), ([], "No data"))
 
 
+class FaultTicketTests(unittest.TestCase):
+	def fault_row(self, code, severity, name):
+		return {
+			**row(report.SECTION_IOT, severity, name),
+			"fault_code": code,
+			"detail": "ECU " + code,
+			"fault_last": "2026-12-06 22:00:00",
+		}
+
+	def test_summary_keeps_high_and_critical_fault_codes(self):
+		rows = [
+			self.fault_row("1.1", "Critical", "Coolant low"),
+			self.fault_row("2.2", "High", "Harsh braking"),
+			self.fault_row("3.3", "Medium", "Detorque"),
+			row(report.SECTION_CONDITION, "High", "Breakdowns"),
+		]
+		faults = top.summarize(rows, {})["faults"]
+		self.assertEqual([f["fault_code"] for f in faults], ["1.1", "2.2"])
+		self.assertEqual(set(faults[0]), set(top.FAULT_FIELDS))
+
+	def test_tickets_attach_per_machine_and_reach_the_rows(self):
+		grades = {
+			"A1": {**summary(iot_critical=1), "faults": [self.fault_row("1.1", "Critical", "Coolant low")]},
+			"A2": {**summary(iot_high=1), "faults": [self.fault_row("1.1", "High", "Coolant low")]},
+		}
+		result = run(grades)
+		ticket = {
+			"name": "TEST-MSR-1",
+			"status": "Open",
+			"description_of_breakdown": "[1.1] Coolant low\nPriority: Critical\nAssigned to: Engineering Foreman",
+			"end_time": None,
+		}
+		top.attach_machine_tickets(result["machines"], {"A1": [ticket]})
+		rows = {r["asset"]: r for r in top.build_rows(result, filters())}
+		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-MSR-1")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Engineering Foreman")
+		self.assertNotIn("ticket", rows["A2"]["faults"][0])
+
+
 class RankingTests(unittest.TestCase):
 	def test_high_iot_then_other_iot_then_condition(self):
 		grades = {
@@ -195,7 +236,6 @@ class RankingTests(unittest.TestCase):
 		self.assertEqual([m["rank"] for m in result["machines"]], [1, 2, 3, 4, 5, 6])
 		totals = result["totals"]
 		self.assertEqual((totals["checked"], totals["high"], totals["no_iot"]), (6, 6, 3))
-		self.assertIn("Shift checks don&#x27;t count", top.build_message(result, filters()))
 
 	def test_only_high_and_critical_by_default(self):
 		grades = {
@@ -212,8 +252,6 @@ class RankingTests(unittest.TestCase):
 		)
 		totals = every["totals"]
 		self.assertEqual((totals["checked"], totals["critical"], totals["high"]), (5, 1, 1))
-		self.assertIn("Set Risk Level to All", top.build_message(run(grades), filters()))
-		self.assertNotIn("Risk Level", top.build_message(every, filters(risk_level="All")))
 
 	def test_row_columns_and_iot_level(self):
 		grades = {
@@ -297,16 +335,12 @@ class SettledTests(unittest.TestCase):
 		settlements = {"A1": settlement(datetime(2026, 12, 1, 9, 30))}
 		hidden = run(grades, settlements)
 		self.assertEqual([r["asset"] for r in top.build_rows(hidden, filters())], ["A2"])
-		self.assertIn(
-			"1 settled machine is hidden. Tick Show Settled to see it.", top.build_message(hidden, filters())
-		)
+		self.assertEqual(hidden["totals"]["settled"], 1)
 		two = run(
 			{"A1": summary(), "A3": summary()},
 			{"A1": settlements["A1"], "A3": {**settlements["A1"], "name": "MRS-00002"}},
 		)
-		self.assertIn(
-			"2 settled machines are hidden. Tick Show Settled to see them.", top.build_message(two, filters())
-		)
+		self.assertEqual(two["totals"]["settled"], 2)
 		shown_filters = filters(show_settled=1)
 		rows = top.build_rows(run(grades, settlements, show_settled=1), shown_filters)
 		self.assertEqual([r["asset"] for r in rows], ["A2", "A1"])

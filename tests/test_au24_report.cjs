@@ -51,6 +51,15 @@ test('current filters, Isambane default, explicit Run Report, no summaries', () 
     assert.equal(state.styles.length, 0, 'presentation uses the existing stylesheet');
 });
 
+test('a prepared report keeps Frappe\'s Generate New Report button', () => {
+    const { settings } = load();
+    const primary = [];
+    const report = { prepared_report: true, get_filter_value: () => 'Isambane Formula', get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action: label => primary.push(label), add_inner_button() {} } };
+    settings.onload(report);
+    settings.after_refresh(report);
+    assert.deepEqual(primary, []);
+});
+
 test('configuration only in dialog, selected sites passed, all four types and escaping', async () => {
     const { settings, state } = load();
     const buttons = [];
