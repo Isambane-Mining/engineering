@@ -125,5 +125,81 @@ class SplitTests(unittest.TestCase):
 		self.assertEqual([r.name for r in rows], ["M2"])
 
 
+def worked(day, shift, site, system="2x12Hour"):
+	return history.shift_window(system, shift, day, site)
+
+
+class PriorityTests(unittest.TestCase):
+	"""Worked shifts, then breakdowns, then Asset Movements (made-up machine and sites)."""
+
+	def test_shift_windows(self):
+		day = date(2026, 12, 11)
+		self.assertEqual(
+			worked(day, "Night", "Site A"), (datetime(2026, 12, 11, 18), datetime(2026, 12, 12, 6), "Site A")
+		)
+		self.assertEqual(
+			history.shift_window("3x8Hour", "Morning", day, "Site A")[1], datetime(2026, 12, 11, 14)
+		)
+
+	def test_worked_shift_beats_a_late_movement(self):
+		# the move to Site B was captured on 11 Dec, but Pre-Use shows the machine there on 9 Dec
+		timeline = history.site_timeline(MOVES, "Site B")
+		machine = history.site_history(timeline, [worked(date(2026, 12, 9), "Day", "Site B")])
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 9, 7)), "Site B")
+		# a shift without a sheet still follows the movements
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 9, 19)), "Site A")
+
+	def test_breakdown_beats_movements_but_not_worked_shifts(self):
+		timeline = history.site_timeline(MOVES, "Site B")
+		broke = (datetime(2026, 12, 10, 8), datetime(2026, 12, 13, 8), "Site A")
+		machine = history.site_history(timeline, [], [broke])
+		# after the 11 Dec move to Site B the breakdown keeps it at Site A until resolved
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 12, 6)), "Site A")
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 13, 9)), "Site B")
+		at_c = history.site_history(timeline, [worked(date(2026, 12, 12), "Day", "Site C")], [broke])
+		self.assertEqual(history.site_at(at_c, datetime(2026, 12, 12, 6)), "Site C")
+
+	def test_open_breakdown_ends_when_the_machine_works_elsewhere(self):
+		timeline = history.site_timeline([], "Site B")
+		left_open = (datetime(2026, 12, 1, 8), datetime(2026, 12, 15), "Site A")
+		machine = history.site_history(timeline, [worked(date(2026, 12, 5), "Day", "Site B")], [left_open])
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 3)), "Site A")
+		# no sheet on 6 Dec, but the breakdown stopped counting when it worked at Site B on 5 Dec
+		self.assertEqual(history.site_at(machine, datetime(2026, 12, 6, 7)), "Site B")
+
+	def test_sites_during_include_worked_and_breakdown_sites(self):
+		timeline = history.site_timeline([], "Site A")
+		machine = history.site_history(
+			timeline,
+			[worked(date(2026, 12, 3), "Day", "Site B")],
+			[(datetime(2026, 12, 8), datetime(2026, 12, 9), "Site C")],
+		)
+		self.assertEqual(
+			history.sites_during(machine, datetime(2026, 12, 1), datetime(2026, 12, 16)),
+			{"Site A", "Site B", "Site C"},
+		)
+		self.assertEqual(
+			history.sites_during(machine, datetime(2026, 12, 10), datetime(2026, 12, 16)), {"Site A"}
+		)
+
+	def test_split_and_at_site_use_worked_shifts(self):
+		# never moved, but one sheet at Site B: one row per site, each shift counted once
+		timeline = history.site_timeline([], "Site A")
+		day = date(2026, 12, 3)
+		timelines = {"M1": history.site_history(timeline, [worked(day, "Day", "Site B")])}
+		rows = history.split_by_site(
+			[Row(name="M1", location="Site A")],
+			timelines,
+			["Site A", "Site B"],
+			date(2026, 12, 1),
+			date(2026, 12, 5),
+		)
+		by_site = {r.location: r for r in rows}
+		self.assertEqual(sorted(by_site), ["Site A", "Site B"])
+		self.assertTrue(history.at_site(by_site["Site B"], "2x12Hour", "Day", day))
+		self.assertFalse(history.at_site(by_site["Site A"], "2x12Hour", "Day", day))
+		self.assertTrue(history.at_site(by_site["Site A"], "2x12Hour", "Night", day))
+
+
 if __name__ == "__main__":
 	unittest.main()

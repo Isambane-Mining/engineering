@@ -292,7 +292,7 @@ def _add_site_history(assets, site, asset_category, start_date, end_date):
         filters={"name": ["in", [a["asset_id"] for a in assets]]},
         fields=["name", "location"],
     )
-    timelines = asset_site_history.get_timelines(current)
+    timelines = asset_site_history.get_timelines(current, start_date, end_date)
     for asset in assets:
         asset["site_timeline"] = timelines.get(asset["asset_id"])
     return assets
