@@ -13,6 +13,7 @@ The functions under "Rules" make no database calls, so the tests run without a b
 """
 
 from html import escape
+from urllib.parse import quote, urlencode
 
 import frappe
 from frappe.core.doctype.communication.email import make
@@ -23,6 +24,8 @@ from engineering.engineering.report.machine_report import machine_report as repo
 from engineering.engineering.report.top_risk_machines import top_risk_machines as risk
 
 SETTINGS = "Fault Alert Settings"
+# The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
+SHIFT_LIST_SIZE = 10
 
 
 def record_ticket_closer(doc, method=None):
@@ -126,14 +129,24 @@ def send_shift_fault_list(site, recipients):
 	items = unattended_faults(risk.rank_site(filters)["machines"])
 	if not items:
 		return
+	shown = items[:SHIFT_LIST_SIZE]
 	links = {
-		machine["asset"]: get_url(risk.machine_report_url(machine["asset"], filters)) for machine, _ in items
+		machine["asset"]: get_url(risk.machine_report_url(machine["asset"], filters)) for machine, _ in shown
 	}
+	top_risk = get_url(
+		"/app/query-report/{0}?{1}".format(quote("Top Risk Machines"), urlencode({"site": site}))
+	)
 	make(
 		doctype="Location",
 		name=site,
 		subject=f"Unattended faults at {site}: {len(items)}",
-		content=fault_list_html(f"Unattended High and Critical faults at {site}", items, get_url(), links),
+		content=fault_list_html(
+			f"Top {len(shown)} of {len(items)} unattended High and Critical faults at {site}",
+			shown,
+			get_url(),
+			links,
+			more=(len(items) - len(shown), top_risk),
+		),
 		recipients=recipients,
 		send_email=True,
 	)
@@ -177,8 +190,9 @@ def unattended_faults(machines):
 	return sorted(items, key=lambda item: -report.SEVERITY_RANK[item[1]["severity"]])
 
 
-def fault_list_html(title, items, base_url, machine_links):
-	"""The email body: one table row per fault, links back to the desk."""
+def fault_list_html(title, items, base_url, machine_links, more=None):
+	"""The email body: one table row per fault, links back to the desk. more: (count, url) of the
+	faults left out."""
 
 	def when(value):
 		at = report._datetime(value)
@@ -212,4 +226,7 @@ def fault_list_html(title, items, base_url, machine_links):
 		for machine, fault in items
 	)
 	head = "".join(f"<th>{label}</th>" for label in ("Machine", "Fault", "Severity", "Ticket", "Seen by"))
-	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>'
+	footer = ""
+	if more and more[0]:
+		footer = f'<p>{more[0]} more in <a href="{escape(more[1])}">Top Risk Machines</a>.</p>'
+	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>{footer}'

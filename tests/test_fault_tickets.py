@@ -127,6 +127,11 @@ class FaultListTests(unittest.TestCase):
 		self.assertIn("Test Supervisor 07 Dec 07:45", html)
 		self.assertIn("Not seen yet", html)
 		self.assertNotIn("TEST-MSR-2", html)
+		self.assertNotIn("more in", html)
+		more = alerts.fault_list_html(
+			"Top 2", items, "https://site.test", links, more=(14, "https://site.test/trm")
+		)
+		self.assertIn('14 more in <a href="https://site.test/trm">Top Risk Machines</a>', more)
 
 
 class TicketCloserTests(unittest.TestCase):
