@@ -30,8 +30,10 @@ function loadPage() {
 
 const data = {
 	through_date: "2026-12-13",
-	safety: { lti_free_days: 120, incidents: 2 },
-	production: { actual: 9000, target: 10000, variance: -1000, achievement: 90, date: "2026-12-13" },
+	safety: { lti_free_days: 120, scratch_free_days: 30, incidents: 2 },
+	production: { actual: 9000, target: 10000, variance: -1000, achievement: 90, date: "2026-12-13",
+		bcm_per_hour: 1800, bcm_per_hour_target: 1900 },
+	diesel: { litres: 60000, bcm: 300000, cap: 0.2, green_limit: 0.8, amber_limit: 1.2 },
 	engineering: {
 		availability_target: 0.85,
 		excavators: { availability: 0.8, utilisation: 0.7 },
@@ -64,7 +66,10 @@ test("overview: tinted tiles, graded values and bars with target ticks", () => {
 	const html = loadPage().markup.overview(data);
 	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--good"><dt>LTI-free days<\/dt><dd>120</);
 	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--bad"><dt>Incidents in period<\/dt><dd>2</);
-	assert.match(html, /eng-stat eng-stat--muted"><dt>Scratch-free days<\/dt><dd>—</, "missing figures are muted");
+	assert.match(html, /eng-stat--tint eng-stat--good"><dt>Scratch-free days<\/dt><dd>30</);
+	assert.match(html, /eng-stat eng-stat--muted"><dt>LTIFR<\/dt><dd>—</, "missing figures are muted");
+	assert.match(html, /eng-stat--sm eng-stat--warn"><dt>Average BCM\/h<\/dt><dd>1\D?800 <small>target 1\D?900</,
+		"BCM/h within 10% of the plan's target is amber");
 	assert.match(html, /eng-stat--lg eng-stat--warn"><dt>Target achievement<\/dt><dd>90%</, "90% is within 10% of target");
 	assert.match(html, /eng-stat--sm eng-stat--warn"><dt>Daily variance<\/dt><dd>-1\D?000 <small>BCM/);
 	assert.match(html, barPattern("warn", "90%", "100%"), "daily actual against the daily target");
@@ -79,6 +84,27 @@ test("overview: tinted tiles, graded values and bars with target ticks", () => {
 	assert.match(html, /data-theme="gray"[^>]*>30 machines</);
 	assert.match(html, /eng-icon eng-icon--green"><svg class="icon icon-sm" aria-hidden="true">\s*<use href="#icon-shield-check">/);
 	assert.match(html, /eng-panel eng-panel--accent/);
+});
+
+test("safety: LTIFR against its target, marked when it is the company's", () => {
+	const page = loadPage();
+	const site = page.markup.overview({ ...data, safety: { ltifr: 2.55, ltifr_target: 2.2, ltifr_scope: "site" } });
+	assert.match(site, /eng-stat--tint eng-stat--bad"><dt>LTIFR<\/dt><dd>2[.,]55 <small>target 2[.,]2<\/small>/);
+	const company = page.markup.overview({ ...data, safety: { ltifr: 0.45, ltifr_target: 1.39, ltifr_scope: "company" } });
+	assert.match(company, /eng-stat--tint eng-stat--good"><dt>LTIFR<\/dt><dd>0[.,]45 <small>target 1[.,]39 · company<\/small>/);
+});
+
+test("diesel cap: L/BCM graded by the tracker's limits, the green limit as the tick", () => {
+	const page = loadPage();
+	const html = page.markup.overview(data);
+	assert.match(html, /eng-stat--tint eng-stat--good"><dt>Diesel cap<\/dt><dd>0[.,]2 <small>L\/BCM/);
+	assert.match(html, /<dt>Diesel issued<\/dt><dd>60\D?000 <small>L</);
+	assert.match(html, barPattern("good", "16.7%", "66.7%"), "scale to the amber limit, tick at green");
+	assert.doesNotMatch(html, /Working hours/);
+	const tone = (cap) => page.markup.overview({ ...data, diesel: { ...data.diesel, cap } })
+		.match(/eng-stat--(\w+)"><dt>Diesel cap/)[1];
+	assert.deepEqual([tone(0.8), tone(1.0), tone(1.5)], ["good", "warn", "bad"]);
+	assert.match(page.markup.overview({ ...data, diesel: null }), /Diesel figures are unavailable/);
 });
 
 test("month bar: to date, forecast behind it and the target tick, keyed by three figures", () => {

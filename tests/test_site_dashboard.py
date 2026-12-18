@@ -17,7 +17,7 @@ stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in_utils = types.ModuleType("frappe.utils")
-for name in ("cint", "flt", "get_datetime", "getdate", "now_datetime"):
+for name in ("cint", "get_datetime", "getdate", "now_datetime"):
 	setattr(stand_in_utils, name, lambda value=None: value)
 stand_in.utils = stand_in_utils
 
@@ -256,6 +256,21 @@ class TopRiskTest(unittest.TestCase):
 		self.report.execute = deny
 		self.assertIsNone(dashboard.top_risk("Test Site"))
 		self.assertEqual(self.logged, [])
+
+
+class LtifrTest(unittest.TestCase):
+	company: ClassVar[dict] = {"_company_ltifr_target": 1.39, "_company_ltifr_actual": 0.45}
+
+	def test_site_target_wins(self):
+		result = dashboard.ltifr({"ltifr": 2.55, "ltifr_target": 2.2}, self.company)
+		self.assertEqual(result, {"ltifr": 2.55, "ltifr_target": 2.2, "ltifr_scope": "site"})
+
+	def test_company_while_the_site_has_no_target(self):
+		result = dashboard.ltifr({"ltifr": 0.0, "ltifr_target": 0.0}, self.company)
+		self.assertEqual(result, {"ltifr": 0.45, "ltifr_target": 1.39, "ltifr_scope": "company"})
+
+	def test_nothing_without_any_target(self):
+		self.assertEqual(dashboard.ltifr({}, {}), {})
 
 
 if __name__ == "__main__":

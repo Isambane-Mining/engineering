@@ -58,6 +58,7 @@
         return `<div class="${classes.join(" ")}"><dt>${t(label)}</dt><dd>${escape(value)}${suffix}</dd></div>`;
     }
 
+    const targetNote = (target, digits = 0) => Number.isFinite(target) ? __("target {0}", [number(target, digits)]) : "";
     const stats = (items, columns = "") =>
         `<dl class="eng-stat-grid${columns ? ` eng-stat-grid--${columns}` : ""}">${items.join("")}</dl>`;
     const empty = (message) => `<p class="eng-empty">${t(message)}</p>`;
@@ -128,7 +129,8 @@
             + stats([
                 stat("Daily target", number(data.target), "BCM", "sm"),
                 stat("Daily variance", signed(data.variance), "BCM", "sm", tone),
-                stat("Average BCM/h", number(data.bcm_per_hour, 1), "", "sm"),
+                stat("Average BCM/h", number(data.bcm_per_hour, 1), targetNote(data.bcm_per_hour_target, 1), "sm",
+                    grade(data.bcm_per_hour / data.bcm_per_hour_target, 1, productionMargin)),
             ], 3)
             + monthBar(data.month_to_date, data.month_forecast, data.month_target),
             { aside, glyph: ["trending-up", "blue"] });
@@ -152,22 +154,44 @@
             { aside: machines + legend(["target", "Target"]), glyph: ["wrench", "violet"] });
     }
 
+    // Litres per BCM against the Diesel L/BCM Tracker's limits: good up to green, amber up to amber, red above.
+    function dieselTone(cap, green, amber) {
+        if (!Number.isFinite(cap) || !Number.isFinite(green) || !Number.isFinite(amber)) return "neutral";
+        if (cap <= green) return "good";
+        return cap <= amber ? "warn" : "bad";
+    }
+
+    function diesel(data) {
+        const glyph = ["fuel", "blue"];
+        if (!data) return panel("Diesel cap", empty("Diesel figures are unavailable."), { glyph });
+        const tone = dieselTone(data.cap, data.green_limit, data.amber_limit);
+        const limits = pill(__("Green ≤ {0} · amber ≤ {1} L/BCM", [number(data.green_limit, 2), number(data.amber_limit, 2)]),
+            "neutral");
+        return panel("Diesel cap", stats([
+                stat("Diesel cap", number(data.cap, 2), "L/BCM", "lg", "tint", tone),
+                stat("Diesel issued", number(data.litres), "L", "sm"),
+                stat("Production", number(data.bcm), "BCM", "sm"),
+            ], 3)
+            + bar(data.cap, Math.max(data.cap ?? 0, data.amber_limit ?? 0), { tone, target: data.green_limit,
+                label: __("Diesel cap {0} L/BCM, green limit {1}", [number(data.cap, 2), number(data.green_limit, 2)]) }),
+            { aside: limits + legend(["target", "Green limit"]), glyph });
+    }
+
     function overview(data) {
         const safety = data.safety ?? {};
+        const ltifrTone = safety.ltifr <= safety.ltifr_target ? "good" : "bad";
+        const ltifrNote = targetNote(safety.ltifr_target, 2) + (safety.ltifr_scope === "company" ? ` · ${__("company")}` : "");
         const announcement = data.announcement_title || data.announcement_message
             ? `<h4>${escape(data.announcement_title)}</h4><p class="eng-note">${escape(data.announcement_message)}</p>`
             : empty("No announcement has been posted.");
         return `${panel("Safety performance", stats([
                 stat("LTI-free days", number(safety.lti_free_days), "", "lg", "tint", "good"),
-                stat("Scratch-free days", dash, "", "lg"),
-                stat("LTIFR", dash, "", "lg"),
+                stat("Scratch-free days", number(safety.scratch_free_days), "", "lg", "tint", "good"),
+                stat("LTIFR", number(safety.ltifr, 2), ltifrNote, "lg", "tint", ltifrTone),
                 stat("Incidents in period", number(safety.incidents), "", "lg", "tint", safety.incidents > 0 ? "bad" : "good"),
             ], 4), { glyph: ["shield-check", "green"] })}
             <div class="eng-row">${production(data.production ?? {})}${engineering(data.engineering ?? {})}</div>
-            <div class="eng-row eng-row--2-1">${panel("Operator hours and diesel", stats([
-                stat("Working hours", number(data.engineering?.working_hours, 0), "h", "tint", "info"),
-                stat("Diesel issued", number(data.diesel_issued, 0), "L", "tint", "info"),
-            ], 2), { glyph: ["fuel", "blue"] })}
+            <div class="eng-row eng-row--2-1">${diesel(data.diesel)}
                 ${panel("Employee announcements", announcement, { mod: "accent", glyph: ["megaphone", "gray"] })}</div>`;
     }
 

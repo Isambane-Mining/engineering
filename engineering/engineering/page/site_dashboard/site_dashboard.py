@@ -4,7 +4,7 @@ from importlib import import_module
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime
 
 from engineering.engineering.doctype.site_dashboard_settings.site_dashboard_settings import (
     SETTINGS,
@@ -14,7 +14,7 @@ from engineering.engineering.doctype.site_dashboard_settings.site_dashboard_sett
 
 CATEGORIES = {"excavator": "excavators", "dozer": "dozers", "adt": "adts"}
 DAILY_SUMMARY = "Daily Production Summary"
-DIESEL_SHEET = "Daily Diesel Sheet"
+DIESEL_CAP = "Diesel Cap Report"
 INCIDENT = "Incident Report"
 AU_REPORT = "Availability and Utilisation Engine (24)"
 BREAKDOWNS = "Plant Breakdown or Maintenance"
@@ -45,6 +45,7 @@ def effective_period(settings, today):
 
 
 def production_metrics(site, start, end):
+    plan = covering_plan(site, end) if start <= end else None
     snapshots = []
     if start <= end and can_read(DAILY_SUMMARY):
         snapshots = frappe.get_list(
@@ -65,13 +66,14 @@ def production_metrics(site, start, end):
             "bcm_per_hour": row["actual_hourly_rate"], "month_target": row["monthly_target_bcm"],
             "month_forecast": row["forecast_bcm"], "month_to_date": row["production_to_date"],
             "partial": bool(row["source_data_missing"]),
+            "bcm_per_hour_target": plan["target_bcm_hour"] if plan else None,
         }
 
-    plan = covering_plan(site, end) if start <= end else None
     if not plan:
         return {}
     return {
         "target": plan["target_bcm_day"], "bcm_per_hour": plan["mtd_bcm_hour"],
+        "bcm_per_hour_target": plan["target_bcm_hour"],
         "month_target": plan["monthly_target_bcm"], "month_forecast": plan["month_forecated_bcm"],
     }
 
@@ -139,11 +141,7 @@ def engineering_metrics(site, start, end):
     availability_target, utilisation_target = engine.TARGETS["Industry Formula"]
     metrics = {"availability_target": availability_target, "utilisation_target": utilisation_target}
     for row in rows:
-        if row.get("is_total_row"):
-            if fleets:
-                metrics["working_hours"] = row.get("working_hours")
-            continue
-        if row["indent"] != 0:
+        if row.get("is_total_row") or row["indent"] != 0:
             continue
         category = (row.get("asset_type") or "").strip().casefold().removesuffix("s").rstrip("'’")
         if category in CATEGORIES:
@@ -157,20 +155,34 @@ def engineering_metrics(site, start, end):
     return metrics
 
 
+def ltifr(site_config, config):
+    """The site's LTIFR and its target, or the company's while the site has no target set (Site Start Dates)."""
+    if (site_config.get("ltifr_target") or 0) > 0:
+        return {"ltifr": site_config.get("ltifr"), "ltifr_target": site_config["ltifr_target"], "ltifr_scope": "site"}
+    if (config.get("_company_ltifr_target") or 0) > 0:
+        return {"ltifr": config.get("_company_ltifr_actual"), "ltifr_target": config["_company_ltifr_target"],
+                "ltifr_scope": "company"}
+    return {}
+
+
 def safety_metrics(site, start, end):
-    if not can_read(INCIDENT):
+    """Site counts and streaks only. They are read without the viewer's safety permissions, so everyone who may
+    open the board sees them; no incident details leave the server."""
+    if not frappe.db.exists("DocType", INCIDENT):
         return {}
 
-    site_start = None
-    if can_read("Site Start Dates"):
+    result, site_start = {}, None
+    if frappe.db.exists("DocType", "Site Start Dates"):
         from safety.safety.report.site_safe_days import site_safe_days
 
-        config = site_safe_days.get_site_start_config().get(site) or {}
-        site_start = config.get("start_date")
+        config = site_safe_days.get_site_start_config()
+        site_config = config.get(site) or {}
+        result.update(ltifr(site_config, config))
+        site_start = site_config.get("start_date")
         if site_start and site_start > end:
             site_start = None
 
-    rows = frappe.get_list(
+    rows = frappe.get_all(
         INCIDENT,
         filters={
             "site": site, "docstatus": ["<", 2],
@@ -183,37 +195,44 @@ def safety_metrics(site, start, end):
         limit_page_length=0,
     )
     incidents = [row for row in rows if (row["event_category"] or "").strip() in ("", "Incident (INC)")]
-    result = {"incidents": sum(getdate(row["datetime_incident"]) >= start for row in incidents)}
+    result["incidents"] = sum(getdate(row["datetime_incident"]) >= start for row in incidents)
     if site_start:
-        result["lti_free_days"] = (end - site_start).days
+        # Site Safe Days' streaks: LTI-free resets on a lost time injury, scratch-free (its TIF) on any injury.
+        streaks = {"lti_free_days": "lti", "scratch_free_days": "tif"}
+        result.update(dict.fromkeys(streaks, (end - site_start).days))
         for row in incidents:
             day = getdate(row["datetime_incident"])
-            if day < site_start:
+            if day < site_start or not streaks:
                 break
             if day == end:
                 continue  # Site Safe Days measures the streak at the start of the displayed day.
-            if site_safe_days.get_incident_flags_from_report(frappe.get_doc(INCIDENT, row["name"]))["lti"]:
-                result["lti_free_days"] = (end - day).days - 1
-                break
+            flags = site_safe_days.get_incident_flags_from_report(frappe.get_doc(INCIDENT, row["name"]))
+            for key, flag in list(streaks.items()):
+                if flags[flag]:
+                    result[key] = (end - day).days - 1
+                    del streaks[key]
     return result
 
 
-def diesel_issued(site, start, end):
-    if not can_read(DIESEL_SHEET):
+def diesel_cap(site, start, end):
+    """The Diesel Cap Report's litres per BCM for the period, with the Diesel L/BCM Tracker's green and amber
+    limits. Site totals only, so like safety they don't depend on the viewer's production permissions."""
+    if "is_production" not in frappe.get_installed_apps() or not frappe.db.exists("Report", DIESEL_CAP):
         return None
-    sheets = frappe.get_list(
-        DIESEL_SHEET, filters={"location": site, "docstatus": 1, "daily_sheet_date": ["between", [start, end]]},
-        pluck="name", limit_page_length=0,
-    )
-    if not sheets:
+    try:
+        report = import_module("is_production.production.report.diesel_cap_report.diesel_cap_report")
+        row = report.execute({"start_date": start, "end_date": end, "site": site})[1][0]
+        limits = import_module("is_production.production.controllers.diesel_tracker").settings()
+    except Exception:
+        # One failing panel must not stop the whole board refreshing on an unattended screen.
+        frappe.clear_last_message()
+        frappe.log_error(title=f"Site dashboard: {DIESEL_CAP} failed for {site}")
         return None
-    rows = frappe.get_all(
-        "Daily Diesel Entries",
-        filters={"parent": ["in", sheets], "parenttype": DIESEL_SHEET, "parentfield": "daily_diesel_entries"},
-        fields=["litres_issued"],
-        limit_page_length=0,
-    )
-    return sum(flt(row["litres_issued"]) for row in rows) if rows else None
+    bcm = row["selected_period_bcm"]
+    return {
+        "litres": row["total_diesel_litres"], "bcm": bcm, "cap": row["diesel_cap"] if bcm else None,
+        "green_limit": limits["green"], "amber_limit": limits["amber"],
+    }
 
 
 def month_outlook(production, period_end, today):
@@ -349,7 +368,7 @@ def get_dashboard_data():
         production_trend=production_trend(settings.site, start, production.get("date")),
         engineering=engineering_metrics(settings.site, start, cutoff),
         safety=safety_metrics(settings.site, start, cutoff),
-        diesel_issued=diesel_issued(settings.site, start, cutoff),
+        diesel=diesel_cap(settings.site, start, cutoff),
         month_outlook=month_outlook(production, end, today),
         machines_down=machines_down(settings.site),
         top_risk=top_risk(settings.site),
