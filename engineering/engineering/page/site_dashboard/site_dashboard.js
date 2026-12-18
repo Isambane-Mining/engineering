@@ -5,7 +5,7 @@
     const refreshMs = 5 * 60 * 1000;
     const dash = "—";
     const fleetGroups = [["Excavators", "excavators"], ["Dozers", "dozers"], ["ADTs", "adts"]];
-    const views = ["Performance overview", "Operations briefing", "Fleet status"];
+    const views = ["Performance overview", "Operations briefing", "Fleet status", "Trends"];
     // Frappe badge theme for each risk level; down time is graded red / amber / green like its indicator.
     const riskTheme = { Critical: "red", High: "amber" };
     const downTone = { red: "bad", yellow: "warn", green: "good" };
@@ -196,10 +196,10 @@
     }
 
     // Columns of daily actual BCM in their grade's colour (lighter when partial), a target tick across each day.
-    function productionTrend(days) {
+    function productionTrend(days, title = "Production trend") {
         const glyph = ["chart-column", "blue"];
         if (!days.length) {
-            return panel("Production trend", empty("No daily production snapshots are available for this period."), { glyph });
+            return panel(title, empty("No daily production snapshots are available for this period."), { glyph });
         }
         const maximum = Math.max(1, ...days.flatMap(({ actual, target }) => [actual ?? 0, target ?? 0]));
         const top = (value) => round(100 - (clamp(value, maximum) / maximum) * 92);
@@ -224,7 +224,7 @@
         });
         const keys = [["target", "Target"], ["good", "≥ target"], ["warn", "≥ 90%"], ["bad", "< 90%"]];
         if (days.some(({ partial }) => partial)) keys.push(["partial", "Partial"]);
-        return panel("Production trend", `<div class="eng-column-chart" aria-hidden="true"><svg>${marks.join("")}</svg></div>
+        return panel(title, `<div class="eng-column-chart" aria-hidden="true"><svg>${marks.join("")}</svg></div>
             <ol class="eng-columns">${labels.join("")}</ol>`, { aside: legend(...keys), glyph });
     }
 
@@ -276,7 +276,7 @@
                 stat("Top breakdown driver", breakdown?.fleet ?? dash, breakdown ? __("{0} h", [number(breakdown.hours)]) : "",
                     "lg", "tint", "bad"),
             ], 3)}
-            <div class="eng-row eng-row--3-2">${productionTrend(data.production_trend ?? [])}${breakdowns(engineering)}</div>
+            <div class="eng-row eng-row--3-2">${productionTrend((data.production_trend ?? []).slice(-7))}${breakdowns(engineering)}</div>
             ${availabilityGaps(target, measured, engineering)}`;
     }
 
@@ -362,8 +362,95 @@
             ${monthOutlook(data.month_outlook)}`;
     }
 
+    // A top of scale for a measure in hours or BCM: the first of 1, 2, 3, 4, 5, 6, 8 or 10 times a power of ten at or
+    // above the maximum, so the half-way line is a round number too.
+    function niceMax(values) {
+        const maximum = Math.max(0, ...values.filter(Number.isFinite));
+        if (!(maximum > 0)) return 0;
+        const power = 10 ** Math.floor(Math.log10(maximum));
+        return [1, 2, 3, 4, 5, 6, 8, 10].map((step) => step * power).find((step) => step >= maximum);
+    }
+
+    // Lines per day on a 0 to max scale. The viewBox stretches to the box and the strokes keep their width.
+    // A missing figure breaks the line; a series marked target is drawn as the dashed target line. Each day has a
+    // hover area whose title lists every series that day.
+    function lineChart(days, series, { max, format, label }) {
+        if (!days.length || !(max > 0)) return empty("No daily figures are available for this period.");
+        const x = (index) => days.length > 1 ? round((index / (days.length - 1)) * 100) : 50;
+        const y = (value) => round(100 - clamp(value / max, 1) * 100);
+        const paths = series.map(({ key, target, values }) => {
+            const runs = [[]];
+            values.forEach((value, index) => Number.isFinite(value)
+                ? runs.at(-1).push(`${x(index)},${y(value)}`) : runs.push([]));
+            const kind = target ? "eng-line-chart__target" : `eng-line eng-tone--${key}`;
+            return runs.filter((run) => run.length).map((run) => `<polyline class="${kind}"
+                points="${run.length > 1 ? run.join(" ") : `${run[0]} ${run[0]}`}" vector-effect="non-scaling-stroke"></polyline>`).join("");
+        });
+        const width = days.length > 1 ? 100 / (days.length - 1) : 100;
+        const hits = days.map((day, index) => {
+            const tip = [date(day), ...series.map(({ label: name, values }) => `${__(name)}: ${format(values[index])}`)].join("\n");
+            return `<rect class="eng-line-chart__hit" x="${round(x(index) - width / 2)}" y="0" width="${round(width)}" height="100">
+                <title>${escape(tip)}</title></rect>`;
+        });
+        const latest = (values) => values.findLast(Number.isFinite);
+        const keys = series.map(({ key, target, label: name, values }) => `<span class="eng-legend__item ${target
+            ? "eng-legend__item--target" : `eng-tone--${key}`}">${t(name)} <strong>${escape(format(latest(values)))}</strong></span>`);
+        return `<div class="eng-line-chart">
+                <ol class="eng-line-chart__axis" aria-hidden="true"><li>${escape(format(max))}</li><li>${escape(format(max / 2))}</li><li>${escape(format(0))}</li></ol>
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${escape(label)}">${paths.join("")}${hits.join("")}</svg>
+                <div class="eng-line-chart__dates"><time>${escape(date(days[0]))}</time><time>${escape(date(days.at(-1)))}</time></div>
+            </div><span class="eng-legend">${keys.join("")}</span>`;
+    }
+
+    // One line per fleet group for a measure of the engine's day rows, on the days any group has a figure.
+    function fleetChart(title, glyph, daily, field, { max, target, format }) {
+        const days = [...new Set(fleetGroups.flatMap(([, key]) => (daily[key] ?? []).map((row) => row.date)))].sort();
+        const series = fleetGroups.filter(([, key]) => daily[key]?.length).map(([name, key]) => {
+            const byDay = new Map(daily[key].map((row) => [row.date, row[field]]));
+            return { key, label: name, values: days.map((day) => byDay.get(day)) };
+        });
+        const measured = series.length;
+        if (Number.isFinite(target)) series.push({ target: true, label: "Target", values: days.map(() => target) });
+        const scale = max ?? niceMax(series.flatMap(({ values }) => values));
+        return panel(title, measured ? lineChart(days, series, { max: scale, format, label: __(title) })
+            : empty("No daily figures are available for this period."), { glyph });
+    }
+
+    // Month to date against the daily targets added up (the last known target carries over a day without one).
+    function monthToDate(days) {
+        const glyph = ["trending-up", "blue"];
+        let total = 0;
+        let daily;
+        const target = days.map((day) => {
+            daily = Number.isFinite(day.target) ? day.target : daily;
+            total += daily ?? 0;
+            return Number.isFinite(daily) ? total : null;
+        });
+        const series = [
+            { key: "info", label: "Month to date", values: days.map((day) => day.to_date) },
+            { target: true, label: "Target to date", values: target },
+        ];
+        const format = (value) => Number.isFinite(value) ? __("{0} BCM", [compact.format(value)]) : dash;
+        return panel("Month to date", lineChart(days.map((day) => day.date), series,
+            { max: niceMax(series.flatMap(({ values }) => values)), format, label: __("Month to date against target") }), { glyph });
+    }
+
+    function trends(data) {
+        const days = data.production_trend ?? [];
+        const engineering = data.engineering ?? {};
+        const daily = engineering.fleet_days ?? {};
+        const hours = (value) => Number.isFinite(value) ? __("{0} h", [number(value)]) : dash;
+        return `${productionTrend(days, "Production per day")}
+            <div class="eng-row eng-row--4">${monthToDate(days)}
+                ${fleetChart("Availability", ["gauge", "violet"], daily, "availability",
+                    { max: 1, target: engineering.availability_target, format: percent })}
+                ${fleetChart("Utilisation", ["gauge", "violet"], daily, "utilisation",
+                    { max: 1, target: engineering.utilisation_target, format: percent })}
+                ${fleetChart("Breakdown hours", ["wrench", "red"], daily, "breakdown_hours", { format: hours })}</div>`;
+    }
+
     // For the bench-free test (tests/test_site_dashboard.cjs).
-    frappe.pages[route].markup = { overview, briefing, fleetStatus };
+    frappe.pages[route].markup = { overview, briefing, fleetStatus, trends };
 
     frappe.pages[route].on_page_load = (wrapper) => {
         const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Site dashboard"), single_column: true });
@@ -455,7 +542,8 @@
             footer.hidden = false;
             content.innerHTML = `<section class="eng-stack" data-slide>${overview(data)}</section>
                 <section class="eng-stack" data-slide hidden>${briefing(data)}</section>
-                <section class="eng-stack" data-slide hidden>${fleetStatus(data)}</section>`;
+                <section class="eng-stack" data-slide hidden>${fleetStatus(data)}</section>
+                <section class="eng-stack" data-slide hidden>${trends(data)}</section>`;
             displayView();
         }
 

@@ -107,6 +107,48 @@ test("diesel cap: L/BCM graded by the tracker's limits, the green limit as the t
 	assert.match(page.markup.overview({ ...data, diesel: null }), /Diesel figures are unavailable/);
 });
 
+test("trends: a line per fleet group with gaps, a dashed target, a hover title per day", () => {
+	const page = loadPage();
+	const engineering = {
+		availability_target: 0.85,
+		utilisation_target: 0.75,
+		fleet_days: {
+			excavators: [
+				{ date: "2026-12-01", availability: 0.9, utilisation: 0.5, breakdown_hours: 10 },
+				{ date: "2026-12-02", availability: null, utilisation: 0.6, breakdown_hours: 30 },
+				{ date: "2026-12-03", availability: 0.8, utilisation: 0.7, breakdown_hours: 0 },
+			],
+			dozers: [{ date: "2026-12-03", availability: 0.6, utilisation: 0.4, breakdown_hours: 12 }],
+		},
+	};
+	const days = [
+		{ date: "2026-12-01", actual: 9000, target: 10000, to_date: 9000 },
+		{ date: "2026-12-02", target: null },
+		{ date: "2026-12-03", actual: 11000, target: 10000, to_date: 20000 },
+	];
+	const html = page.markup.trends({ ...data, production_trend: days, engineering });
+	assert.match(html, /<h3>Production per day<\/h3>/);
+	assert.equal((html.match(/<svg class="eng-column /g) || []).length, 2, "every day of the period, gaps skipped");
+	// Availability: the excavator line breaks on the missing day, so two single points; dozers one point.
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="0,10 0,10"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="100,20 100,20"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--dozers"\s+points="100,40 100,40"/);
+	assert.match(html, /<polyline class="eng-line-chart__target"\s+points="0,15 50,15 100,15"/, "85% target");
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="0,50 50,40 100,30"/, "utilisation unbroken");
+	assert.match(html, /<title>user:2026-12-02\nExcavators: —\nDozers: —\nTarget: 85%<\/title>/);
+	assert.match(html, /eng-legend__item eng-tone--excavators">Excavators <strong>80%<\/strong>/, "latest figure in the key");
+	assert.match(html, /<ol class="eng-line-chart__axis" aria-hidden="true"><li>30 h<\/li><li>15 h<\/li><li>0 h<\/li>/,
+		"hours scale up to a round top");
+	// Month to date against the daily targets added up; the day without a target carries the last one.
+	assert.match(html, /<polyline class="eng-line-chart__target"\s+points="0,66.7 50,33.3 100,0"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--info"\s+points="0,70 0,70"/);
+	assert.match(html, /<li>30K BCM<\/li><li>15K BCM<\/li><li>0 BCM<\/li>/);
+	const week = Array.from({ length: 9 }, (_, index) => ({ date: `2026-12-0${index + 1}`, actual: 1, target: 1 }));
+	assert.equal((page.markup.briefing({ ...data, production_trend: week }).match(/<svg class="eng-column /g) || []).length, 7,
+		"the briefing keeps the last seven days");
+	assert.match(page.markup.trends({ ...data, engineering: {} }), /No daily figures are available/);
+});
+
 test("month bar: to date, forecast behind it and the target tick, keyed by three figures", () => {
 	const production = { ...data.production, month_to_date: 300, month_forecast: 800, month_target: 1000 };
 	const html = loadPage().markup.overview({ ...data, production });

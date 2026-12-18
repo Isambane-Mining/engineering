@@ -3741,7 +3741,7 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-segmented              group of btn btn-xs; mark the active one btn-primary
      .eng-countdown              small label over a value
      .eng-stack                  vertical stack with the board gap
-     .eng-row (--2-1, --3-2)     two-column row, stacks below 880px
+     .eng-row (--2-1, --3-2, --4)   two-column row (--4: four), stacks below 880px
      .eng-panel (--accent)       card; __head holds an .eng-icon, the h3 and __aside (pills, legend)
      .eng-icon (--blue --violet --green --red --amber --gray)   Lucide icon in a tinted square
      .eng-tone--<tone>           sets --eng-tone for what is inside: good, warn, bad, neutral, info,
@@ -3762,6 +3762,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
      .eng-column-chart           <svg> of .eng-column (nested <svg>, --partial lighter) and
                                  __target ticks; label it with an .eng-columns <ol>
      .eng-columns                <ol> of <li> with __value and <time>
+     .eng-line-chart             __axis <ol> (top, middle, 0), an <svg> of .eng-line polylines (colour from
+                                 an .eng-tone class), __target dashed line and __hit day areas, __dates
      .eng-legend                 __item with --target --good --warn --bad --partial
      .eng-rank-list              <ol> of rows: __item (label and value over a bar), or one-line
                                  .eng-line-row: __machine, __measure (bar + value, or pill), note or chips
@@ -4025,6 +4027,10 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
 .eng-row--3-2 {
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.eng-row--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .eng-panel {
@@ -4421,6 +4427,70 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     font-weight: 700;
 }
 
+/* Line chart */
+.eng-line-chart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px;
+}
+
+.eng-line-chart__axis {
+    display: grid;
+    align-content: space-between;
+    margin: -0.4rem 0;
+    padding: 0;
+    color: var(--eng-muted);
+    font-size: 0.69rem;
+    text-align: end;
+    list-style: none;
+}
+
+.eng-line-chart > svg {
+    display: block;
+    width: 100%;
+    height: clamp(95px, 12vw, 190px);
+    overflow: visible;
+    background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--eng-edge) 0 25%);
+    border-bottom: 1px solid var(--eng-edge);
+}
+
+.eng-line {
+    fill: none;
+    stroke: var(--eng-tone);
+    stroke-width: 2px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.eng-line-chart__target {
+    fill: none;
+    stroke: var(--eng-ink);
+    stroke-width: 2px;
+    stroke-dasharray: 5 4;
+}
+
+.eng-line-chart__hit {
+    fill: none;
+    pointer-events: all;
+}
+
+.eng-line-chart__hit:hover {
+    fill: color-mix(in srgb, var(--eng-ink) 8%, transparent);
+}
+
+.eng-line-chart__dates {
+    display: flex;
+    grid-column: 2;
+    justify-content: space-between;
+    padding-top: 4px;
+    color: var(--eng-muted);
+    font-size: 0.69rem;
+}
+
+.eng-legend__item strong {
+    color: var(--eng-ink);
+}
+
 /* Ranked list */
 .eng-rank-list {
     display: grid;
@@ -4567,7 +4637,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
 
     .eng-row,
     .eng-row--2-1,
-    .eng-row--3-2 {
+    .eng-row--3-2,
+    .eng-row--4 {
         grid-template-columns: 1fr;
     }
 
@@ -4600,7 +4671,8 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
         padding-block: 5px;
     }
 
-    .eng-column-chart {
+    .eng-column-chart,
+    .eng-line-chart > svg {
         height: 110px;
     }
 }

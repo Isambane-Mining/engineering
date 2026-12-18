@@ -79,15 +79,14 @@ def production_metrics(site, start, end):
 
 
 def production_trend(site, start, last_snapshot):
-    """Return seven calendar slots ending at the latest available daily snapshot."""
+    """One calendar slot per day from the period start to the latest available daily snapshot."""
     if not last_snapshot:
         return []
     end = getdate(last_snapshot)
-    start = max(start, end - timedelta(days=6))
     rows = frappe.get_list(
         DAILY_SUMMARY,
         filters={"site": site, "report_date": ["between", [start, end]], "source_hour_count": [">", 0]},
-        fields=["report_date", "daily_bcm", "daily_target", "source_data_missing"],
+        fields=["report_date", "daily_bcm", "daily_target", "production_to_date", "source_data_missing"],
         order_by="report_date desc, name desc",
         limit_page_length=0,
     )
@@ -100,7 +99,7 @@ def production_trend(site, start, last_snapshot):
         day = start + timedelta(days=offset)
         row = by_date.get(day, {})
         trend.append({"date": day, "actual": row.get("daily_bcm"), "target": row.get("daily_target"),
-                      "partial": bool(row.get("source_data_missing"))})
+                      "to_date": row.get("production_to_date"), "partial": bool(row.get("source_data_missing"))})
     return trend
 
 
@@ -117,6 +116,24 @@ def top_breakdowns(rows):
     fleets = sorted(hours_by_fleet, key=lambda fleet: (-hours_by_fleet[fleet], fleet))
     return [{"fleet": fleet, "category": category_by_fleet[fleet], "hours": hours_by_fleet[fleet]}
             for fleet in fleets[:5]]
+
+
+def fleet_key(asset_type):
+    """The board's fleet group (excavators, dozers, adts) of an A&U category, or None."""
+    return CATEGORIES.get((asset_type or "").strip().casefold().removesuffix("s").rstrip("'’"))
+
+
+def fleet_days(rows):
+    """Each fleet group's availability, utilisation and breakdown hours per day: the engine's day rows."""
+    days = defaultdict(list)
+    for row in rows:
+        key = fleet_key(row.get("asset_type"))
+        if row.get("indent") == 1 and key and row.get("shift_date"):
+            days[key].append({
+                "date": row["shift_date"], "availability": row.get("availability_percent"),
+                "utilisation": row.get("utilisation_percent"), "breakdown_hours": row.get("breakdown_hours"),
+            })
+    return {key: sorted(values, key=lambda value: str(value["date"])) for key, values in days.items()}
 
 
 def engineering_metrics(site, start, end):
@@ -143,15 +160,16 @@ def engineering_metrics(site, start, end):
     for row in rows:
         if row.get("is_total_row") or row["indent"] != 0:
             continue
-        category = (row.get("asset_type") or "").strip().casefold().removesuffix("s").rstrip("'’")
-        if category in CATEGORIES:
-            metrics[CATEGORIES[category]] = {
+        key = fleet_key(row.get("asset_type"))
+        if key:
+            metrics[key] = {
                 "availability": row.get("availability_percent"),
                 "utilisation": row.get("use_of_availability_percent"),
             }
     metrics["reporting_fleet"] = len(fleets) if fleets else None
     if fleets:
         metrics["top_breakdowns"] = top_breakdowns(rows)
+        metrics["fleet_days"] = fleet_days(rows)
     return metrics
 
 

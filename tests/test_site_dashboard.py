@@ -273,5 +273,26 @@ class LtifrTest(unittest.TestCase):
 		self.assertEqual(dashboard.ltifr({}, {}), {})
 
 
+class FleetDaysTest(unittest.TestCase):
+	def test_day_rows_by_fleet_group_in_date_order(self):
+		rows = [
+			{"indent": 0, "asset_type": "Excavator", "availability_percent": 0.9},
+			{"indent": 1, "asset_type": "ADTs", "shift_date": "2026-12-02", "availability_percent": 0.7,
+			 "utilisation_percent": 0.5, "breakdown_hours": 4},
+			{"indent": 1, "asset_type": "ADT", "shift_date": "2026-12-01", "availability_percent": 0.8,
+			 "utilisation_percent": 0.6, "breakdown_hours": 2},
+			{"indent": 1, "asset_type": "Grader", "shift_date": "2026-12-01", "availability_percent": 0.5},
+			{"indent": 2, "asset_type": "ADT", "shift_date": "2026-12-01", "fleet_number": "TEST-1"},
+		]
+		self.assertEqual(dashboard.fleet_days(rows), {"adts": [
+			{"date": "2026-12-01", "availability": 0.8, "utilisation": 0.6, "breakdown_hours": 2},
+			{"date": "2026-12-02", "availability": 0.7, "utilisation": 0.5, "breakdown_hours": 4},
+		]})
+
+	def test_fleet_key(self):
+		self.assertEqual([dashboard.fleet_key(name) for name in ("Excavators", " dozer", "ADT’s", "Grader", None)],
+						 ["excavators", "dozers", "adts", None, None])
+
+
 if __name__ == "__main__":
 	unittest.main()
