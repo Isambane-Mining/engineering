@@ -38,7 +38,7 @@ class WeeklyIndustryTests(unittest.TestCase):
             site_group="Seriti Sites", asset_ownership="Suppliers Assets",
         )
 
-    def render(self, rows):
+    def render(self, rows, expected_ownership="Supplier Assets"):
         with patch.object(engine, "check_access") as access, \
              patch.object(engine, "permitted_sites", return_value=["Klipfontein"]), \
              patch.object(engine, "execute", return_value=([], rows, None, None, None, True)) as execute, \
@@ -49,7 +49,7 @@ class WeeklyIndustryTests(unittest.TestCase):
         filters = execute.call_args.args[0]
         self.assertEqual(filters["formula"], "Industry Formula")
         self.assertEqual(filters["machine_scope"], "All Machines")
-        self.assertEqual(filters["asset_ownership"], "Supplier Assets")
+        self.assertEqual(filters["asset_ownership"], expected_ownership)
         self.assertEqual(filters["sites"], ["Klipfontein"])
         self.assertEqual([r["site"] for r in result], ["Klipfontein"])
         return result[0]
@@ -75,6 +75,10 @@ class WeeklyIndustryTests(unittest.TestCase):
         self.assertEqual(series["ADTs"][2], {"date": "2026-12-13", "avail": 87.5, "util": 100.0})
         self.assertAlmostEqual(series["All"][2]["avail"], 100 * 20 / 24)
         self.assertEqual(series["All"][2]["util"], 62.5)
+
+    def test_missing_ownership_defaults_to_all_assets(self):
+        self.filters.pop("asset_ownership")
+        self.render([], expected_ownership="All Assets")
 
     def test_no_data_is_not_shown_as_zero(self):
         row = self.render([])

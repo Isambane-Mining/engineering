@@ -8,6 +8,7 @@ frappe.pages["weekly-availability-"].on_page_load = function (wrapper) {
 function render_weekly_availability_dashboard_page(wrapper) {
   const REPORT_NAME = "Weekly Availability and Utilisation Dashboard";
   const STORAGE_KEY = "weekly_availability_dashboard_filters";
+  const DEFAULT_OWNERSHIP = "All Assets";
 
   const UI_CATEGORIES = ["ADTs", "Excavators", "Dozers"];
 
@@ -75,11 +76,11 @@ function render_weekly_availability_dashboard_page(wrapper) {
     label: __("Asset Ownership"),
     fieldname: "asset_ownership",
     options: [
+      DEFAULT_OWNERSHIP,
       "Isambane & Excavo Assets",
-      "Suppliers Assets",
-      "All Assets"
+      "Suppliers Assets"
     ],
-    default: "Isambane & Excavo Assets",
+    default: DEFAULT_OWNERSHIP,
     change: () => {
       save_filters();
       auto_load();
@@ -100,7 +101,7 @@ function render_weekly_availability_dashboard_page(wrapper) {
       site_group: site_group.get_value(),
       from_date: from_date.get_value(),
       to_date: to_date.get_value(),
-      asset_ownership: asset_ownership.get_value()
+      asset_ownership: asset_ownership.get_value() || DEFAULT_OWNERSHIP
     };
   }
 
@@ -362,7 +363,7 @@ function render_weekly_availability_dashboard_page(wrapper) {
   }
 
   function report_url(site, fromDate, toDate) {
-    const ownership = asset_ownership.get_value() || "Isambane & Excavo Assets";
+    const ownership = asset_ownership.get_value() || DEFAULT_OWNERSHIP;
     return "/app/query-report/Availability%20and%20Utilisation%20Engine%20(24)"
       + "?formula=Industry%20Formula&machine_scope=All%20Machines"
       + `&from_date=${encodeURIComponent(fromDate)}`

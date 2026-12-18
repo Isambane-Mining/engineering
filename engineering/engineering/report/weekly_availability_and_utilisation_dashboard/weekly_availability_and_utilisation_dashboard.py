@@ -46,7 +46,7 @@ def execute(filters=None):
         from_date,
         to_date,
         filters.get("asset_ownership")
-        or "Isambane & Excavo Assets",
+        or "All Assets",
     )
 
     data = []
