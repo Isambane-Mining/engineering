@@ -247,6 +247,11 @@
   opacity: 0.9;
 }
 
+/* Industry utilisation target is 75% on the weekly dashboard. */
+.eng-dashboard--weekly-availability .eng-asset-line-inner::after {
+  top: 30px;
+}
+
 .eng-asset-line-grid {
   position: relative;
   z-index: 1;

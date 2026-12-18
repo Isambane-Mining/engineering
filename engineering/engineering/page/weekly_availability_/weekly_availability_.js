@@ -255,15 +255,6 @@ function render_weekly_availability_dashboard_page(wrapper) {
       .replace(/^-+|-+$/g, "");
   }
 
-  function is_sunday(dateValue) {
-    if (!dateValue) {
-      return false;
-    }
-
-    const date = new Date(`${dateValue}T00:00:00`);
-    return date.getDay() === 0;
-  }
-
   function fmt_percent(value) {
     if (value === null || value === undefined || value === "") {
       return "";
@@ -301,11 +292,11 @@ function render_weekly_availability_dashboard_page(wrapper) {
       return "eng-circle--red";
     }
 
-    if (v >= 80) {
+    if (v >= 75) {
       return "eng-circle--green";
     }
 
-    if (v >= 70) {
+    if (v >= 65) {
       return "eng-circle--blue";
     }
 
@@ -313,67 +304,22 @@ function render_weekly_availability_dashboard_page(wrapper) {
   }
 
   function trend_state(seriesMap, metric) {
-    const points = [];
-
-    for (let i = 0; i < 7; i++) {
-      const bucketValues = [];
-      let pointDate = null;
-
-      UI_CATEGORIES.forEach((label) => {
-        let items = seriesMap[label] || [];
-
-        if (items.length < 7) {
-          const padding = Array.from({ length: 7 - items.length }, () => ({
-            date: "",
-            avail: null,
-            util: null
-          }));
-
-          items = padding.concat(items);
-        } else {
-          items = items.slice(-7);
-        }
-
-        pointDate = items[i].date || pointDate;
-
-        const v = items[i][metric];
-
-        if (v !== null && v !== undefined && v !== "") {
-          const numberValue = Number(v);
-
-          if (Number.isFinite(numberValue)) {
-            bucketValues.push(numberValue);
-          }
-        }
-      });
-
-      if (is_sunday(pointDate)) {
-        points.push(null);
-      } else {
-        points.push(
-          bucketValues.length
-            ? bucketValues.reduce((total, value) => total + value, 0) / bucketValues.length
-            : null
-        );
-      }
-    }
-
-    const clean = points.filter((point) => point !== null && point !== undefined);
+    const clean = (seriesMap.All || [])
+      .slice(-7)
+      .map((point) => point[metric])
+      .filter((value) => Number.isFinite(value));
 
     if (clean.length < 2) {
       return "neutral";
     }
 
     const delta = clean[clean.length - 1] - clean[0];
-
     if (delta > 0.0001) {
       return "up";
     }
-
     if (delta < -0.0001) {
       return "down";
     }
-
     return "neutral";
   }
 
@@ -416,12 +362,13 @@ function render_weekly_availability_dashboard_page(wrapper) {
   }
 
   function report_url(site, fromDate, toDate) {
-    const route = "Avail%20and%20Util%20summary";
-
-    return `/app/query-report/${route}`
-      + `?start_date=${encodeURIComponent(fromDate)}`
-      + `&end_date=${encodeURIComponent(toDate)}`
-      + `&location=${encodeURIComponent(site)}`;
+    const ownership = asset_ownership.get_value() || "Isambane & Excavo Assets";
+    return "/app/query-report/Availability%20and%20Utilisation%20Engine%20(24)"
+      + "?formula=Industry%20Formula&machine_scope=All%20Machines"
+      + `&from_date=${encodeURIComponent(fromDate)}`
+      + `&to_date=${encodeURIComponent(toDate)}`
+      + `&sites=${encodeURIComponent(JSON.stringify([site]))}`
+      + `&asset_ownership=${encodeURIComponent(ownership === "Suppliers Assets" ? "Supplier Assets" : ownership)}`;
   }
 
   function normalise_assets(items) {
@@ -693,7 +640,7 @@ function render_weekly_availability_dashboard_page(wrapper) {
       <div class="eng-site eng-site--${escape_html(slugify(site))}">
         <div class="eng-site-heading">
           <div class="eng-site-title">
-            ${escape_html(site)} • ${escape_html(startLabel)} → ${escape_html(endLabel)}
+            ${escape_html(site)} • ${escape_html(startLabel)} → ${escape_html(endLabel)} • Industry Formula
           </div>
 
           ${render_trend_summary(site, fromDate, toDate, seriesMap)}
