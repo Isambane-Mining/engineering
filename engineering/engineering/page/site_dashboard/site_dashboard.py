@@ -149,7 +149,7 @@ def engineering_metrics(site, start, end):
         if category in CATEGORIES:
             metrics[CATEGORIES[category]] = {
                 "availability": row.get("availability_percent"),
-                "utilisation": row.get("utilisation_percent"),
+                "utilisation": row.get("use_of_availability_percent"),
             }
     metrics["reporting_fleet"] = len(fleets) if fleets else None
     if fleets:

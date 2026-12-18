@@ -63,12 +63,14 @@ class DailyAU24Tests(unittest.TestCase):
         assets = [SimpleNamespace(name='ASSET-ADT001', asset_name='ADT001'),
                   SimpleNamespace(name='ASSET-ADT002', asset_name='ADT002')]
         with patch.object(engine, 'check_access') as access, \
-             patch.object(engine, 'read_sources', return_value=(assets, {}, {}, [])), \
+             patch.object(engine, 'read_sources', return_value=(assets, {}, {}, [], {("Koppie", "Day", "weekday"): 8})), \
              patch.object(engine, 'build_rows', return_value=(report_rows, [])), \
              patch.object(dashboard.au_engine, 'get_spare_swing_assets', return_value={'ASSET-ADT002'}):
+            build = engine.build_rows
             rows = dashboard.fetch_grouped_data('Koppie', '2026-07-01', '2026-07-02',
                                                 'Production + Swing/Spare Machines', 'Industry Formula')
         access.assert_called_once()
+        self.assertEqual(build.call_args.args[-1], {("Koppie", "Day", "weekday"): 8})
         self.assertFalse(any(row.get('is_total_row') for row in rows))
         root = next(row for row in report_rows if row.get('indent') == 0 and not row.get('is_total_row'))
         avgs = dashboard.build_summary_averages_from_source_rows(rows)
