@@ -167,6 +167,10 @@ scheduler_events = {
         "15 3 * * *": [
             "engineering.controllers.sharepoint_monthly_frequency.run_current_month_frequency_sync"
         ],
+        # Prepared A&U Engine (24) per site for the Daily A&U Dashboard; the reports run on the long queue.
+        "0 2 * * *": [
+            "engineering.controllers.engine_24_nightly.prepare_engine_24_reports"
+        ],
     },
 }
 
