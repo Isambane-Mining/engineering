@@ -1729,6 +1729,18 @@ def get_adt_dozer_excavator_cards_all_summary_types(location, start_date, end_da
 
 
 
+def month_end_bubble_url(location, start_date, end_date, category, machine_scope, asset_ownership, formula):
+    filters = {
+        "from_date": str(start_date or ""), "to_date": str(end_date or ""),
+        "location": location, "asset_category": category, "machine_scope": machine_scope,
+        "asset_ownership": asset_ownership, "au_target_filter": formula,
+    }
+    return (
+        "/app/query-report/Availability%20and%20Utilisation%20Month%20End%20Report?"
+        + urlencode(filters, quote_via=quote)
+    )
+
+
 def build_dashboard_html(
     location,
     start_date,
@@ -1762,52 +1774,19 @@ def build_dashboard_html(
         "85% A & U",
     )
 
-    month_end_url = (
-        "/app/query-report/"
-        "Availability%20and%20Utilisation%20Month%20End%20Report"
-        f"?from_date={quote(str(start_date or ''))}"
-        f"&to_date={quote(str(end_date or ''))}"
-        f"&start_date={quote(str(start_date or ''))}"
-        f"&end_date={quote(str(end_date or ''))}"
-        f"&location={quote(str(location or ''))}"
-        f"&site={quote(str(location or ''))}"
-        f"&au_target_filter={quote(str(au_target_filter))}"
-        f"&au_percentage_basis={quote(str(au_target_filter))}"
-    )
-
-
-    def build_metric_cards(
-        metric_values,
-        card_machine_scope,
-        card_asset_ownership,
-        card_rows=None,
-    ):
+    def build_metric_cards(metric_values, card_machine_scope, card_asset_ownership):
         cards = []
 
         for category in UI_CATEGORIES:
-            values = (
-                metric_values.get(category)
-                or {}
-            )
-
+            values = metric_values.get(category) or {}
             av = values.get("avail")
             ut = values.get("util")
 
-            category_month_end_url = (
-                f"{month_end_url}"
-                f"&asset_category={quote(str(category))}"
-                f"&machine_scope={quote(str(card_machine_scope))}"
-                f"&asset_ownership={quote(str(card_asset_ownership))}"
+            category_month_end_url = month_end_bubble_url(
+                location, start_date, end_date, category, card_machine_scope,
+                card_asset_ownership, au_target_filter,
             )
-
             card_report_title = "Open Availability and Utilisation Month End Report"
-            if au_target_filter == INDUSTRY_FORMULA:
-                want_spare = card_machine_scope == "Swing/Spare Machines"
-                category_assets = sorted({row["asset_id"] for row in (card_rows or [])
-                                          if get_indent(row) == 3 and get_category(row) == category
-                                          and row.get("asset_id") and bool(row.get("is_spare_swing_unit")) == want_spare})
-                category_month_end_url = industry_report_url(location, start_date, end_date, card_machine_scope, card_asset_ownership, category_assets)
-                card_report_title = "Open Engine (24) for this category" if category_assets else "Open Engine (24) for this machine scope and ownership"
 
             cards.append(f'''
 <div class="isd-metric">
@@ -1865,7 +1844,6 @@ def build_dashboard_html(
             ownership_section.get("production_avgs") or {},
             "Production Machines",
             ownership_scope,
-            ownership_section.get("source_rows"),
         )
 
         metric_bands.append(f'''
@@ -1898,7 +1876,6 @@ def build_dashboard_html(
             ownership_section.get("spare_avgs") or {},
             "Swing/Spare Machines",
             ownership_scope,
-            ownership_section.get("source_rows"),
         )
 
         metric_bands.append(f'''

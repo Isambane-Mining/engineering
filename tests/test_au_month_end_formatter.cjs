@@ -16,7 +16,12 @@ const context = {
 context.window = context;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
     '../engineering/engineering/report/availability_and_utilisation_month_end_report/availability_and_utilisation_month_end_report.js'), 'utf8'), context);
-const formatter = context.frappe.query_reports['Availability and Utilisation Month End Report'].formatter;
+const report = context.frappe.query_reports['Availability and Utilisation Month End Report'];
+const ownership = report.filters.find(field => field.fieldname === 'asset_ownership');
+assert.equal(ownership.default, 'All Assets');
+assert.deepEqual(ownership.options.split('\n').sort(),
+    ['All Assets', 'Isambane & Excavo Assets', 'Suppliers Assets'].sort());
+const formatter = report.formatter;
 for (const field of ['avail_percent', 'util_percent']) {
     for (const value of [null, undefined, '']) {
         const html = formatter(value, 0, { fieldname: field },

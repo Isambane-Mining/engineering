@@ -4,9 +4,11 @@
 import frappe
 from engineering.engineering.machine_exclusions import is_pre_use_au_excluded
 from datetime import timedelta
+from importlib import import_module
 from frappe.utils import flt, get_datetime, getdate, nowdate
 
 _ = frappe._
+INDUSTRY_FORMULA = "Industry Formula"
 
 MONTH_END_CATEGORIES = [
     "ADT",
@@ -2270,7 +2272,7 @@ def _month_end_direct_rows(filters):
             filters,
             "asset_ownership",
         )
-        or "Isambane & Excavo Assets"
+        or "All Assets"
     )
 
     use_true_availability = (
@@ -4097,7 +4099,152 @@ def _month_end_remove_duplicate_is538(rows):
     ]
 
 
+def _month_end_industry_reasons(assets, location, from_date, to_date):
+    """Supplementary text from permission-checked PBMs; never used to calculate hours."""
+    if not assets or not frappe.has_permission("Plant Breakdown or Maintenance", "read"):
+        return {}
+    fleets = {name: asset.asset_name for asset in assets for name in (asset.name, asset.asset_name) if name}
+    start = f"{from_date} 06:00:00"
+    finish = f"{to_date + timedelta(days=1)} 06:00:00"
+    records = frappe.get_list(
+        "Plant Breakdown or Maintenance",
+        filters={
+            "docstatus": ["<", 2], "location": location, "asset_name": ["in", sorted(fleets)],
+            "exclude_from_au": 0, "downtime_type": ["in", ["Breakdown", "Planned Maintenance"]],
+            "breakdown_start_datetime": ["<", finish],
+        },
+        or_filters=[["resolved_datetime", ">=", start], ["resolved_datetime", "is", "not set"]],
+        fields=["name", "asset_name", "failure_classification", "breakdown_reason",
+                "breakdown_start_datetime", "resolved_datetime", "downtime_type"],
+        order_by="breakdown_start_datetime asc, name asc", limit_page_length=0,
+    )
+    reasons = defaultdict(list)
+    for record in records:
+        if not record.breakdown_reason:
+            continue
+        field = "breakdown_reason" if record.downtime_type == "Breakdown" else "planned_maintenance_reason"
+        reasons[(fleets[record.asset_name], field)].append({
+            "date": str(record.breakdown_start_datetime)[:10], "reason": record.breakdown_reason,
+            "failure_classification": record.failure_classification,
+        })
+    return reasons
+
+
+def _month_end_industry_rows(filters):
+    location = _month_end_get_filter_value(filters, "location", "site", "production_site")
+    start = _month_end_get_filter_value(filters, "from_date", "start_date")
+    end = _month_end_get_filter_value(filters, "to_date", "end_date")
+    if not (location and start and end):
+        frappe.throw(_("From Date, To Date and Site are required."))
+    end = min(getdate(end), getdate(nowdate()))
+    selected = filters.get("asset_category")
+    if selected == "All Equipment":
+        selected = None
+    scope = {
+        "Include Swing/Spare": "All Machines",
+        "Production + Swing/Spare Machines": "All Machines",
+        "Production Machines": "Production Machines",
+        "Swing/Spare Machines": "Spare Machines",
+    }.get(filters.get("machine_scope") or "Include Swing/Spare")
+    if not scope:
+        frappe.throw(_("Invalid machine filter."))
+    ownership = filters.get("asset_ownership") or "All Assets"
+    name = "availability_and_utilisation_engine_(24)"
+    engine = import_module(f"engineering.engineering.report.{name}.{name}")
+    engine.check_access()
+    engine_filters = engine.validate_filters({
+        "from_date": start, "to_date": end, "sites": [location], "formula": INDUSTRY_FORMULA,
+        "machine_scope": scope, "asset_ownership": "Supplier Assets" if ownership == "Suppliers Assets" else ownership,
+    })
+    engine_sources = engine.read_sources(engine_filters)
+    assets = engine_sources[0]
+    tree, _warnings = engine.build_rows(engine_filters, *engine_sources)
+    grouped = defaultdict(lambda: defaultdict(list))
+    for row in tree:
+        if not row.get("is_atomic") or row.get("site") != location or not row.get("fleet_number"):
+            continue
+        category = CATEGORY_MAP.get(row.get("asset_type"), row.get("asset_type"))
+        if category and (not selected or category == selected):
+            grouped[category][row["fleet_number"]].append(row)
+
+    spare_ids = engine.sources.get_spare_swing_assets(engine_filters.from_date, engine_filters.to_date, [location])
+    spares = {a.asset_name for a in engine.filter_assets_by_scope(assets, spare_ids, "Spare Machines")}
+    included_fleets = {fleet for group in grouped.values() for fleet in group}
+    reason_assets = [a for a in assets if a.asset_name in included_fleets]
+    reasons = _month_end_industry_reasons(reason_assets, location, engine_filters.from_date, end)
+
+    def display_row(category, source, fleet=""):
+        values = engine.total_row(source, INDUSTRY_FORMULA)
+
+        def percent(key):
+            value = values[key]
+            return None if value is None else value * 100
+
+        return {
+            "asset_category": category, "asset_name": fleet,
+            "required_hrs": values["total_hours"], "work_hrs": values["effective_working_hours"],
+            "available_hrs": values["availability_available"],
+            "available_hrs_above_100": values["use_of_availability_available"],
+            "mechanical_downtime": max(0, values["total_hours"] - values["availability_available"]),
+            "avail_percent": percent("availability_percent"),
+            "util_percent": percent("utilisation_percent"),
+            "use_of_availability_percent": percent("use_of_availability_percent"),
+        }
+
+    result = []
+    for category, by_fleet in sorted(grouped.items()):
+        ordered = sorted(by_fleet, key=lambda fleet: (fleet in spares, fleet))
+        all_rows = [row for fleet in ordered for row in by_fleet[fleet]]
+        result.append(dict(display_row(category, all_rows), summary_scope="overall",
+                           summary_label=f"{category} - Overall Total", is_scope_total=1))
+        if scope == "All Machines":
+            for is_spare, tag, label in (
+                (False, "production", "Production Machines"),
+                (True, "spare", "Swing/Spare Machines"),
+            ):
+                team_rows = [row for fleet in ordered if (fleet in spares) == is_spare for row in by_fleet[fleet]]
+                if team_rows:
+                    result.append(dict(display_row(category, team_rows), summary_scope=tag,
+                                       summary_label=f"{category} - {label}", is_scope_total=1,
+                                       is_spare_scope_total=int(is_spare)))
+        for fleet in ordered:
+            metrics = dict(display_row(category, by_fleet[fleet], fleet), is_spare_swing_unit=int(fleet in spares))
+            for field in ("breakdown_reason", "planned_maintenance_reason"):
+                details = reasons.get((fleet, field), [])
+                metrics[field + "_details"] = details
+                metrics[field] = "\n".join(dict.fromkeys(item["reason"] for item in details))
+            result.append(metrics)
+    return result
+
+
+def _execute_month_end_industry(filters):
+    columns = get_columns()
+    for column in columns:
+        label = {
+            "required_hrs": "Calculation Hours",
+            "available_hrs": "Availability Hours",
+            "available_hrs_above_100": "Use of Availability Hours",
+            "mechanical_downtime": "Breakdown / Maintenance Hours",
+            "util_percent": "Industry Utilisation (%)",
+        }.get(column["fieldname"])
+        if label:
+            column["label"] = _(label)
+            column["width"] = max(column["width"], 155)
+    index = next(i for i, column in enumerate(columns) if column["fieldname"] == "util_percent")
+    columns.insert(index + 1, dict(label=_("Use of Availability (%)"), fieldname="use_of_availability_percent",
+                                   fieldtype="Percent", precision=1, width=175))
+    _month_end_add_planned_reason_column(columns)
+    return (
+        columns, _month_end_industry_rows(filters),
+        _("Industry Utilisation uses scheduled calculation hours. The Daily dashboard’s Util. bubbles show Use of Availability, shown here separately."),
+    )
+
+
 def execute(filters=None):
+    filters = frappe._dict(filters or {})
+    if filters.get("au_target_filter") == INDUSTRY_FORMULA:
+        return _execute_month_end_industry(filters)
+
     result = _month_end_execute_before_is538_dedupe(
         filters
     )
@@ -4823,6 +4970,9 @@ def build_complete_workbook(filters, options=None):
     validate_export_permissions(filters)
 
     workbook, data = build_native_main_workbook(filters)
+    # Legacy supplementary sheets rewrite percentages using the Isambane basis.
+    if (filters or {}).get("au_target_filter") == INDUSTRY_FORMULA:
+        return workbook
 
     return extend_native_workbook(
         workbook, data, filters,
