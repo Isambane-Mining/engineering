@@ -137,6 +137,10 @@ test("severity column becomes an escaped indicator pill", () => {
 	);
 	assert.ok(definition.formatter("x", 0, column, { severity: "<b>" }, plain).includes("&lt;b&gt;"));
 	assert.equal(definition.formatter("3.0 h", 0, { fieldname: "value" }, { severity: "High" }, plain), "3.0 h");
+	const dismissed = { severity: "Critical", dismissed: { by: "Test User", note: "<i>Sensor</i>" } };
+	const pill = definition.formatter("x", 0, column, dismissed, plain);
+	assert.ok(pill.startsWith('<span class="indicator-pill gray" title="Test User: &lt;i&gt;'));
+	assert.ok(pill.endsWith(">Dismissed</span>"));
 });
 
 test("Read from column links to the source records", () => {

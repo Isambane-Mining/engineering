@@ -521,6 +521,8 @@ class RiskLevelTests(unittest.TestCase):
 		self.assertEqual(report.risk_level(rows[:2]), "No data")
 		rows.append(report._row(report.SECTION_IOT, "Engine overheat", "1", "", "", "Critical", ""))
 		self.assertEqual(report.risk_level(rows), "Critical")
+		rows[-1]["dismissed"] = {"by": "Test User", "on": "2026-12-11 08:00:00", "note": "Sensor"}
+		self.assertEqual(report.risk_level(rows), "Medium")
 
 
 class AccessTests(unittest.TestCase):

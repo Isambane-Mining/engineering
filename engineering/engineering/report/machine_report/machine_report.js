@@ -266,6 +266,12 @@
 			if (column.fieldname !== "severity" || !data || !data.severity) {
 				return formatted;
 			}
+			// A dismissed fault doesn't count toward the risk level; who dismissed it and why is in the tooltip.
+			if (data.dismissed) {
+				const escape = frappe.utils.escape_html;
+				const why = [data.dismissed.by, data.dismissed.note].filter(Boolean).join(": ");
+				return `<span class="indicator-pill gray" title="${escape(why)}">${escape(__("Dismissed"))}</span>`;
+			}
 			const colour = PILLS[data.severity] || "gray";
 			const label = frappe.utils.escape_html(String(data.severity));
 			return `<span class="indicator-pill ${colour}">${label}</span>`;

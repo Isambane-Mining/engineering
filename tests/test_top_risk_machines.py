@@ -178,6 +178,13 @@ class SummarizeTests(unittest.TestCase):
 		self.assertEqual((result["critical"], result["high"], result["medium"]), (0, 0, 0))
 		self.assertEqual((result["findings"], result["risk"]), ([], "No data"))
 
+	def test_dismissed_faults_are_no_risk(self):
+		dismissed = row(report.SECTION_IOT, "Critical", "Engine overheat")
+		dismissed["dismissed"] = {"by": "Test User", "on": "2026-12-11 08:00:00", "note": "Sensor"}
+		result = top.summarize([dismissed, row(report.SECTION_CONDITION, "Watch")], {})
+		self.assertEqual((result["critical"], result["iot_critical"], result["medium"]), (0, 0, 1))
+		self.assertEqual((result["findings"], result["risk"]), ([], "Medium"))
+
 
 class FaultTicketTests(unittest.TestCase):
 	def fault_row(self, code, severity, name):

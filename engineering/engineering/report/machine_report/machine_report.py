@@ -1044,11 +1044,13 @@ def oil_rows(samples):
 
 
 def risk_level(rows):
-	"""Worst IoT or Condition finding; Shifts rows don't count."""
+	"""Worst IoT or Condition finding; Shifts rows and dismissed faults don't count."""
 	ranked = [
 		row["severity"]
 		for row in rows
-		if row.get("section") in RISK_SECTIONS and row["severity"] not in ("No data", "Unrated")
+		if row.get("section") in RISK_SECTIONS
+		and row["severity"] not in ("No data", "Unrated")
+		and not row.get("dismissed")
 	]
 	if not ranked:
 		return "No data"
