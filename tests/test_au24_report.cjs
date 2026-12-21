@@ -146,3 +146,32 @@ test('idle spare utilisation shows exclusion tooltip without hiding availability
     assert.ok(!format(.75, 'availability_percent').includes('Idle spare machine-day'));
     assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'));
 });
+
+
+test('only the two Industry utilisation columns are hidden, including on refresh', () => {
+    const { settings } = load();
+    const industry = ['asset', 'availability_percent', 'use_of_availability_available',
+        'use_of_availability_percent', 'utilisation_available', 'utilisation_percent']
+        .map(fieldname => ({ fieldname }));
+    const isambane = industry.filter(column => !column.fieldname.startsWith('use_of_availability'));
+    const report = {
+        columns: industry,
+        get_filter_value: () => 'Industry Formula',
+        get_filter: () => null,
+        page: {
+            page_form: { find: () => ({ length: 0 }) },
+            main: { addClass() {} },
+            set_primary_action() {},
+            add_inner_button() {},
+        },
+        render_datatable() { return this.columns.map(column => column.fieldname); },
+    };
+    settings.onload(report);
+    const expected = ['asset', 'availability_percent', 'use_of_availability_available', 'use_of_availability_percent'];
+    assert.deepEqual(report.render_datatable(), expected);
+    assert.equal(report.columns, industry, 'print/export retain the original column list');
+    assert.deepEqual(report.render_datatable(), expected);
+    report.columns = isambane;
+    assert.deepEqual(report.render_datatable(), isambane.map(column => column.fieldname));
+    assert.equal(report.columns, isambane);
+});

@@ -216,6 +216,27 @@
         sync_formula(report);
     }
 
+    function hide_industry_utilisation_columns(report) {
+        if (report._au24_industry_display || typeof report.render_datatable !== 'function') return;
+        report._au24_industry_display = true;
+        const render = report.render_datatable;
+        const hidden_fields = new Set(['utilisation_available', 'utilisation_percent']);
+        report.render_datatable = function (...args) {
+            const columns = this.columns;
+            if (!columns?.some(column => column.fieldname === 'use_of_availability_percent')) {
+                return render.apply(this, args);
+            }
+            // Prepared reports use the same renderer on refresh. Limit the
+            // column change to rendering, so print/export still see all fields.
+            this.columns = columns.filter(column => !hidden_fields.has(column.fieldname));
+            try {
+                return render.apply(this, args);
+            } finally {
+                this.columns = columns;
+            }
+        };
+    }
+
     function apply_group_styling(datatable) {
         const wrapper = datatable.datatableWrapper || datatable.wrapper;
         const table = wrapper?.querySelector?.('.datatable') || wrapper;
@@ -679,6 +700,7 @@
                 } },
         ],
         onload(report) {
+            hide_industry_utilisation_columns(report);
             report.page.main.addClass('au24-report');
             // Desk reuses the same Query Report wrapper when switching reports.
 
