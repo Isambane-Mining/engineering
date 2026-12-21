@@ -1,4 +1,5 @@
-from engineering.controllers.engineering_legals_rules import apply_no_expiry_overrides, filter_expiry_range, optional_snapshot_fields, skip_no_expiry_section
+from engineering.controllers.engineering_legals_rules import filter_expiry_range, optional_snapshot_fields, skip_no_expiry_section
+from engineering.controllers import engineering_legals_transfers as transfers
 # Copyright (c) 2026, BuFf0k and contributors
 # For license information, please see license.txt
 
@@ -12,25 +13,14 @@ from collections import defaultdict
 from frappe.query_builder import DocType
 from engineering.engineering.report.engineering_legals_report.fetch_second_table import (
     _get_expiry_bucket,
-    _build_combined_status,
 )
 
-
-EXCLUDED_SITES = ("Duplicate Assets",)
 
 NO_EXPIRY_SECTIONS = (
     "Machine Service Records",
     "Service Schedule",
     "Wearcheck",
 )
-
-BUCKETS = [
-    ("overdue", "Overdue", None, -1),     # < 0
-    ("d0_7", "0–7", 0, 7),
-    ("d8_14", "8–14", 8, 14),
-    ("d15_21", "15–21", 15, 21),
-    ("d22_28", "22–28", 22, 28),
-]
 
 
 def _get_asset_site_field():
@@ -44,7 +34,8 @@ def _get_asset_site_field():
 
 
 def _get_asset_site_map(asset_names):
-    asset_names = [a for a in (asset_names or []) if a]
+    # Many legal records can point to the same asset; bind each name once.
+    asset_names = list(dict.fromkeys(a for a in (asset_names or []) if a))
     if not asset_names:
         return {}
 
@@ -93,25 +84,41 @@ def execute(filters=None):
     return _summary_view(as_at, site, section, asset, from_expiry_date, to_expiry_date)
 
 
-def _base_latest_expiry_sql(where_sql: str) -> str:
-    """
-    One "current" legal per Asset+Section+Site = MAX(expiry_date)
-    (Renewals push expiry forward; this is what should drive due/overdue.)
-    """
-    return f"""
-        SELECT
-            el.site,
-            el.sections AS section,
-            el.fleet_number AS asset,
-            MAX(el.expiry_date) AS expiry_date
-        FROM `tabEngineering Legals` el
-        WHERE
-            el.expiry_date IS NOT NULL
-            AND el.sections NOT IN %(no_expiry_sections)s
-            AND el.site NOT IN %(excluded_sites)s
-            {where_sql}
-        GROUP BY el.site, el.sections, el.fleet_number
-    """
+def _active_expiring_documents(as_at, site, section, asset, from_expiry, to_expiry):
+    filters = [["docstatus", "<", 2], ["fleet_number", "is", "set"]]
+    if section:
+        filters.append(["sections", "=", section])
+    if asset:
+        filters.append(["fleet_number", "=", asset])
+    docs = frappe.get_all(
+        "Engineering Legals", filters=filters,
+        fields=[
+            "name", "site", "sections", "fleet_number", "start_date", "creation",
+            "expiry_date", "modified", "vehicle_type", "lifting_type",
+        ] + optional_snapshot_fields(),
+        limit_page_length=0,
+    )
+    locations = _get_asset_site_map([d.get("fleet_number") for d in docs])
+    assets = [frappe._dict(name=name, location=location) for name, location in locations.items()]
+    current = transfers.report_documents(docs, assets, as_at)
+    return [
+        d for d in filter_expiry_range(current, from_expiry, to_expiry)
+        if d.get("expiry_date") and not skip_no_expiry_section(d, NO_EXPIRY_SECTIONS)
+        and (not site or d["responsible_site"] == site)
+    ]
+
+
+_BUCKET_KEYS = {
+    "Overdue": "overdue", "0-7 days": "d0_7", "8-14 days": "d8_14",
+    "15-21 days": "d15_21", "22-28 days": "d22_28",
+    transfers.TRANSFER_REVIEW: "transfer_review",
+}
+
+
+def _document_bucket(doc, as_at):
+    if doc["transfer_review"]:
+        return transfers.TRANSFER_REVIEW
+    return _get_expiry_bucket(doc["expiry_date"], as_at)
 
 
 def _summary_view(as_at, site, section, asset, from_expiry_date=None, to_expiry_date=None):
@@ -122,101 +129,18 @@ def _summary_view(as_at, site, section, asset, from_expiry_date=None, to_expiry_
         {"label": "🟡 8–14", "fieldname": "d8_14", "fieldtype": "Int", "width": 90},
         {"label": "🟩 15–21", "fieldname": "d15_21", "fieldtype": "Int", "width": 95},
         {"label": "🟦 22–28", "fieldname": "d22_28", "fieldtype": "Int", "width": 95},
+        {"label": "Transfer review", "fieldname": "transfer_review", "fieldtype": "Int", "width": 130},
     ]
-
-    filters = [["docstatus", "<", 2]]
-
-    if section:
-        filters.append(["sections", "=", section])
-
-    if asset:
-        filters.append(["fleet_number", "=", asset])
-
-
-    docs = frappe.get_all(
-        "Engineering Legals",
-        filters=filters,
-        fields=[
-            "name",
-            "site",
-            "sections",
-            "fleet_number",
-            "start_date",
-            "creation",
-            "expiry_date",
-            "modified",
-            "attach_paper",
-        ] + optional_snapshot_fields(),
-        order_by="sections asc, fleet_number asc, start_date desc, expiry_date desc, modified desc",
-        limit_page_length=0,
-    )
-
-    asset_site_map = _get_asset_site_map([d.get("fleet_number") for d in docs])
-
-    grouped = {}
-    for d in filter_expiry_range(apply_no_expiry_overrides(docs), from_expiry_date, to_expiry_date):
-        sec = (d.get("sections") or "").strip()
-        fleet = (d.get("fleet_number") or "").strip()
-
-        if skip_no_expiry_section(d, NO_EXPIRY_SECTIONS):
-            continue
-        if not fleet:
-            continue
-
-        current_site = (asset_site_map.get(fleet) or "").strip()
-
-        if current_site in EXCLUDED_SITES:
-            continue
-
-        if site and current_site != site:
-            continue
-
-        key = (sec, fleet)
-        existing = grouped.get(key)
-
-        if not existing:
-            grouped[key] = d
-            continue
-
-        existing_expiry = existing.get("expiry_date")
-        new_expiry = d.get("expiry_date")
-
-        if new_expiry and (not existing_expiry or getdate(new_expiry) > getdate(existing_expiry)):
-            grouped[key] = d
-
-    summary = defaultdict(lambda: {
-        "section": "",
-        "overdue": 0,
-        "d0_7": 0,
-        "d8_14": 0,
-        "d15_21": 0,
-        "d22_28": 0,
-    })
-
-    for (_, _), latest_doc in grouped.items():
-        sec = (latest_doc.get("sections") or "").strip()
-        expiry_date = latest_doc.get("expiry_date")
-
-        if not expiry_date:
-            continue
-
-        bucket = _get_expiry_bucket(expiry_date, as_at)
+    summary = defaultdict(lambda: dict.fromkeys(_BUCKET_KEYS.values(), 0))
+    for doc in _active_expiring_documents(as_at, site, section, asset, from_expiry_date, to_expiry_date):
+        sec = doc["sections"]
         row = summary[sec]
         row["section"] = sec
+        bucket = _BUCKET_KEYS.get(_document_bucket(doc, as_at))
+        if bucket:
+            row[bucket] += 1
 
-        if bucket == "Overdue":
-            row["overdue"] += 1
-        elif bucket == "0-7 days":
-            row["d0_7"] += 1
-        elif bucket == "8-14 days":
-            row["d8_14"] += 1
-        elif bucket == "15-21 days":
-            row["d15_21"] += 1
-        elif bucket == "22-28 days":
-            row["d22_28"] += 1
-
-    data = [summary[k] for k in sorted(summary.keys())]
-    return columns, data, None, None
+    return columns, [summary[sec] for sec in sorted(summary)], None, None
 
 
 def _assets_view(as_at, site, section, asset, bucket, from_expiry_date=None, to_expiry_date=None):
@@ -227,168 +151,22 @@ def _assets_view(as_at, site, section, asset, bucket, from_expiry_date=None, to_
         {"label": "Start Date", "fieldname": "start_date", "fieldtype": "Date", "width": 110},
         {"label": "Expiry Date", "fieldname": "expiry_date", "fieldtype": "Date", "width": 110},
         {"label": "Days Left", "fieldname": "days_left", "fieldtype": "Int", "width": 90},
-        {"label": "Status", "fieldname": "status", "fieldtype": "Data", "width": 180},
+        {"label": "Status", "fieldname": "status", "fieldtype": "Data", "width": 240},
     ]
-
-    filters = [["docstatus", "<", 2]]
-    if section:
-        filters.append(["sections", "=", section])
-    if asset:
-        filters.append(["fleet_number", "=", asset])
-
-
-
-
-    docs = frappe.get_all(
-        "Engineering Legals",
-        filters=filters,
-        fields=[
-            "name",
-            "site",
-            "sections",
-            "fleet_number",
-            "start_date",
-            "creation",
-            "expiry_date",
-            "modified",
-            "attach_paper",
-        ] + optional_snapshot_fields(),
-        order_by="site asc, sections asc, fleet_number asc, start_date desc, expiry_date desc, modified desc",
-        limit_page_length=0,
-    )
-
-    def get_expiry_bucket(expiry_date):
-        if not expiry_date:
-            return ""
-
-        days_left = (getdate(expiry_date) - as_at).days
-
-        if days_left < 0:
-            return "Overdue"
-        if days_left <= 7:
-            return "0-7 days"
-        if days_left <= 14:
-            return "8-14 days"
-        if days_left <= 21:
-            return "15-21 days"
-        if days_left <= 28:
-            return "22-28 days"
-        return ""
-
-    def is_recently_done(previous_expiry_date, latest_start_date):
-        if not previous_expiry_date or not latest_start_date:
-            return False
-
-        previous_expiry_date = getdate(previous_expiry_date)
-        latest_start_date = getdate(latest_start_date)
-
-        window_start = frappe.utils.add_days(previous_expiry_date, -10)
-        window_end = frappe.utils.add_days(previous_expiry_date, 15)
-
-        return window_start <= latest_start_date <= window_end
-
-    def build_combined_status(latest_doc, previous_doc):
-        statuses = []
-
-        prev_expiry = previous_doc.get("expiry_date") if previous_doc else None
-        latest_start = latest_doc.get("start_date")
-        latest_expiry = latest_doc.get("expiry_date")
-
-        is_recent = is_recently_done(prev_expiry, latest_start)
-        expiry_bucket = get_expiry_bucket(latest_expiry)
-
-        if is_recent:
-            statuses.append("Recently done")
-
-        if expiry_bucket and not (is_recent and expiry_bucket == "Overdue"):
-            statuses.append(expiry_bucket)
-
-        return " | ".join(statuses) if statuses else "-"
-
-    def bucket_matches(expiry_bucket_value):
-        if bucket == "overdue":
-            return expiry_bucket_value == "Overdue"
-        if bucket == "d0_7":
-            return expiry_bucket_value == "0-7 days"
-        if bucket == "d8_14":
-            return expiry_bucket_value == "8-14 days"
-        if bucket == "d15_21":
-            return expiry_bucket_value == "15-21 days"
-        if bucket == "d22_28":
-            return expiry_bucket_value == "22-28 days"
-        return False
-
-    asset_site_map = _get_asset_site_map([d.get("fleet_number") for d in docs])
-
-    grouped = defaultdict(list)
-    for d in filter_expiry_range(apply_no_expiry_overrides(docs), from_expiry_date, to_expiry_date):
-        sec = (d.get("sections") or "").strip()
-        fleet = (d.get("fleet_number") or "").strip()
-
-        if skip_no_expiry_section(d, NO_EXPIRY_SECTIONS):
-            continue
-        if not fleet:
-            continue
-
-        current_site = (asset_site_map.get(fleet) or "").strip()
-
-        if current_site in EXCLUDED_SITES:
-            continue
-
-        if site and current_site != site:
-            continue
-
-        key = (
-            current_site,
-            sec,
-            fleet,
-        )
-        grouped[key].append(d)
-
     data = []
-    for (_, sec, fleet), group_docs in grouped.items():
-        latest_doc = None
-
-        for doc in group_docs:
-            doc_expiry = doc.get("expiry_date")
-            if not doc_expiry:
-                continue
-
-            if not latest_doc:
-                latest_doc = doc
-                continue
-
-            latest_expiry = latest_doc.get("expiry_date")
-            if getdate(doc_expiry) > getdate(latest_expiry):
-                latest_doc = doc
-
-        if not latest_doc:
+    for doc in _active_expiring_documents(as_at, site, section, asset, from_expiry_date, to_expiry_date):
+        status = _document_bucket(doc, as_at)
+        if _BUCKET_KEYS.get(status) != bucket:
             continue
-
-        status = get_expiry_bucket(latest_doc.get("expiry_date"))
-
-        expiry_bucket_value = get_expiry_bucket(latest_doc.get("expiry_date"))
-        if not bucket_matches(expiry_bucket_value):
-            continue
-
-        expiry_date = latest_doc.get("expiry_date")
-        days_left = (getdate(expiry_date) - as_at).days if expiry_date else None
-
+        expiry = doc["expiry_date"]
         data.append({
-            "asset": latest_doc.get("fleet_number"),
-            "site": asset_site_map.get(latest_doc.get("fleet_number")) or "",
-            "section": latest_doc.get("sections"),
-            "start_date": latest_doc.get("start_date"),
-            "expiry_date": expiry_date,
-            "days_left": days_left,
-            "status": status,
+            "asset": doc["fleet_number"], "site": doc["responsible_site"], "section": doc["sections"],
+            "start_date": doc.get("start_date"), "expiry_date": expiry,
+            "days_left": None if doc["transfer_review"] else (getdate(expiry) - as_at).days,
+            "status": transfers.status_label(doc, status),
         })
 
-    data.sort(key=lambda x: (
-        x.get("days_left") if x.get("days_left") is not None else 999999,
-        (x.get("section") or "").lower(),
-        (x.get("asset") or "").lower(),
+    data.sort(key=lambda row: (
+        row["days_left"] if row["days_left"] is not None else 999999, row["section"], row["asset"],
     ))
-
-    message = f"Assets view: Bucket={bucket}, As-at={as_at}"
-    return columns, data, message, None
+    return columns, data, f"Assets view: Bucket={bucket}, As-at={as_at}", None
