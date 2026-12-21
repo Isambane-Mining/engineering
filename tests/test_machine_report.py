@@ -313,21 +313,21 @@ class TicketTests(unittest.TestCase):
 		self.assertEqual((row["fault_code"], row["fault_last"]), ("100.1", "2026-12-06 22:00:00"))
 
 	def test_latest_open_ticket_is_attached(self):
-		tickets = [self.ticket("TEST-JC-2"), self.ticket("TEST-JC-1", "Closed", "2026-12-01 10:00:00")]
+		tickets = [self.ticket("TEST-MSR-2"), self.ticket("TEST-MSR-1", "Closed", "2026-12-01 10:00:00")]
 		row = report.attach_tickets(self.fault_row(), tickets)[0]
-		self.assertEqual((row["ticket"], row["ticket_status"]), ("TEST-JC-2", "Open"))
+		self.assertEqual((row["ticket"], row["ticket_status"]), ("TEST-MSR-2", "Open"))
 		self.assertEqual((row["ticket_priority"], row["ticket_assigned_to"]), ("Critical", "Test Artisan"))
-		self.assertEqual(row["ticket_url"], "/app/isambane-opencast-mining-job-card/TEST-JC-2")
+		self.assertEqual(row["ticket_url"], "/app/mechanical-service-report/TEST-MSR-2")
 
 	def test_closed_ticket_counts_until_the_fault_comes_back(self):
 		closed = [
 			{
-				**self.ticket("TEST-JC-1", "Closed", "2026-12-07 08:00:00", action="Topped up"),
+				**self.ticket("TEST-MSR-1", "Closed", "2026-12-07 08:00:00", action="Topped up"),
 				"opened_by": "Test Foreman",
 				"creation": "2026-12-07 06:20:00",
 			}
 		]
-		row = report.attach_tickets(self.fault_row(), closed, {"TEST-JC-1": "Test Supervisor"})[0]
+		row = report.attach_tickets(self.fault_row(), closed, {"TEST-MSR-1": "Test Supervisor"})[0]
 		self.assertEqual((row["ticket_status"], row["ticket_action"]), ("Closed", "Topped up"))
 		self.assertEqual(
 			(
@@ -355,7 +355,7 @@ class TicketTests(unittest.TestCase):
 		}
 		# Dismissed with an open ticket: set aside all the same.
 		row = report.attach_dismissals(
-			report.attach_tickets(self.fault_row(), [self.ticket("TEST-JC-1")]), dismissal
+			report.attach_tickets(self.fault_row(), [self.ticket("TEST-MSR-1")]), dismissal
 		)[0]
 		self.assertEqual(
 			row["dismissed"], {"by": "Test Foreman", "on": "2026-12-07 09:00:00", "note": "Sensor"}
@@ -392,7 +392,7 @@ class TicketTests(unittest.TestCase):
 		)
 
 	def test_tickets_for_other_codes_are_ignored(self):
-		other = self.ticket("TEST-JC-3", code="200.5")
+		other = self.ticket("TEST-MSR-3", code="200.5")
 		self.assertNotIn("ticket", report.attach_tickets(self.fault_row(), [other])[0])
 
 
@@ -466,7 +466,7 @@ class ExecuteTests(unittest.TestCase):
 			"oil_samples": [],
 		}
 		filters = {"asset": "TEST-ADT-01", "from_date": "2026-11-10", "to_date": "2026-12-10"}
-		ticket = {"name": "TEST-JC-1", "fault_code": "100.1", "status": "Open", "end_time": None}
+		ticket = {"name": "TEST-MSR-1", "fault_code": "100.1", "status": "Open", "end_time": None}
 		views = {
 			"TEST-ADT-01": [("Test Foreman", "2026-12-06 21:00:00"), ("Test Foreman", "2026-12-07 06:10:00")]
 		}
@@ -479,7 +479,7 @@ class ExecuteTests(unittest.TestCase):
 		):
 			columns, rows, message, chart, summary = report.execute(filters)
 		fault_row = next(r for r in rows if r.get("fault_code") == "100.1")
-		self.assertEqual(fault_row["ticket"], "TEST-JC-1")
+		self.assertEqual(fault_row["ticket"], "TEST-MSR-1")
 		# Views are read from when the fault appeared; one before it doesn't count.
 		self.assertEqual(str(get_views.call_args.args[1]), "2026-12-06 22:00:00")
 		self.assertEqual(fault_row["seen_by"], [{"by": "Test Foreman", "at": "2026-12-07 06:10:00"}])

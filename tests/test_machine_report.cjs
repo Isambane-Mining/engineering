@@ -210,7 +210,7 @@ const FAULTS = [
 		indicator: "Harsh braking",
 		severity: "High",
 		fault_code: "18032.31",
-		ticket: "TEST-JC-1",
+		ticket: "TEST-MSR-1",
 		ticket_status: "Open",
 		ticket_opened_by: "Test Foreman",
 		ticket_opened_at: "2026-12-09 06:20:00",
@@ -272,7 +272,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /Harsh braking/);
 	assert.match(panel.content, /No ticket/);
 	assert.match(panel.content, /Ticket open/);
-	assert.match(panel.content, /TEST-JC-1 · opened by Test Foreman 2026-12-09 06:20:00/);
+	assert.match(panel.content, /TEST-MSR-1 · opened by Test Foreman 2026-12-09 06:20:00/);
 	// Each card: Dismiss, then Open ticket without a ticket or View ticket with one.
 	assert.match(panel.content, /btn btn-xs btn-default mr-2" data-fault-action="dismiss" data-fault="0">Dismiss</);
 	assert.match(panel.content, /btn btn-xs btn-primary mr-2" data-fault-action="open" data-fault="0">Open ticket</);
@@ -282,14 +282,15 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
 });
 
-test("Open ticket opens a new job card with the machine, site and fault filled in", async () => {
+test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {
 	const { calls, press } = await runReport();
 	press(0, "open");
 	const { doctype, values } = calls.new_doc[0];
-	assert.equal(doctype, "Isambane Opencast Mining Job Card");
+	assert.equal(doctype, "Mechanical Service Report");
 	assert.deepEqual(JSON.parse(JSON.stringify(values)), {
-		asset: "TEST-ADT-01",
 		site: "Test Site",
+		service_date: "2026-12-10",
+		asset: "TEST-ADT-01",
 		fault_code: "100.1",
 		priority: "Critical",
 		service_breakdown: "Breakdown",
@@ -310,7 +311,7 @@ test("Dismiss asks why, saves the dismissal and refreshes, also with an open tic
 	});
 	assert.equal(report.refreshes, 1);
 	press(1, "view");
-	assert.deepEqual(calls.routes, [["Form", "Isambane Opencast Mining Job Card", "TEST-JC-1"]]);
+	assert.deepEqual(calls.routes, [["Form", "Mechanical Service Report", "TEST-MSR-1"]]);
 });
 
 test("no card buttons without permission", async () => {

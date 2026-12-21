@@ -224,7 +224,7 @@ class FaultTicketTests(unittest.TestCase):
 		}
 		result = run(grades)
 		ticket = {
-			"name": "TEST-JC-1",
+			"name": "TEST-MSR-1",
 			"fault_code": "1.1",
 			"artisan_fullname": "Test Artisan",
 			"status": "Open",
@@ -232,7 +232,7 @@ class FaultTicketTests(unittest.TestCase):
 		}
 		top.attach_machine_tickets(result["machines"], {"A1": [ticket]})
 		rows = {r["asset"]: r for r in top.build_rows(result, filters())}
-		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-JC-1")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-MSR-1")
 		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Test Artisan")
 		self.assertNotIn("ticket", rows["A2"]["faults"][0])
 

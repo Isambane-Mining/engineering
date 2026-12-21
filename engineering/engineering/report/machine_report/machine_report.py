@@ -83,9 +83,9 @@ SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
-# A fault ticket is a job card opened from a fault card, so it carries the fault code. It is
-# closed once the job card has an end time.
-TICKET_DOCTYPE = "Isambane Opencast Mining Job Card"
+# A fault ticket is a Mechanical Service Report opened from a fault card, so it carries the fault
+# code. It is closed once the MSR is Closed (it has an end time).
+TICKET_DOCTYPE = "Mechanical Service Report"
 TICKET_SEVERITIES = ("Critical", "High")
 TICKET_FIELDS = [
 	"name",
@@ -95,12 +95,13 @@ TICKET_FIELDS = [
 	"artisan_fullname",
 	"end_time",
 	"description_of_work_done",
+	"status",
 	"owner",
 	"creation",
 ]
 # Dismissing a fault card settles that one fault code: a Machine Risk Settlement with a fault code.
 DISMISSAL_DOCTYPE = "Machine Risk Settlement"
-# Timeline comment the job card adds when it is closed; its author is who closed it.
+# Timeline comment added when a ticket is closed (controllers/fault_tickets.py); its author is who closed it.
 TICKET_CLOSED_COMMENT = "Fault ticket closed"
 
 
@@ -385,7 +386,7 @@ def get_tickets(asset):
 
 
 def fetch_tickets(assets):
-	"""The machines' fault tickets, newest first: Closed once the job card has an end time."""
+	"""The machines' fault tickets, newest first."""
 	if not assets:
 		return []
 	tickets = frappe.get_all(
@@ -396,7 +397,7 @@ def fetch_tickets(assets):
 		limit_page_length=0,
 	)
 	for ticket in tickets:
-		ticket["status"] = "Closed" if ticket["end_time"] else "Open"
+		ticket["status"] = "Closed" if ticket["status"] == "Closed" else "Open"
 		ticket["opened_by"] = get_fullname(ticket["owner"])
 	return tickets
 

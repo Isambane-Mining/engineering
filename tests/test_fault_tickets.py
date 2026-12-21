@@ -152,5 +152,21 @@ class FaultListTests(unittest.TestCase):
 		self.assertIn("https://site.test/trm", none)
 
 
+class TicketCloserTests(unittest.TestCase):
+	def msr(self, status, changed=True, fault_code="1.1"):
+		doc = MagicMock(status=status, fault_code=fault_code)
+		doc.has_value_changed.return_value = changed
+		return doc
+
+	def test_closing_a_fault_msr_records_who_closed_it(self):
+		doc = self.msr("Closed")
+		alerts.record_ticket_closer(doc)
+		doc.add_comment.assert_called_once_with("Info", "Fault ticket closed")
+		# Not closed now, still open, or not opened from a fault card.
+		for doc in (self.msr("Closed", changed=False), self.msr("Open"), self.msr("Closed", fault_code="")):
+			alerts.record_ticket_closer(doc)
+			doc.add_comment.assert_not_called()
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -14,6 +14,7 @@ frappe.ui.form.on("Mechanical Service Report", {
         // Make saved comment history read-only on the form side.
         // Server-side Python still controls the real lock.
         lock_comment_history_grid(frm);
+        render_print_button(frm);
     },
 
     onload(frm) {
@@ -297,4 +298,25 @@ function set_read_only_if_exists(frm, fieldname, value) {
     if (frm.fields_dict[fieldname]) {
         frm.set_df_property(fieldname, "read_only", value);
     }
+}
+
+
+// The big print button above the form, in the site's MSR print format when it has one.
+// A new MSR has to be saved first.
+function render_print_button(frm) {
+    const wrapper = frm.get_field("print_button").$wrapper;
+    if (frm.is_new()) {
+        wrapper.html(`<p class="text-muted">${__("Save the MSR to print it.")}</p>`);
+        return;
+    }
+    const format = frappe.meta.get_print_formats(frm.doctype).includes("Mechanical Service Report")
+        ? "Mechanical Service Report"
+        : "Standard";
+    wrapper.html(
+        `<button type="button" class="btn btn-primary btn-lg btn-block">${frappe.utils.icon("printer", "md")} ${__("Print MSR")}</button>`
+    );
+    wrapper.find("button").on("click", () => {
+        const query = new URLSearchParams({ doctype: frm.doctype, name: frm.doc.name, format, trigger_print: 1 });
+        window.open(`/printview?${query}`, "_blank", "noopener");
+    });
 }

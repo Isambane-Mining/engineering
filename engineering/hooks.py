@@ -189,7 +189,10 @@ doc_events = {
         "on_submit": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
         "on_cancel": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
     },
-    # Fault tickets: the critical fault alert (Risk Notification Recipients).
+    # Fault tickets: who closed a ticket, and the critical fault alert (Risk Notification Recipients).
+    "Mechanical Service Report": {
+        "on_update": "engineering.controllers.fault_tickets.record_ticket_closer",
+    },
     "Bell Equipment Fault Codes": {
         "after_insert": "engineering.controllers.fault_tickets.queue_critical_alert",
     },

@@ -6,6 +6,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "print_button",
   "section_break_seyr",
   "general_information_column",
   "site",
@@ -23,6 +24,8 @@
   "asset_category",
   "last_smr_preuse",
   "current_hours",
+  "fault_code",
+  "priority",
   "breakdown_and_work_section",
   "time_tracking_column",
   "start_time",
@@ -207,9 +210,8 @@
   },
   {
    "fieldname": "job_card_number",
-   "fieldtype": "Link",
-   "label": "Job Card Number",
-   "options": "Isambane Opencast Mining Job Card"
+   "fieldtype": "Data",
+   "label": "Job Card Number"
   },
   {
    "fieldname": "is_this_a_new_job",
@@ -296,12 +298,31 @@
    "label": "Status",
    "options": "Open\nClosed",
    "read_only": 1
+  },
+  {
+   "fieldname": "print_button",
+   "fieldtype": "HTML",
+   "label": "Print"
+  },
+  {
+   "description": "Filled in when the MSR is opened from a fault card in Top Risk Machines or the Machine Report.",
+   "fieldname": "fault_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Fault Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "\nLow\nMedium\nHigh\nCritical"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-08 14:42:23.528066",
+ "modified": "2026-12-21 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Mechanical Service Report",

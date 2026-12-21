@@ -213,7 +213,7 @@ const FAULT_ROWS = [
 		category: "ADT",
 		faults: [
 			{ fault_code: "2.2", indicator: "Harsh braking", severity: "High", detail: "CCU 2.2" },
-			{ fault_code: "1.1", indicator: "Coolant <low>", severity: "Critical", detail: "ECU 1.1", ticket: "TEST-JC-1", ticket_status: "Open" },
+			{ fault_code: "1.1", indicator: "Coolant <low>", severity: "Critical", detail: "ECU 1.1", ticket: "TEST-MSR-1", ticket_status: "Open" },
 			{ fault_code: "7.7", indicator: "Dismissed one", severity: "Critical", detail: "ECU 7.7", dismissed: { by: "Test User" } },
 		],
 	},

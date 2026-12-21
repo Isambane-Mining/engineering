@@ -1,4 +1,4 @@
-"""Fault tickets outside the reports: the fault messages.
+"""Fault tickets outside the reports: who closed a ticket, and the fault messages.
 
 Messages go to the recipients in Risk Notification Recipients, per site. Email only for now:
 WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stays off).
@@ -26,6 +26,13 @@ from engineering.engineering.report.top_risk_machines import top_risk_machines a
 SETTINGS = "Risk Notification Recipients"
 # The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
 SHIFT_LIST_SIZE = 10
+
+
+def record_ticket_closer(doc, method=None):
+	"""Mechanical Service Report on_update: an MSR opened from a fault card is that fault's ticket;
+	when it closes, a comment on its timeline records who closed it."""
+	if doc.fault_code and doc.status == "Closed" and doc.has_value_changed("status"):
+		doc.add_comment("Info", report.TICKET_CLOSED_COMMENT)
 
 
 def queue_critical_alert(doc, method=None):

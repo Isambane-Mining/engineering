@@ -5,15 +5,15 @@
 // gets a card with two actions:
 // - Dismiss: settles that fault code (a Machine Risk Settlement with a note); it leaves the cards
 //   until it comes in again. Open tickets can be dismissed too.
-// - Open ticket: a new job card with the machine, site and fault filled in. Mechanical Service
-//   Reports on the job card record the work; a closed one closes the ticket.
+// - Open ticket: a new Mechanical Service Report with the machine, site and fault filled in; it
+//   closes the ticket once it is Closed (has an end time).
 // A fault has asset, asset_category, site, fault_code, indicator, detail and severity; with a
 // ticket also ticket, ticket_status and ticket_opened_by/_at; when dismissed, dismissed. An
 // unattended fault (High or Critical, not dismissed, not closed) also has seen_by: [{by, at}].
 frappe.provide("engineering");
 
 engineering.fault_tickets = (() => {
-	const DOCTYPE = "Isambane Opencast Mining Job Card";
+	const DOCTYPE = "Mechanical Service Report";
 	const SETTLEMENT = "Machine Risk Settlement";
 	const DISMISS_METHOD = "engineering.engineering.report.machine_report.machine_report.dismiss_fault";
 	// Only these severities get a card.
@@ -113,11 +113,12 @@ engineering.fault_tickets = (() => {
 		</div>`;
 	}
 
-	// A new, unsaved job card with the fault filled in; the rest is captured on the form.
+	// A new, unsaved MSR with the fault filled in; the rest is captured on the form.
 	function open_ticket(fault) {
 		frappe.new_doc(DOCTYPE, {
-			asset: fault.asset,
 			site: fault.site || "",
+			service_date: frappe.datetime.get_today(),
+			asset: fault.asset,
 			fault_code: fault.fault_code,
 			priority: fault.severity,
 			service_breakdown: "Breakdown",
