@@ -120,7 +120,26 @@ class Engine24Tests(unittest.TestCase):
         self.assertAlmostEqual(overdrawn["availability_percent"], -1 / 12)
         self.assertIsNone(overdrawn["use_of_availability_percent"])
 
-    def test_industry_use_availability_denominator_has_working_hours_floor(self):
+    def test_approved_saturday_use_of_availability_uses_configured_hours_only(self):
+        c = importlib.import_module(MODULE)
+        day = c.calculate_shift(working=4, breakdown=2, planned_maintenance=1,
+                                shift_hours=12, use_calculation_hours=9)
+        self.assertEqual(day["total_hours"], 12)
+        self.assertEqual(day["availability_available"], 9)
+        self.assertAlmostEqual(day["availability_percent"], 9 / 12)
+        self.assertEqual(day["use_of_availability_available"], 6)
+        self.assertAlmostEqual(day["use_of_availability_percent"], 4 / 6)
+
+        fully_down = c.calculate_shift(working=1, breakdown=9, shift_hours=12,
+                                       use_calculation_hours=9)
+        self.assertEqual(fully_down["use_of_availability_available"], 0)
+        self.assertIsNone(fully_down["use_of_availability_percent"])
+        self.assertEqual(fully_down["availability_available"], 3)
+        total = c.total_row([day, fully_down])
+        self.assertEqual(total["working_hours"], 5)
+        self.assertAlmostEqual(total["use_of_availability_percent"], 4 / 6)
+
+    def test_industry_use_availability_denominator_does_not_expand_to_working_hours(self):
         c = importlib.import_module(MODULE)
 
         result = c.calculate_shift(
@@ -130,14 +149,14 @@ class Engine24Tests(unittest.TestCase):
         )
 
         self.assertEqual(result["availability_available"], 9)
-        self.assertEqual(result["use_of_availability_available"], 11)
-        self.assertEqual(result["use_of_availability_percent"], 1)
-        self.assertFalse(result["use_of_availability_inconsistent"])
+        self.assertEqual(result["use_of_availability_available"], 9)
+        self.assertAlmostEqual(result["use_of_availability_percent"], 11 / 9)
+        self.assertTrue(result["use_of_availability_inconsistent"])
 
         total = c.total_row([result])
         self.assertEqual(total["availability_available"], 9)
-        self.assertEqual(total["use_of_availability_available"], 11)
-        self.assertEqual(total["use_of_availability_percent"], 1)
+        self.assertEqual(total["use_of_availability_available"], 9)
+        self.assertAlmostEqual(total["use_of_availability_percent"], 11 / 9)
 
     def test_extreme_recorded_hours_are_preserved_but_calculations_are_capped(self):
         c = importlib.import_module(MODULE)
@@ -146,8 +165,8 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(row['effective_working_hours'], 12)
         self.assertEqual(row['availability_available'], 9)
         self.assertEqual(row['availability_percent'], .75)
-        self.assertEqual(row['use_of_availability_available'], 12)
-        self.assertEqual(row['use_of_availability_percent'], 1)
+        self.assertEqual(row['use_of_availability_available'], 9)
+        self.assertAlmostEqual(row['use_of_availability_percent'], 12 / 9)
         self.assertEqual(row['utilisation_percent'], 1)
         self.assertTrue(row['working_hours_anomaly'])
 
@@ -174,8 +193,8 @@ class Engine24Tests(unittest.TestCase):
         total = tree[-1]
         self.assertEqual(total['effective_working_hours'], 30)
         self.assertEqual(total['working_hours'], 30)
-        self.assertEqual(total['use_of_availability_available'], 34)
-        self.assertAlmostEqual(total['use_of_availability_percent'], 30 / 34)
+        self.assertEqual(total['use_of_availability_available'], 31)
+        self.assertAlmostEqual(total['use_of_availability_percent'], 30 / 31)
         self.assertAlmostEqual(total['utilisation_percent'], 30 / 36)
         normal = atoms[-1]
         self.assertEqual(normal['effective_working_hours'], 6)
@@ -211,6 +230,89 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(tree[-1]['effective_working_hours'], 12)
         self.assertTrue(warnings)
 
+    def test_breakdown_columns_follow_the_full_shift_and_machine(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        day = date(2026, 12, 1)
+        asset = frappe._dict(name='DOC-01', asset_name='IS01', location='LAB', asset_category='ADT')
+        f = frappe._dict(from_date=day, to_date=day, formula='Industry Formula')
+        days = {('LAB', str(day)): dict(shift_system='2x12Hour', shift_day_hours=9, shift_night_hours=9)}
+
+        def pbm(site, machine, kind, start, end, reason, classification):
+            return frappe._dict(location=site, asset_name=machine, downtime_type=kind,
+                breakdown_start_datetime=datetime(2026, 12, 1, start),
+                resolved_datetime=datetime(2026, 12, 1, end) if end else None,
+                breakdown_reason=reason, failure_classification=classification)
+
+        records = [
+            pbm('LAB', 'IS01', 'Breakdown', 17, None, 'Hose burst', 'Hydraulic'),
+            pbm('LAB', 'DOC-01', 'Breakdown', 9, 11, 'Oil leak', 'Hydraulic'),
+            pbm('LAB', 'IS01', 'Breakdown', 8, 10, '', 'Electrical'),
+            pbm('LAB', 'IS01', 'Planned Maintenance', 11, 12, 'Servicing', 'Ignore class'),
+            pbm('OTHER', 'IS01', 'Breakdown', 10, 11, 'Wrong site', 'Ignore class'),
+            pbm('LAB', 'IS02', 'Breakdown', 10, 11, 'Wrong machine', 'Ignore class'),
+        ]
+        with patch.object(c, '_', side_effect=lambda text: text), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 2, 6)):
+            tree, _ = c.build_rows(f, [asset], days, {}, records,
+                                   {('LAB', 'Day', 'Weekday'): 10, ('LAB', 'Night', 'Weekday'): 12})
+            filtered = c.build_report_tree([r for r in tree if r.get('is_atomic') and r['shift'] == 'Day'])
+        rows = {r['asset']: r for r in tree if not r.get('is_total_row')}
+        self.assertEqual(rows['Day']['breakdown_reason'], 'Oil leak | Hose burst')
+        self.assertEqual(rows['Day']['breakdown_classification'], 'Electrical | Hydraulic')
+        self.assertEqual(rows['Night']['breakdown_reason'], 'Hose burst')
+        self.assertEqual(rows['Night']['breakdown_classification'], 'Hydraulic')
+        self.assertEqual(rows['IS01']['breakdown_reason'], 'Oil leak | Hose burst')
+        self.assertEqual(rows['IS01']['breakdown_classification'], 'Electrical | Hydraulic')
+        self.assertEqual(next(r for r in filtered if r['asset'] == 'IS01')['breakdown_reason'], 'Oil leak | Hose burst')
+        self.assertEqual(rows['Day']['breakdown_hours'], 4)
+        self.assertEqual(rows['Day']['use_of_availability_available'], 6)
+        self.assertEqual(rows['Night']['breakdown_hours'], 12)
+        self.assertNotIn('breakdown_reason', tree[-1])
+
+    def test_isambane_breakdown_columns_use_a_permission_filtered_query_and_real_shift_overlap(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        day = date(2026, 12, 1)
+        filters = frappe._dict(from_date=day, to_date=day, formula='Isambane Formula',
+            isambane_basis='100% A & U', asset_ownership='All Assets', companies=[])
+        asset = frappe._dict(name='DOC1', asset_name='IS01', location='LAB', asset_category='ADT')
+        days = {('LAB', str(day)): dict(shift_system='3x8hour')}
+        old_rows = [dict(required_hours=8, work_hours=6, breakdown_hours=2,
+            pbm_total_downtime=2, planned_maintenance_hours=0, asset_category='ADT',
+            asset_name='IS01', location='LAB', shift_date=day, shift=shift, indent=3,
+            invalid_pre_use=shift == 'Afternoon')
+            for shift in ('Morning', 'Afternoon')]
+        records = [frappe._dict(location='LAB', asset_name='DOC1', downtime_type='Breakdown',
+            breakdown_start_datetime='2026-12-01 12:00:00', resolved_datetime='2026-12-01 14:00:00',
+            breakdown_reason='Starter failure', failure_classification='Electrical')]
+        with patch.object(c, '_', side_effect=lambda value: value), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 2)), \
+                patch.object(c, 'read_assets', return_value=([asset], days)), \
+                patch.object(c.sources, 'get_data', return_value=old_rows), \
+                patch.object(c.frappe, 'get_list', return_value=records) as query:
+            tree, warnings = c.build_isambane_rows(filters)
+        rows = {r['asset']: r for r in tree if r.get('is_atomic')}
+        self.assertEqual(rows['Morning']['breakdown_reason'], 'Starter failure')
+        self.assertEqual(rows['Morning']['breakdown_classification'], 'Electrical')
+        self.assertFalse(rows['Afternoon'].get('breakdown_reason'))
+        self.assertEqual(rows['Morning']['breakdown_hours'], 2)
+        query.assert_called_once()
+        self.assertEqual(query.call_args.args[0], 'Plant Breakdown or Maintenance')
+        self.assertEqual(query.call_args.kwargs['filters']['downtime_type'], 'Breakdown')
+        self.assertEqual(query.call_args.kwargs['filters']['location'], ['in', ['LAB']])
+        self.assertIn('failure_classification', query.call_args.kwargs['fields'])
+        self.assertEqual(tree[-1]['working_hours'], 6)
+        self.assertTrue(warnings)
+
+    def test_both_formula_column_sets_include_breakdown_descriptions(self):
+        c = importlib.import_module(MODULE)
+        with patch.object(c, '_', side_effect=lambda value: value):
+            for formula in c.FORMULAS:
+                columns = {col['fieldname']: col['label'] for col in c.get_columns(formula)}
+                self.assertEqual(columns['breakdown_reason'], 'Breakdown Reason')
+                self.assertEqual(columns['breakdown_classification'], 'Breakdown Classification')
+
     def test_industry_mpp_and_site_configured_hours(self):
         import frappe
         c = importlib.import_module(MODULE)
@@ -232,10 +334,15 @@ class Engine24Tests(unittest.TestCase):
             tree, warnings = c.build_rows(f, [asset], days, preuse, pbm, configs)
         atoms = {(row['shift_date'], row['shift']): row for row in tree if row.get('is_atomic')}
         self.assertEqual(len(atoms), 4)
-        self.assertEqual(atoms[('2026-12-19', 'Day')]['total_hours'], 9)
-        self.assertEqual(atoms[('2026-12-19', 'Day')]['breakdown_hours'], 1)
-        self.assertEqual(atoms[('2026-12-19', 'Night')]['total_hours'], 8)
-        self.assertEqual(tree[-1]['total_hours'], 41)
+        day = atoms[('2026-12-19', 'Day')]
+        self.assertEqual(day['total_hours'], 12)
+        self.assertEqual(day['breakdown_hours'], 3)
+        self.assertEqual(day['availability_available'], 9)
+        self.assertEqual(day['use_of_availability_available'], 8)
+        self.assertAlmostEqual(day['use_of_availability_percent'], 7 / 8)
+        self.assertEqual(atoms[('2026-12-19', 'Night')]['total_hours'], 12)
+        self.assertEqual(atoms[('2026-12-19', 'Night')]['use_of_availability_available'], 8)
+        self.assertEqual(tree[-1]['total_hours'], 48)
         self.assertEqual(tree[-1]['working_hours'], 7)
         self.assertAlmostEqual(tree[-1]['utilisation_percent'], 7 / 41)
 
@@ -247,7 +354,7 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Koppie', day, 'Day', 12, cfg), 8)
         self.assertEqual(c.industry_shift_hours(dict(shift_day_hours=6), 'Other', day, 'Day', 12, cfg), 12)
 
-    def test_industry_all_machine_idle_spare_days_excluded_only_from_utilisation(self):
+    def test_industry_all_machine_idle_spare_shifts_excluded_from_use_of_availability(self):
         import frappe
         c = importlib.import_module(MODULE)
         f = frappe._dict(from_date=date(2026, 12, 18), to_date=date(2026, 12, 19),
@@ -266,6 +373,10 @@ class Engine24Tests(unittest.TestCase):
         with patch.object(c, '_', side_effect=lambda text: text), \
                 patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 21)):
             tree, warnings = c.build_rows(f, assets, days, preuse, pbm)
+            scopes = {(row["fleet_number"], row["shift_date"]): row["is_spare_swing_unit"]
+                      for row in tree if row.get("indent") == 2}
+            self.assertEqual(scopes, {("IS01", "2026-12-18"): True, ("IS01", "2026-12-19"): True,
+                                      ("IS02", "2026-12-18"): False, ("IS02", "2026-12-19"): False})
             atoms = [row for row in tree if row.get('is_atomic')]
             idle = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-19']
             active = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-18']
@@ -275,19 +386,37 @@ class Engine24Tests(unittest.TestCase):
             self.assertTrue(all(row['utilisation_available'] == 12 for row in active))
             self.assertEqual(tree[-1]['total_hours'], 96)
             self.assertEqual(tree[-1]['availability_available'], 94)
-            self.assertEqual(tree[-1]['use_of_availability_available'], 94)
+            self.assertEqual(tree[-1]['use_of_availability_available'], 60)
+            self.assertAlmostEqual(tree[-1]['use_of_availability_percent'], 13 / 60)
+            self.assertTrue(all(row['use_of_availability_available'] == 0 for row in idle))
+            self.assertTrue(all(row['use_of_availability_percent'] is None for row in idle))
+            day = next(row for row in active if row["shift"] == "Day")
+            night = next(row for row in active if row["shift"] == "Night")
+            self.assertAlmostEqual(day["use_of_availability_percent"], 7 / 12)
+            self.assertIsNone(night["use_of_availability_percent"])
+            self.assertEqual(night["use_of_availability_available"], 0)
+            self.assertTrue(night["use_of_availability_excluded"])
+            self.assertFalse(night.get("utilisation_excluded"))
+            self.assertEqual(night["availability_percent"], 1)
+            self.assertEqual(sum(row['use_of_availability_available'] for row in active), 12)
+            idle_production = [row for row in atoms if row['fleet_number'] == 'IS02' and not row['working_hours']]
+            self.assertTrue(all(row['use_of_availability_percent'] == 0 for row in idle_production))
+            self.assertTrue(all(row['use_of_availability_available'] == 12 for row in idle_production))
             self.assertEqual(tree[-1]['utilisation_available'], 72)
             self.assertAlmostEqual(tree[-1]['utilisation_percent'], 13 / 72)
             self.assertAlmostEqual(tree[-1]['availability_percent'], 94 / 96)
             filtered = c.build_report_tree(idle)
             self.assertEqual(filtered[-1]['total_hours'], 24)
             self.assertIsNone(filtered[-1]['utilisation_percent'])
+            self.assertIsNone(filtered[-1]['use_of_availability_percent'])
+            self.assertEqual(filtered[-1]['availability_available'], 22)
             self.assertTrue(filtered[-1]['utilisation_excluded'])
 
             f.machine_scope = 'Spare Machines'
             spare_tree, _ = c.build_rows(f, assets[:1], days, preuse, pbm)
             self.assertEqual(spare_tree[-1]['utilisation_available'], 48)
             self.assertAlmostEqual(spare_tree[-1]['utilisation_percent'], 7 / 48)
+            self.assertAlmostEqual(spare_tree[-1]['use_of_availability_percent'], 7 / 46)
 
     def test_industry_all_machine_spare_classification_is_site_and_plan_specific(self):
         import frappe
@@ -344,10 +473,12 @@ class Engine24Tests(unittest.TestCase):
                 row = dict(source)
                 engine.apply_au_percentage_basis([row], basis)
                 atom = c.engine_values(row)
-                atom.update(engine_shift=row, asset_type='ADT', fleet_number='IS01',
+                atom.update(engine_shift=dict(row, is_spare_swing_unit=1), asset_type='ADT', fleet_number='IS01',
                             site='LAB', shift_date='2026-12-01', shift=row['shift'], is_atomic=True)
                 atoms.append(atom)
-            total = c.build_report_tree(atoms, 'Isambane Formula', basis)[-1]
+            tree = c.build_report_tree(atoms, 'Isambane Formula', basis)
+            self.assertIs(next(row for row in tree if row["indent"] == 2)["is_spare_swing_unit"], True)
+            total = tree[-1]
             self.assertEqual(total['working_hours'], 18)
             self.assertEqual(total['availability_available'], 22)
             self.assertAlmostEqual(total['availability_percent'], round(22 / 24 * 100 * multiplier, 3) / 100)

@@ -42,7 +42,7 @@ frappe.query_reports["Engineering Legals Report"] = {
       fieldname: "bucket",
       label: "Bucket",
       fieldtype: "Select",
-      options: "\noverdue\nd0_7\nd8_14\nd15_21\nd22_28",
+      options: "\noverdue\nd0_7\nd8_14\nd15_21\nd22_28\ntransfer_review",
       hidden: 1
     }
   ],
@@ -144,7 +144,8 @@ const bucketCols = {
   d0_7:    { bg: "#f6c59f", fg: "#6b3a00" }, // soft orange
   d8_14:   { bg: "#f5e29a", fg: "#5c4a00" }, // soft yellow
   d15_21:  { bg: "#b8d6f6", fg: "#0b5394" }, // NOW blue
-  d22_28:  { bg: "#bfe5c6", fg: "#1f5e2b" }  // NOW green
+  d22_28:  { bg: "#bfe5c6", fg: "#1f5e2b" },
+  transfer_review: { bg: "#e5e7eb", fg: "#374151" }
 };
 
 
@@ -449,15 +450,13 @@ function render_category_summary(report, ctx) {
   ].join("");
 
   const tableRows = (rows || []).map(r => {
-    const recordHref = r.record_url || `/app/engineering-legals/${encodeURIComponent(r.name || "")}`;
+    const recordHref = r.record_url || (r.name ? `/app/engineering-legals/${encodeURIComponent(r.name)}` : "");
     const attachmentHref = (r.attach_paper || "").trim() ? encodeURI(r.attach_paper) : "";
 
     return `
       <tr>
         <td>
-          <a href="${recordHref}" target="_blank" rel="noopener noreferrer">
-            ${esc(r.fleet_number || "")}
-          </a>
+          ${recordHref ? `<a href="${esc(recordHref)}" target="_blank" rel="noopener noreferrer">${esc(r.fleet_number || "")}</a>` : esc(r.fleet_number || "")}
         </td>
         <td>${esc(r.section || "")}</td>
         <td>${esc(r.start_date ? String(r.start_date) : "")}</td>

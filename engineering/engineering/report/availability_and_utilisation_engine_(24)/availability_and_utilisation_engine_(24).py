@@ -147,21 +147,29 @@ def read_assets(f):
     return assets, days
 
 
+def read_pbm(f, assets, include_maintenance=False):
+    # Use get_list so the details are subject to the viewer's PBM permissions.
+    start = datetime.combine(f.from_date, time(6))
+    end = datetime.combine(f.to_date + timedelta(days=1), time(6))
+    downtime_type = ['in', ['Breakdown', 'Planned Maintenance']] if include_maintenance else 'Breakdown'
+    return frappe.get_list('Plant Breakdown or Maintenance', filters={
+        'docstatus': ['<', 2], 'location': ['in', sorted({a.location for a in assets})],
+        'asset_name': ['in', sorted({a.asset_name for a in assets} | {a.name for a in assets})],
+        'exclude_from_au': 0, 'downtime_type': downtime_type,
+        'breakdown_start_datetime': ['<', end]},
+        or_filters=[['resolved_datetime', '>=', start], ['resolved_datetime', 'is', 'not set']],
+        fields=['asset_name', 'location', 'downtime_type', 'breakdown_start_datetime',
+                'resolved_datetime', 'breakdown_reason', 'failure_classification'],
+        limit_page_length=0)
+
+
 def read_sources(f):
     assets, days = read_assets(f)
     if not assets:
         return [], days, {}, [], {}
     sites = sorted({a.location for a in assets})
     preuse = read_preuse(f, sites, assets)
-    start = datetime.combine(f.from_date, time(6))
-    end = datetime.combine(f.to_date + timedelta(days=1), time(6))
-    pbm = frappe.get_list('Plant Breakdown or Maintenance', filters={
-        'docstatus': ['<', 2], 'location': ['in', sites],
-        'asset_name': ['in', sorted({a.asset_name for a in assets} | {a.name for a in assets})],
-        'exclude_from_au': 0, 'downtime_type': ['in', ['Breakdown', 'Planned Maintenance']],
-        'breakdown_start_datetime': ['<', end]},
-        or_filters=[['resolved_datetime', '>=', start], ['resolved_datetime', 'is', 'not set']],
-        fields=['asset_name', 'location', 'downtime_type', 'breakdown_start_datetime', 'resolved_datetime'], limit_page_length=0)
+    pbm = read_pbm(f, assets, include_maintenance=True)
     configurations = frappe.get_all(
         CONFIG, filters={"site": ["in", sites]},
         fields=["site", "shift", "day_type", "industry_calculation_hours"],
@@ -212,20 +220,67 @@ def industry_shift_hours(planning, site, day, shift, duration, configurations):
     return configured or duration
 
 
-def build_rows(f, assets, days, preuse, pbm, configurations=None):
-    """Industry calculations are performed independently per scheduled shift."""
-    configurations = configurations or {}
-    warnings = set()
+def index_pbm(pbm):
     downtime = defaultdict(list)
     clock = now_datetime()
-
     for row in pbm:
         start = get_datetime(row.breakdown_start_datetime)
         end = get_datetime(row.resolved_datetime) if row.resolved_datetime else clock
         if end > start:
             downtime[(row.location, str(row.asset_name).strip())].append(
-                (row.downtime_type, start, end)
+                (row.downtime_type, start, end, row)
             )
+    return downtime
+
+
+def asset_pbm(downtime, asset):
+    intervals = downtime.get((asset.location, asset.asset_name), [])
+    if asset.name != asset.asset_name:
+        intervals = intervals + downtime.get((asset.location, asset.name), [])
+    return intervals
+
+
+def breakdown_notes(intervals, start, end):
+    overlapping = sorted(
+        (first, str(row.get('breakdown_reason') or '').strip(),
+         str(row.get('failure_classification') or '').strip())
+        for kind, first, last, row in intervals
+        if kind == "Breakdown" and first < end and last > start
+    )
+    return list(dict.fromkeys((reason, classification) for _, reason, classification in overlapping
+                              if reason or classification))
+
+
+def show_breakdown_notes(atoms):
+    notes = [pair for atom in atoms for pair in atom.get('breakdown_notes', [])]
+    return {
+        'breakdown_reason': ' | '.join(dict.fromkeys(reason for reason, _ in notes if reason)),
+        'breakdown_classification': ' | '.join(dict.fromkeys(label for _, label in notes if label)),
+    }
+
+
+def shift_downtime_hours(intervals, start, end):
+    breakdown = hours(
+        (
+            (max(first, start) - start).total_seconds() / 3600,
+            (min(last, end) - start).total_seconds() / 3600,
+        )
+        for kind, first, last, _ in intervals
+        if kind == "Breakdown" and first < end and last > start
+    )
+    maintenance = sum(
+        max(0, (min(last, end) - max(first, start)).total_seconds() / 3600)
+        for kind, first, last, _ in intervals
+        if kind == "Planned Maintenance"
+    )
+    return breakdown, maintenance
+
+
+def build_rows(f, assets, days, preuse, pbm, configurations=None):
+    """Industry calculations are performed independently per scheduled shift."""
+    configurations = configurations or {}
+    warnings = set()
+    downtime = index_pbm(pbm)
 
     shift_work = defaultdict(float)
     observed_shifts = defaultdict(set)
@@ -250,9 +305,7 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
             planning = days.get((asset.location, str(day)))
 
             if planning is not None:
-                intervals = list(downtime[(asset.location, asset.asset_name)])
-                if asset.name != asset.asset_name:
-                    intervals.extend(downtime[(asset.location, asset.name)])
+                intervals = asset_pbm(downtime, asset)
 
                 system = planning.get("shift_system") or ""
                 canonical_system = {
@@ -262,8 +315,13 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
 
                 shifts = set(sources.get_shifts(system)) | observed_shifts[key]
 
-                # Collect the actual scheduled rows first: an active spare includes
-                # every scheduled shift of its day, not only the shift it worked.
+                # Spare status comes from this site's plan for this date.
+                machine_scope = f.get("machine_scope", "All Machines")
+                is_spare_swing_unit = machine_scope == "Spare Machines" or (
+                    machine_scope == "All Machines"
+                    and any(str(value).strip() in planning.get("spare_assets", ())
+                            for value in (asset.name, asset.asset_name))
+                )
                 day_rows = []
                 for shift in sorted(shifts):
                     # a moved machine counts at the site it was at when the shift started
@@ -278,62 +336,70 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
                             "Shift timings are unavailable for shift system {2}."
                         ).format(shift, day, system or _("not configured")))
 
-                    shift_hours = industry_shift_hours(
-                        planning, asset.location, day, shift,
-                        (end - start).total_seconds() / 3600, configurations,
+                    shift_hours = (end - start).total_seconds() / 3600
+                    use_hours = industry_shift_hours(
+                        planning, asset.location, day, shift, shift_hours, configurations,
                     )
-                    if not shift_hours:
+                    if not use_hours:
                         continue
-                    # Scope both raw PBM measures to the same calculation window.
-                    end = start + timedelta(hours=shift_hours)
 
-                    working = shift_work[(asset.location, str(day), asset.asset_name, shift)]
-
-                    breakdown = hours(
-                        (
-                            (max(first, start) - start).total_seconds() / 3600,
-                            (min(last, end) - start).total_seconds() / 3600,
-                        )
-                        for kind, first, last in intervals
-                        if kind == "Breakdown" and first < end and last > start
+                    # Availability uses the whole shift; Use of Availability
+                    # still clips downtime to the configured calculation window.
+                    breakdown, maintenance = shift_downtime_hours(intervals, start, end)
+                    use_downtime = (
+                        breakdown + maintenance if use_hours == shift_hours else
+                        sum(shift_downtime_hours(intervals, start, start + timedelta(hours=use_hours)))
                     )
-                    maintenance = sum(
-                        max(0, (min(last, end) - max(first, start)).total_seconds() / 3600)
-                        for kind, first, last in intervals
-                        if kind == "Planned Maintenance"
-                    )
-
                     row = calculate_shift(
-                        working=working,
+                        working=shift_work[(asset.location, str(day), asset.asset_name, shift)],
                         breakdown=breakdown,
                         planned_maintenance=maintenance,
                         shift_hours=shift_hours,
+                        use_calculation_hours=use_hours,
+                        use_downtime_hours=use_downtime,
                     )
+                    working = row["working_hours"]
 
                     row.update(
                         site=asset.location,
+                        is_spare_swing_unit=is_spare_swing_unit,
                         asset_type=asset.asset_category,
                         fleet_number=asset.asset_name,
                         shift_date=str(day),
                         shift=shift,
                         is_atomic=True,
+                        breakdown_notes=breakdown_notes(intervals, start, end),
                     )
 
-                    if row.get("use_of_availability_inconsistent") or row.get("utilisation_inconsistent"):
+                    if row.get("working_hours_anomaly"):
                         warning = _(
                             "{0} / {1} / {2}: recorded Working Hours exceed scheduled Shift Hours. "
                             "Recorded hours are preserved; calculation hours are capped per shift."
                         ).format(asset.location, asset.asset_name, shift)
                         row["performance_warning"] = warning
                         warnings.add(warning)
+                    elif row.get("use_of_availability_inconsistent"):
+                        warning = _(
+                            "{0} / {1} / {2}: Working Hours exceed the hours available for Use of Availability. "
+                            "Check the meter readings, downtime and Industry Calculation Hours."
+                        ).format(asset.location, asset.asset_name, shift)
+                        row["performance_warning"] = warning
+                        warnings.add(warning)
+
+                    if machine_scope == "All Machines" and is_spare_swing_unit and working == 0:
+                        # Scope Use of Availability to each shift; physical availability stays intact.
+                        row["use_of_availability_available"] = 0.0
+                        row["use_of_availability_working_hours"] = 0.0
+                        row["use_of_availability_percent"] = None
+                        row["use_of_availability_excluded"] = True
 
                     day_rows.append(row)
 
-                if (f.get("machine_scope", "All Machines") == "All Machines"
-                        and any(str(value).strip() in planning.get("spare_assets", ())
-                                for value in (asset.name, asset.asset_name))
+                if (machine_scope == "All Machines"
+                        and is_spare_swing_unit
                         and not any(row["working_hours"] > 0 for row in day_rows)):
                     for row in day_rows:
+                        # Keep the separate scheduled-hours measure on its existing day basis.
                         row["utilisation_available"] = 0.0
                         row["utilisation_percent"] = None
                         row["utilisation_excluded"] = True
@@ -355,15 +421,27 @@ def build_isambane_rows(f):
         free_hours=0, production_machines_only=0,
         au_calculation='Isambane A&U Calculation', au_percentage_basis=f.isambane_basis)
     engine_rows = sources.get_data(engine_filters)
-    allowed = {(a.location, a.asset_name) for a in assets}
+    allowed = {(a.location, a.asset_name): a for a in assets}
+    downtime = index_pbm(read_pbm(f, assets))
     atoms = []
     for row in engine_rows:
-        if row.get('indent') == 3 and (row.get('location'), row.get('asset_name')) in allowed:
-            atom = engine_values(row)
-            atom.update(site=row.get('location'), fleet_number=row.get('asset_name'),
-                        asset_type=row.get('asset_category'), shift_date=str(row.get('shift_date')),
-                        shift=row.get('shift'), is_atomic=True, engine_shift=dict(row))
-            atoms.append(atom)
+        if row.get('indent') != 3:
+            continue
+        site = row.get('location')
+        asset = allowed.get((site, row.get('asset_name')))
+        if not asset:
+            continue
+        day, shift = str(row.get('shift_date')), row.get('shift')
+        system = (days.get((site, day), {}).get('shift_system') or '').strip().lower()
+        notes = []
+        if (system, shift) in asset_site_history.SHIFT_STARTS:
+            start, end, _window_site = asset_site_history.shift_window(system, shift, getdate(day), site)
+            notes = breakdown_notes(asset_pbm(downtime, asset), start, end)
+        atom = engine_values(row)
+        atom.update(site=site, fleet_number=row.get('asset_name'),
+                    asset_type=row.get('asset_category'), shift_date=day,
+                    shift=shift, is_atomic=True, engine_shift=dict(row), breakdown_notes=notes)
+        atoms.append(atom)
     warnings = []
     if any(row['engine_shift'].get('invalid_pre_use') for row in atoms):
         warnings.append(_('Original Engine Pre-Use integrity exclusions apply; invalid shifts are excluded from its summaries.'))
@@ -460,6 +538,10 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
             row["asset"] = str(identity.get("shift_date"))
         elif indent == 2:
             row["asset"] = identity.get("fleet_number")
+            scope_source = identity if industry else identity["engine_shift"]
+            if "is_spare_swing_unit" in scope_source:
+                row["is_spare_swing_unit"] = bool(scope_source["is_spare_swing_unit"])
+            row.update(show_breakdown_notes(children))
             if industry:
                 row["shift_details"] = [
                     {"shift": child.get("shift")} for child in children
@@ -467,6 +549,7 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
         else:
             row["asset"] = source.get("shift") or _("Shift not recorded")
             row["shift"] = source.get("shift")
+            row.update(show_breakdown_notes([atom]))
 
         result.append(row)
 
@@ -491,7 +574,7 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
 
 def get_columns(formula='Industry Formula'):
     industry = formula == 'Industry Formula'
-    specifications = [('Asset', 'asset', 'Data', 120),
+    specifications = [('Asset', 'asset', 'Data', 245),
         ('Asset Type', 'asset_type', 'Data', 120), ('Shift Hours (h)' if industry else 'Total Hours (24h)', 'total_hours', 'Float', 135),
         ('Raw Breakdowns (h)' if industry else 'Breakdowns (h)', 'breakdown_hours', 'Float', 135),
         ('Raw Planned Maintenance (h)' if industry else 'Planned Maintenance (h)', 'planned_maintenance_hours', 'Float', 175),
@@ -509,6 +592,10 @@ def get_columns(formula='Industry Formula'):
         specifications += [('Utilisation Available (h)', 'utilisation_available', 'Float', 185),
                            ('Utilisation (%)', 'utilisation_percent', 'Percent', 140)]
     columns = [dict(label=_(label), fieldname=key, fieldtype=kind, width=width, precision=2) for label, key, kind, width in specifications]
+    columns += [
+        dict(label=_('Breakdown Reason'), fieldname='breakdown_reason', fieldtype='Data', width=220),
+        dict(label=_('Breakdown Classification'), fieldname='breakdown_classification', fieldtype='Data', width=190),
+    ]
     if not industry:
         columns[2]['label'] = _('Required Hours (h)')
     return columns
@@ -519,7 +606,7 @@ def execute(filters=None):
     f = validate_filters(filters)
     if f.formula == 'Industry Formula':
         rows, warnings = build_rows(f, *read_sources(f))
-        notes = [_('Industry: exclude zero-planned MPP shifts. Positive MPP shifts use site/shift/day-type Industry Calculation Hours, or normal shift duration if unset. Availability deducts raw breakdown and maintenance within the calculation window from shift start, including startup/fatigue overlaps. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)), calculated per shift before summing. Use of Availability = summed effective Working Hours / summed Use of Availability Available Hours. Utilisation = summed effective Working Hours / summed Utilisation Available Hours. Under All Machines, idle spare machine-days contribute no Utilisation Available Hours; availability and use of availability are unchanged. No startup, fatigue, safety or tramming deduction. Shift rows show recorded Working Hours. Totals sum Working Hours capped at each scheduled shift duration. Warnings appear on affected shifts.')]
+        notes = [_('Industry: exclude zero-planned MPP shifts. Availability uses the full shift less raw breakdowns and planned maintenance. Use of Availability divides working hours by configured Industry Calculation Hours less downtime within that window, falling back to the normal shift duration if unset. Idle spare shifts under All Machines and shifts with no positive denominator do not contribute to Use of Availability. Totals divide summed eligible working hours by summed available-to-use hours.')]
     else:
         rows, warnings = build_isambane_rows(f)
         notes = [_('Isambane: original Engine Required Hours, PBM startup/fatigue exclusions, Pre-Use status/integrity rules and Sunday handling. MAX/MIN formulas run per shift before summing. Safety, Fatigue and Tramming columns are not separate deductions.')]
@@ -658,8 +745,9 @@ INDUSTRY_SHIFT_HOURS = 12.0
 
 
 def calculate_shift(working=0, breakdown=0, planned_maintenance=0,
-                    shift_hours=INDUSTRY_SHIFT_HOURS):
-    """Preserve recorded hours; cap Industry calculation hours per scheduled shift."""
+                    shift_hours=INDUSTRY_SHIFT_HOURS, *, use_calculation_hours=None,
+                    use_downtime_hours=None):
+    """Use separate full-shift and Industry calculation-hour bases."""
     shift_hours = float(shift_hours)
     working = float(working)
     effective_working = min(working, shift_hours)
@@ -667,7 +755,11 @@ def calculate_shift(working=0, breakdown=0, planned_maintenance=0,
     planned_maintenance = float(planned_maintenance)
 
     available = shift_hours - breakdown - planned_maintenance
-    use_available = max(available, effective_working)
+    use_hours = shift_hours if use_calculation_hours is None else float(use_calculation_hours)
+    use_downtime = breakdown + planned_maintenance if use_downtime_hours is None else float(use_downtime_hours)
+    use_available = max(0.0, use_hours - use_downtime)
+    use_working = effective_working if use_available > 0 else 0.0
+    scheduled_working = min(working, use_hours)
 
     result = dict.fromkeys(HOUR_FIELDS, 0.0)
     result.update(
@@ -678,18 +770,18 @@ def calculate_shift(working=0, breakdown=0, planned_maintenance=0,
         effective_working_hours=effective_working,
         working_hours_anomaly=working > shift_hours,
         availability_available=available,
-        utilisation_available=shift_hours,
+        utilisation_available=use_hours,
+        scheduled_utilisation_working_hours=scheduled_working,
         use_of_availability_available=use_available,
+        use_of_availability_working_hours=use_working,
         formula="Industry Formula",
     )
 
     result["availability_percent"] = ratio(available, shift_hours)
-    result["use_of_availability_percent"] = ratio(effective_working, use_available)
-    result["utilisation_percent"] = ratio(effective_working, shift_hours)
+    result["use_of_availability_percent"] = ratio(use_working, use_available)
+    result["utilisation_percent"] = ratio(scheduled_working, use_hours)
 
-    result["use_of_availability_inconsistent"] = (
-        result["working_hours_anomaly"]
-    )
+    result["use_of_availability_inconsistent"] = result["working_hours_anomaly"] or effective_working > use_available + 1e-9
     result["utilisation_inconsistent"] = (
         result["working_hours_anomaly"]
     )
@@ -707,13 +799,22 @@ def total_row(rows, formula='Industry Formula', isambane_basis='100% A & U'):
         result[field] = None if any(v is None for v in values) else sum(values)
     if formula == 'Industry Formula':
         result['working_hours'] = result['effective_working_hours']
+        result['use_of_availability_excluded'] = bool(rows) and all(
+            row.get('use_of_availability_excluded') for row in rows
+        )
         result['utilisation_excluded'] = bool(rows) and all(
             row.get('utilisation_excluded') for row in rows
         )
     result['availability_percent'] = ratio(result['availability_available'], result['total_hours'])
     result['utilisation_percent'] = ratio(result['working_hours'], result['utilisation_available'])
     if formula == 'Industry Formula':
-        result['use_of_availability_percent'] = ratio(result['effective_working_hours'], result['use_of_availability_available'])
+        # Older prepared rows have neither of these dedicated numerators.
+        use_working = sum(row.get('use_of_availability_working_hours', row.get('effective_working_hours') or 0) for row in rows)
+        scheduled_working = sum(row.get('scheduled_utilisation_working_hours', row.get('effective_working_hours') or 0) for row in rows)
+        result['use_of_availability_working_hours'] = use_working
+        result['scheduled_utilisation_working_hours'] = scheduled_working
+        result['use_of_availability_percent'] = ratio(use_working, result['use_of_availability_available'])
+        result['utilisation_percent'] = ratio(scheduled_working, result['utilisation_available'])
     else:
         percentages = dict(availability_percentage=None if result['availability_percent'] is None else result['availability_percent'] * 100,
                            utilisation_percentage=None if result['utilisation_percent'] is None else result['utilisation_percent'] * 100)

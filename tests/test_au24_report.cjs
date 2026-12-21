@@ -28,14 +28,16 @@ function load() {
     return { state, settings: context.frappe.query_reports['Availability and Utilisation Engine (24)'] };
 }
 
-test('current filters, Isambane default, explicit Run Report, no summaries', () => {
+test('current filters, Industry and all-assets defaults, explicit Run Report, no summaries', () => {
     const { settings, state } = load();
     assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Exclude Machines', 'Company', 'Asset Ownership', 'Machine Filter', 'Formula', 'Isambane Calculation Basis']);
     const excluded = settings.filters.find(f => f.fieldname === 'exclude_assets');
     assert.equal(excluded.fieldtype, 'MultiSelectList');
     assert.equal(excluded.options, 'Asset');
     assert.equal(excluded.default, undefined);
-    assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Isambane Formula');
+    assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Industry Formula');
+    assert.equal(settings.filters.find(f => f.fieldname === 'asset_ownership').default, 'All Assets');
+    assert.equal(settings.filters.find(f => f.fieldname === 'machine_scope').default, 'All Machines');
     const buttons = [];
     let runs = 0;
     const report = { get_filter_value: () => 'Isambane Formula', get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action: (label, fn) => buttons.push({ label, fn }), add_inner_button: (label, fn) => buttons.push({ label, fn }) }, refresh: () => runs++ };
@@ -144,5 +146,66 @@ test('idle spare utilisation shows exclusion tooltip without hiding availability
     assert.ok(format(null, 'utilisation_percent').includes('Idle spare machine-day'));
     assert.ok(format(0, 'utilisation_available').includes('Idle spare machine-day'));
     assert.ok(!format(.75, 'availability_percent').includes('Idle spare machine-day'));
-    assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'));
+    const night = { formula: 'Industry Formula', is_atomic: true, use_of_availability_excluded: true };
+    const formatNight = (value, fieldname) => settings.formatter(value, null, {fieldname}, night, String);
+    const excludedUse = formatNight(null, 'use_of_availability_percent');
+    assert.match(excludedUse, /Idle spare shift/);
+    assert.match(excludedUse, /—/);
+    assert.match(formatNight(0, 'use_of_availability_available'), /Idle spare shift/);
+    assert.doesNotMatch(formatNight(1, 'availability_percent'), /Idle spare shift/);
+    assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'), 'older prepared values keep their original meaning');
+});
+
+
+test('only the two Industry utilisation columns are hidden, including on refresh', () => {
+    const { settings } = load();
+    const industry = ['asset', 'availability_percent', 'use_of_availability_available',
+        'use_of_availability_percent', 'utilisation_available', 'utilisation_percent']
+        .map(fieldname => ({ fieldname }));
+    const isambane = industry.filter(column => !column.fieldname.startsWith('use_of_availability'));
+    const report = {
+        columns: industry,
+        get_filter_value: () => 'Industry Formula',
+        get_filter: () => null,
+        page: {
+            page_form: { find: () => ({ length: 0 }) },
+            main: { addClass() {} },
+            set_primary_action() {},
+            add_inner_button() {},
+        },
+        render_datatable() { return this.columns.map(column => column.fieldname); },
+    };
+    settings.onload(report);
+    const expected = ['asset', 'availability_percent', 'use_of_availability_available', 'use_of_availability_percent'];
+    assert.deepEqual(report.render_datatable(), expected);
+    assert.equal(report.columns, industry, 'print/export retain the original column list');
+    assert.deepEqual(report.render_datatable(), expected);
+    report.columns = isambane;
+    assert.deepEqual(report.render_datatable(), isambane.map(column => column.fieldname));
+    assert.equal(report.columns, isambane);
+});
+
+test('breakdown text displays safely with a hover title and leaves empty summaries blank', () => {
+    const { settings } = load();
+    for (const fieldname of ['breakdown_reason', 'breakdown_classification']) {
+        const value = '<strong>Hydraulic "line"</strong>';
+        const column = { fieldname };
+        const html = settings.formatter(value, null, column, { indent: 2 }, String);
+        assert.match(html, /title="&lt;strong&gt;Hydraulic &quot;line&quot;&lt;\/strong&gt;"/);
+        assert.ok(!html.includes('<strong>Hydraulic'));
+        assert.equal(settings.formatter(undefined, null, column, { indent: 0, is_total_row: true }, String), '');
+    }
+});
+
+test('machine labels distinguish Production blue and Swing/Spare purple without colouring metrics', () => {
+    const { settings } = load();
+    const render = (field, indent, spare) => settings.formatter('EX01', 0,
+        { fieldname: field }, { indent, is_spare_swing_unit: spare }, String);
+    assert.match(render('asset', 2, true), /#e6d6ff/);
+    assert.match(render('asset', 2, true), /Swing\/Spare/);
+    assert.match(render('asset', 2, false), /#dbeafe/);
+    assert.match(render('asset', 2, false), /Production/);
+    assert.doesNotMatch(render('asset', 2, undefined), /au24-machine-scope/);
+    assert.doesNotMatch(render('asset', 3, true), /au24-machine-scope/);
+    assert.doesNotMatch(render('working_hours', 2, true), /au24-machine-scope/);
 });
