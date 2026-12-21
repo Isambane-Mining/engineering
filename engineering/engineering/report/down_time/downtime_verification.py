@@ -253,6 +253,72 @@ def get_downtime_verification_summary(
     }
 
 
+def _classification_edit_record(report_date, site, shift, department, breakdown_name, *, for_update=False):
+    date, site, shift, _report_shift = get_scope(report_date, site, shift)
+    check_verification_permission(department, site)
+    if breakdown_name not in get_required_records(date, site, shift):
+        frappe.throw(_("This breakdown is not part of the selected verification period."), frappe.PermissionError)
+
+    doc = frappe.get_doc("Plant Breakdown or Maintenance", breakdown_name, for_update=for_update)
+    doc.check_permission("write")
+    if doc.location != site:
+        frappe.throw(_("This breakdown is not part of the selected site."), frappe.PermissionError)
+    if doc.downtime_type != "Breakdown":
+        frappe.throw(_("Failure Classification only applies to Breakdown records."))
+    if doc.docstatus != 0:
+        frappe.throw(_("Open the original document to review this record; it cannot be edited here."))
+    return doc
+
+
+def _has_finalised_classification_audit(doc):
+    audit_id = doc.ai_classification_audit
+    return bool(audit_id and frappe.db.get_value(
+        "PBM AI Classification Audit", audit_id, "audit_status"
+    ) == "Finalised")
+
+
+@frappe.whitelist(methods=["GET"])
+def get_breakdown_classification_edit(report_date, site, shift, department, breakdown_name):
+    doc = _classification_edit_record(report_date, site, shift, department, breakdown_name)
+    return {
+        "classification": doc.failure_classification,
+        "modified": str(doc.modified),
+        "requires_reason": _has_finalised_classification_audit(doc),
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def update_breakdown_classification(
+    report_date, site, shift, department, breakdown_name, classification, expected_modified, correction_reason=None
+):
+    doc = _classification_edit_record(
+        report_date, site, shift, department, breakdown_name, for_update=True
+    )
+    if str(doc.modified) != expected_modified:
+        frappe.throw(_("This breakdown changed while you were editing. Reopen the classification picker."),
+                     frappe.TimestampMismatchError)
+
+    classification = (classification or "").strip()
+    if classification == doc.failure_classification:
+        return {"classification": doc.failure_classification}
+    if not classification or not frappe.get_list(
+        "Breakdown Failure Classification", filters={"name": classification}, pluck="name", limit_page_length=1
+    ):
+        frappe.throw(_("Select an available Failure Classification."))
+
+    if _has_finalised_classification_audit(doc):
+        reason = (correction_reason or "").strip()
+        if not reason or reason == (doc.ai_classification_correction_reason or "").strip():
+            frappe.throw(_("Provide a new Classification Correction Reason for this change."))
+        doc.ai_classification_correction_reason = reason
+
+    doc.failure_classification = classification
+    # The standard save runs the source document's permission checks and
+    # appends an audited correction without changing verification decisions.
+    doc.save()
+    return {"classification": doc.failure_classification}
+
+
 @frappe.whitelist(methods=["POST"])
 def submit_downtime_verifications(
     report_date,

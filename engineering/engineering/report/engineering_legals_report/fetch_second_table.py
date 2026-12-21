@@ -1,4 +1,5 @@
-from engineering.controllers.engineering_legals_rules import apply_no_expiry_overrides, filter_expiry_range, optional_snapshot_fields
+from engineering.controllers.engineering_legals_rules import filter_expiry_range, optional_snapshot_fields
+from engineering.controllers import engineering_legals_transfers as transfers
 import csv
 import io
 import os
@@ -7,8 +8,6 @@ import zipfile
 
 import frappe
 from frappe.utils import getdate, add_days, today, now_datetime
-from frappe.query_builder import DocType
-from frappe.query_builder.functions import Count
 EXCLUDED_SITES = ("Duplicate Assets",)
 from collections import defaultdict
 from urllib.parse import quote
@@ -26,39 +25,6 @@ def _get_asset_site_field():
             return fn
 
     return None
-
-
-def _get_asset_site_map(asset_names):
-    asset_names = [a for a in (asset_names or []) if a]
-    if not asset_names:
-        return {}
-
-    site_field = _get_asset_site_field()
-    if not site_field:
-        return {}
-
-    Asset = DocType("Asset")
-
-    rows = (
-        frappe.qb.from_(Asset)
-        .select(
-            Asset.name,
-            getattr(Asset, site_field).as_("current_site"),
-        )
-        .where(Asset.name.isin(asset_names))
-    ).run(as_dict=True)
-
-    return {
-        (r.get("name") or "").strip(): (r.get("current_site") or "").strip()
-        for r in rows
-    }
-
-
-
-
-
-
-
 
 
 @frappe.whitelist()
@@ -98,8 +64,6 @@ def get_asset_category_counts(site=None):
     if not meta.has_field("asset_category"):
         return []
 
-    Asset = DocType("Asset")
-
     included = (
         "LDV",
         "ADT",
@@ -116,32 +80,20 @@ def get_asset_category_counts(site=None):
         "Water pump",
     )
 
-    q = (
-        frappe.qb.from_(Asset)
-        .select(
-            Asset.asset_category.as_("category"),
-            Count(Asset.name).as_("count"),
-        )
-        .where(Asset.docstatus == 1)                 # only submitted
-        .where(Asset.asset_category.isin(included))  # include only these categories
-        .groupby(Asset.asset_category)
-        .orderby(Count(Asset.name), order=frappe.qb.desc)
+    rows = frappe.get_all(
+        "Asset", filters={"docstatus": 1, "asset_category": ["in", included]},
+        fields=["name", "asset_category", site_field or "name"], limit_page_length=0,
     )
-
-    if site_field:
-        q = q.where(getattr(Asset, site_field).notin(EXCLUDED_SITES))
-
-    if site and site_field:
-        q = q.where(getattr(Asset, site_field) == site)
-
-    rows = q.run(as_dict=True)
-
-    out = []
-    for r in rows:
-        if r.get("category"):
-            out.append({"category": r["category"], "count": int(r.get("count") or 0)})
-
-    return out
+    assets = [frappe._dict(name=r.name, location=r.get(site_field)) for r in rows]
+    now = now_datetime()
+    histories = transfers.load_histories(assets, now.date())
+    counts = defaultdict(int)
+    for row in rows:
+        owner = transfers.responsible_site(histories.get(row.name), now)
+        if owner and owner not in EXCLUDED_SITES and (not site or owner == site):
+            counts[row.asset_category] += 1
+    return [{"category": category, "count": count} for category, count in
+            sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
 
 
 
@@ -233,7 +185,7 @@ def _get_service_msr_rows(site=None, asset=None, asset_category=None):
             "service_date",
             "service_interval",
             "current_hours",
-            "plant_man_name",
+            "plant_man_forman_name",
             "artisan_fullname",
             "description_of_work_done",
             "attach",
@@ -258,7 +210,7 @@ def _get_service_msr_rows(site=None, asset=None, asset_category=None):
             "record_url": f"/app/mechanical-service-report/{quote(r.get('name') or '')}",
             "service_interval": r.get("service_interval"),
             "current_hours": r.get("current_hours"),
-            "plant_man_name": r.get("plant_man_name"),
+            "plant_man_name": r.get("plant_man_forman_name"),
             "artisan_fullname": r.get("artisan_fullname"),
             "description_of_work_done": r.get("description_of_work_done"),
         })
@@ -277,17 +229,12 @@ def get_category_summary(site=None, asset_category=None, section=None, from_expi
         "docstatus": 1,
         "asset_category": asset_category,
     }
-    if site_field:
-        asset_filters[site_field] = ["not in", EXCLUDED_SITES]
-    if site and site_field:
-        asset_filters[site_field] = site
-
-    fleet_numbers = frappe.get_all(
-        "Asset",
-        filters=asset_filters,
-        pluck="name",
+    asset_records = frappe.get_all(
+        "Asset", filters=asset_filters, fields=list(dict.fromkeys(["name", site_field or "name"])),
         limit_page_length=0,
     )
+    assets = [frappe._dict(name=row.name, location=row.get(site_field)) for row in asset_records]
+    fleet_numbers = [row.name for row in assets]
 
     out = []
     as_at = getdate(today())
@@ -317,45 +264,41 @@ def get_category_summary(site=None, asset_category=None, section=None, from_expi
                 "expiry_date",
                 "modified",
                 "attach_paper",
+                "vehicle_type",
+                "lifting_type",
             ] + snapshot_fields,
             order_by="fleet_number asc, sections asc, start_date desc, expiry_date desc, modified desc",
             limit_page_length=0,
         )
 
-        asset_site_map = _get_asset_site_map(fleet_numbers)
-
-        grouped = defaultdict(list)
-        for d in filter_expiry_range(apply_no_expiry_overrides(docs), from_expiry_date, to_expiry_date):
-            fleet = (d.get("fleet_number") or "").strip()
-            sec = (d.get("sections") or "").strip()
-            current_site = (asset_site_map.get(fleet) or "").strip()
-
-            if not fleet:
-                continue
-            if current_site in EXCLUDED_SITES:
-                continue
+        current = transfers.report_documents(docs, assets, as_at)
+        for latest_doc in filter_expiry_range(current, from_expiry_date, to_expiry_date):
+            current_site = latest_doc["responsible_site"]
             if site and current_site != site:
                 continue
-
-            key = (current_site, fleet, sec)
-            grouped[key].append(d)
-
-        for key, group_docs in grouped.items():
-            current_site, fleet, sec = key
-            latest_doc = group_docs[0]
-            previous_doc = group_docs[1] if len(group_docs) > 1 else None
-
+            # The receiving site gets the countdown, not a second copy of the paper.
+            origin_record = latest_doc.get("site") == current_site
+            if latest_doc["carried_from"]:
+                days = (getdate(latest_doc["expiry_date"]) - as_at).days
+                base_status = (
+                    f"{days} day{'s' if days != 1 else ''} left" if days >= 0
+                    else f"Overdue by {-days} day{'s' if days != -1 else ''}"
+                )
+            elif latest_doc["transfer_review"]:
+                base_status = ""
+            else:
+                base_status = _build_combined_status(latest_doc, latest_doc["previous_document"], as_at)
             out.append({
-                "name": latest_doc.get("name"),
+                "name": latest_doc.get("name") if origin_record else None,
                 "site": current_site,
-                "section": sec,
-                "fleet_number": fleet,
+                "section": latest_doc["sections"],
+                "fleet_number": latest_doc["fleet_number"],
                 "start_date": latest_doc.get("start_date"),
                 "expiry_date": latest_doc.get("expiry_date"),
-                "modified": latest_doc.get("modified"),
-                "attach_paper": latest_doc.get("attach_paper"),
-                "record_url": f"/app/engineering-legals/{quote(latest_doc.get('name') or '')}",
-                "status": _build_combined_status(latest_doc, previous_doc, as_at),
+                "modified": latest_doc.get("modified") if origin_record else None,
+                "attach_paper": latest_doc.get("attach_paper") if origin_record else None,
+                "record_url": f"/app/engineering-legals/{quote(latest_doc.get('name') or '')}" if origin_record else None,
+                "status": transfers.status_label(latest_doc, base_status),
             })
 
     if not section or section == "Machine Service Records":
@@ -407,7 +350,7 @@ def get_recent_submitted_legals(site=None, asset=None, days=10, as_at_date=None)
     cutoff = add_days(base, -int(days or 10))
     """
     Returns last N days submitted Engineering Legals (docstatus=1),
-    filtered by the Asset current site.
+    filtered by the site on the original record.
     """
 
     filters = {
@@ -420,17 +363,15 @@ def get_recent_submitted_legals(site=None, asset=None, days=10, as_at_date=None)
     rows = frappe.get_all(
         "Engineering Legals",
         filters=filters,
-        fields=["name", "fleet_number", "modified"],
+        fields=["name", "site", "fleet_number", "modified"],
         order_by="modified desc",
         limit_page_length=200,
     )
 
-    asset_site_map = _get_asset_site_map([r.get("fleet_number") for r in rows])
-
     out = []
     for r in rows:
         fleet = (r.get("fleet_number") or "").strip()
-        current_site = (asset_site_map.get(fleet) or "").strip()
+        current_site = (r.get("site") or "").strip()
 
         if not fleet:
             continue
@@ -490,11 +431,9 @@ def get_doc_history_tree_meta(site=None, section=None, asset=None, from_expiry_d
         limit_page_length=0,
     )
 
-    asset_site_map = _get_asset_site_map([r.get("fleet_number") for r in legal_rows])
-
     for r in legal_rows:
         fleet = (r.get("fleet_number") or "Unknown").strip()
-        st = (asset_site_map.get(fleet) or "Unknown").strip()
+        st = (r.get("site") or "Unknown").strip()
         sec = (r.get("sections") or "Unknown").strip()
 
         if st in EXCLUDED_SITES:
@@ -579,6 +518,10 @@ def get_doc_history_tree_meta(site=None, section=None, asset=None, from_expiry_d
 
 
 
+def _stored_history_site_filter(site):
+    return ["site", "is", "not set"] if site == "Unknown" else ["site", "=", site]
+
+
 @frappe.whitelist()
 def get_doc_history_docs(site=None, section=None, fleet_number=None, asset=None, from_expiry_date=None, to_expiry_date=None, limit=50, offset=0):
     if not fleet_number:
@@ -620,41 +563,36 @@ def get_doc_history_docs(site=None, section=None, fleet_number=None, asset=None,
             })
 
         if include_configured:
-            current_site = (_get_asset_site_map([fleet_number]).get(fleet_number) or "").strip()
-            if current_site and current_site not in EXCLUDED_SITES and (not site or current_site == site):
-                legal_filters = [
-                    ["docstatus", "<", 2],
-                    ["fleet_number", "=", fleet_number],
-                    ["sections", "=", "Machine Service Records"],
-                    ["expiry_rule_source", "=", "Site Configuration"],
-                ]
-                if asset:
-                    legal_filters.append(["fleet_number", "=", asset])
-                if from_expiry_date:
-                    legal_filters.append(["expiry_date", ">=", getdate(from_expiry_date)])
-                if to_expiry_date:
-                    legal_filters.append(["expiry_date", "<=", getdate(to_expiry_date)])
-                legal_rows = frappe.get_all(
-                    "Engineering Legals", filters=legal_filters,
-                    fields=["name", "fleet_number", "start_date", "expiry_date", "modified", "attach_paper"],
-                    order_by="start_date desc, modified desc", limit_start=0,
-                    limit_page_length=page_offset + page_limit,
-                )
-                out.extend(dict(r, site=current_site, record_url=f"/app/engineering-legals/{quote(r.get('name') or '')}") for r in legal_rows)
+            legal_filters = [
+                ["docstatus", "<", 2],
+                ["fleet_number", "=", fleet_number],
+                ["sections", "=", "Machine Service Records"],
+                ["expiry_rule_source", "=", "Site Configuration"],
+            ]
+            if site:
+                legal_filters.append(_stored_history_site_filter(site))
+            if asset:
+                legal_filters.append(["fleet_number", "=", asset])
+            if from_expiry_date:
+                legal_filters.append(["expiry_date", ">=", getdate(from_expiry_date)])
+            if to_expiry_date:
+                legal_filters.append(["expiry_date", "<=", getdate(to_expiry_date)])
+            legal_rows = frappe.get_all(
+                "Engineering Legals", filters=legal_filters,
+                fields=["name", "site", "fleet_number", "start_date", "expiry_date", "modified", "attach_paper"],
+                order_by="start_date desc, modified desc", limit_start=0,
+                limit_page_length=page_offset + page_limit,
+            )
+            out.extend(dict(r, record_url=f"/app/engineering-legals/{quote(r.get('name') or '')}") for r in legal_rows)
             out.sort(key=lambda r: (str(r.get("start_date") or ""), str(r.get("modified") or "")), reverse=True)
             out = out[page_offset:page_offset + page_limit]
         return {"rows": out, "limit": page_limit, "offset": page_offset}
 
-    asset_site_map = _get_asset_site_map([fleet_number])
-    current_site = (asset_site_map.get(fleet_number) or "").strip()
-
-    if not current_site or current_site in EXCLUDED_SITES:
-        return {"rows": [], "limit": int(limit or 50), "offset": int(offset or 0)}
-
-    if site and current_site != site:
-        return {"rows": [], "limit": int(limit or 50), "offset": int(offset or 0)}
-
     filters = [["docstatus", "<", 2], ["fleet_number", "=", fleet_number]]
+    if site:
+        filters.append(_stored_history_site_filter(site))
+    if site != "Unknown":
+        filters.append(["site", "not in", EXCLUDED_SITES])
     if section:
         filters.append(["sections", "=", section])
     if asset:
@@ -668,7 +606,7 @@ def get_doc_history_docs(site=None, section=None, fleet_number=None, asset=None,
     rows = frappe.get_all(
         "Engineering Legals",
         filters=filters,
-        fields=["name", "fleet_number", "start_date", "expiry_date", "modified", "attach_paper"],
+        fields=["name", "site", "fleet_number", "start_date", "expiry_date", "modified", "attach_paper"],
         order_by="start_date desc, modified desc",
         limit_start=int(offset or 0),
         limit_page_length=int(limit or 50),
@@ -677,7 +615,6 @@ def get_doc_history_docs(site=None, section=None, fleet_number=None, asset=None,
     out = []
     for r in rows:
         x = dict(r)
-        x["site"] = current_site
         x["record_url"] = f"/app/engineering-legals/{quote(r.get('name') or '')}"
         out.append(x)
 

@@ -240,8 +240,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Failure Classification",
-   "options": "Breakdown Failure Classification",
-   "mandatory_depends_on": "eval:doc.downtime_type == 'Breakdown'"
+   "mandatory_depends_on": "eval:doc.downtime_type == 'Breakdown'",
+   "options": "Breakdown Failure Classification"
   },
   {
    "fieldname": "column_break_zygn",
@@ -306,31 +306,32 @@
   {
    "fieldname": "ai_classification_audit",
    "fieldtype": "Link",
-   "label": "AI Classification Audit",
-   "options": "PBM AI Classification Audit",
    "hidden": 1,
-   "read_only": 1,
-   "no_copy": 1
+   "label": "AI Classification Audit",
+   "no_copy": 1,
+   "options": "PBM AI Classification Audit",
+   "read_only": 1
   },
   {
+   "description": "Explain changes to an audited breakdown classification or description.",
    "fieldname": "ai_classification_correction_reason",
    "fieldtype": "Small Text",
-   "label": "Classification Correction Reason",
-   "description": "Explain changes to an audited breakdown classification or description."
+   "label": "Classification Correction Reason"
   },
   {
    "fieldname": "ai_classification_request_id",
    "fieldtype": "Data",
-   "label": "AI Classification Request ID",
    "hidden": 1,
-   "read_only": 1,
-   "no_copy": 1
+   "label": "AI Classification Request ID",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-11 14:20:29.505341",
+ "modified": "2026-12-21 10:41:07.008620",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Plant Breakdown or Maintenance",
@@ -448,6 +449,19 @@
    "read": 1,
    "report": 1,
    "role": "Production Supervisor",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Information Officer",
+   "select": 1,
    "share": 1,
    "write": 1
   }

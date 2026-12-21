@@ -3,6 +3,8 @@
 
 
 
+const AU_MONTH_END_DEFAULT_TARGET = "Industry Formula";
+
 window.au_month_end_format_minutes = function(total_minutes) {
 	total_minutes = Math.round(flt(total_minutes || 0));
 
@@ -34,7 +36,7 @@ window.au_month_end_update_target_legend = function() {
 
 	const target_filter =
 		report.get_filter_value("au_target_filter") ||
-		"85% A & U";
+		AU_MONTH_END_DEFAULT_TARGET;
 
 	const target =
 		target_filter === "85% A & U" ? 85 : 100;
@@ -45,15 +47,15 @@ window.au_month_end_update_target_legend = function() {
 		".au-target-colour-legend"
 	);
 
+	if (target_filter === "Industry Formula") {
+		legend.remove();
+		return;
+	}
+
 	if (!legend.length) {
 		legend = $(`
 			<div class="au-target-colour-legend"></div>
 		`).prependTo(report.page.main);
-	}
-
-	if (target_filter === "Industry Formula") {
-		legend.text(__("Industry targets: Availability 85%, Utilisation (Use of Availability) 75%. Scheduled-Hours Utilisation is a diagnostic without target colours."));
-		return;
 	}
 
 	legend.html(`
@@ -92,6 +94,8 @@ window.au_month_end_update_target_legend = function() {
 
 
 frappe.query_reports["Availability and Utilisation Month End Report"] = {
+	tree: true,
+	initial_depth: 0,
 	onload: function() {
                 // MONTH END DOWNLOAD V1
                 if (
@@ -209,6 +213,7 @@ frappe.query_reports["Availability and Utilisation Month End Report"] = {
 			fieldname: "location",
 			label: __("Production Site"),
 			fieldtype: "Link",
+			reqd: 1,
 			options: "Location"
 		},
 		{
@@ -217,8 +222,8 @@ frappe.query_reports["Availability and Utilisation Month End Report"] = {
 			fieldtype: "Select",
 			options: `All Equipment
 ADT
-Dozer
 Excavator
+Dozer
 Grader
 Service Truck
 TLB
@@ -267,7 +272,7 @@ Loader`,
 				"85% A & U",
 				"Industry Formula"
 			].join("\n"),
-			default: "85% A & U",
+			default: AU_MONTH_END_DEFAULT_TARGET,
 			reqd: 1,
 			on_change: function() {
 				window.au_month_end_update_target_legend();
@@ -301,7 +306,7 @@ Loader`,
 
 		const target_filter =
 			frappe.query_report.get_filter_value("au_target_filter") ||
-			"85% A & U";
+			AU_MONTH_END_DEFAULT_TARGET;
 		const industry = target_filter === "Industry Formula";
 		if (industry && column.fieldname === "util_percent") {
 			return is_na_percentage ? __("N/A") : value;

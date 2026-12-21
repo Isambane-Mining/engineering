@@ -100,21 +100,18 @@ frappe.query_reports["Down Time"] = {
     },
 
     onload: function (report) {
-        hide_generate_button(report);
-        add_signoff_button(report);
         setup_mobile_downtime_view(report);
-        load_previous_day_avail_util_summary(report);
     },
 
-    refresh: function (report) {
+    after_refresh: function (report) {
+        // Frappe calls this with the selected filters and finished report data,
+        // including empty or prepared results that do not render a DataTable.
         hide_generate_button(report);
         add_signoff_button(report);
-        setup_mobile_downtime_view(report);
-        load_previous_day_avail_util_summary(report);
-    },
-
-    after_datatable_render: function (report) {
         render_downtime_cards(report);
+        // Frappe leaves its result wrapper hidden for empty/prepared results.
+        // Sign-Off has its own cards and verification state in that wrapper.
+        report.$report.toggle(report.__active_downtime_tab !== "saved");
         load_previous_day_avail_util_summary(report);
     }
 };
@@ -242,13 +239,14 @@ function add_signoff_button(report) {
 }
 
 function hide_generate_button(report) {
-    if (!report || !report.page) {
+    if (!report || !report.page || report.prepared_report) {
         return;
     }
 
     report.page.clear_primary_action();
 
     setTimeout(function () {
+        if (report.prepared_report) return;
         report.page.clear_primary_action();
 
         $(".btn-primary").each(function () {
@@ -259,6 +257,7 @@ function hide_generate_button(report) {
     }, 500);
 
     setTimeout(function () {
+        if (report.prepared_report) return;
         report.page.clear_primary_action();
 
         $(".btn-primary").each(function () {
@@ -281,10 +280,6 @@ function setup_mobile_downtime_view(report) {
     }
 
     add_mobile_downtime_styles();
-
-    frappe.after_ajax(function () {
-        render_downtime_cards(report);
-    });
 
     $(window).off("resize.mobile_downtime").on("resize.mobile_downtime", function () {
         const active = document.activeElement;
@@ -829,16 +824,23 @@ function format_downtime_duration(value) {
     return parts.join(" ");
 }
 
-function render_downtime_cards(report) {
-    const data =
-        frappe.query_report && frappe.query_report.data
-            ? frappe.query_report.data
-            : [];
+function render_downtime_classification(row, editable) {
+    if (row.downtime_type !== "Breakdown") return "";
+    const escape = frappe.utils.escape_html;
+    const label = escape(__("Failure Classification"));
+    const classification = escape(row.failure_classification || __("Not recorded"));
+    const value = editable && row.breakdown_docname
+        ? '<button type="button" class="btn btn-default btn-xs dt-edit-classification">' + classification + '</button>'
+        : classification;
+    return '<div class="mobile-downtime-row full-width">' +
+        '<span class="mobile-downtime-label">' + label + ':</span><br>' + value + '</div>';
+}
 
-    $(".mobile-downtime-wrapper").remove();
-    $(".downtime-desktop-verify-wrapper").remove();
 
-    $(".dt-scrollable, .datatable, .frappe-datatable").hide();
+function render_downtime_cards(report, data = report.data || [], build_summary = true) {
+    const $report = report.$report;
+    $report.find(".mobile-downtime-wrapper, .downtime-desktop-verify-wrapper").remove();
+    $report.find(".dt-scrollable, .datatable, .frappe-datatable").hide();
 
     const total_records = data.length;
 
@@ -969,14 +971,7 @@ function render_downtime_cards(report) {
                         ${frappe.utils.escape_html(row.breakdown_reason || "")}
                     </div>
 
-                    <div class="mobile-downtime-row full-width">
-                        <span class="mobile-downtime-label">Failure Classification:</span><br>
-                        ${frappe.utils.escape_html(
-                            row.downtime_type === "Breakdown"
-                                ? (row.failure_classification || "Not recorded")
-                                : "Not applicable"
-                        )}
-                    </div>
+                    ${render_downtime_classification(row, !build_summary)}
 
                     <div class="mobile-downtime-row">
                         <span class="mobile-downtime-label">Resolution:</span><br>
@@ -1006,12 +1001,14 @@ function render_downtime_cards(report) {
         </div>
     `;
 
-    $(".report-wrapper").append(html);
+    $report.append(html);
 
-    render_downtime_summary_preview(data);
-    load_downtime_summary_readonly(report);
+    if (build_summary) {
+        render_downtime_summary_preview(data);
+        load_downtime_summary_readonly(report);
+    }
 
-    $(".mobile-downtime-comment-input")
+    $report.find(".mobile-downtime-comment-input")
         .off("input.mobile_comment")
         .on("input.mobile_comment", function () {
             const plant_no = $(this).data("plant-no");
@@ -1024,8 +1021,11 @@ function render_downtime_cards(report) {
 
 
 function load_previous_day_avail_util_summary(report) {
-    const report_date = frappe.query_report.get_filter_value("report_date");
-    const site = frappe.query_report.get_filter_value("site") || "";
+    const report_date = report.get_filter_value("report_date");
+    const site = report.get_filter_value("site") || "";
+    const request = (report._previous_day_au_request || 0) + 1;
+    report._previous_day_au_request = request;
+    $(".downtime-avail-util-wrapper").remove();
 
     if (!report_date) {
         return;
@@ -1038,6 +1038,9 @@ function load_previous_day_avail_util_summary(report) {
             site: site
         },
         callback: function (r) {
+            if (frappe.query_report !== report || report._previous_day_au_request !== request ||
+                report.get_filter_value("report_date") !== report_date ||
+                (report.get_filter_value("site") || "") !== site) return;
             render_previous_day_avail_util_summary(r.message || {});
         }
     });
@@ -1266,7 +1269,7 @@ function get_avail_util_bubble_html(row) {
             <strong>${label}</strong>
             <div class="downtime-avail-util-values">
                 <div class="downtime-avail-util-value ${availability_class}">Avail<br>${availability}</div>
-                <div class="downtime-avail-util-value ${utilisation_class}">Util<br>${utilisation}</div>
+                <div class="downtime-avail-util-value ${utilisation_class}" title="Use of Availability">Use of Avail.<br>${utilisation}</div>
             </div>
             <div class="downtime-avail-util-hours">
                 Avg Work: ${working_hours} &nbsp;|&nbsp; Avg Breakdown: ${breakdown_hours}
@@ -3810,9 +3813,10 @@ function load_downtime_summary_readonly(report) {
     ]);
 
     function stillSelected() {
-        return frappe.query_report.get_filter_value("report_date") === date &&
-            frappe.query_report.get_filter_value("site") === site &&
-            (frappe.query_report.get_filter_value("shift") || "") === shift;
+        return frappe.query_report === report && report.report_name === "Down Time" &&
+            report.get_filter_value("report_date") === date &&
+            report.get_filter_value("site") === site &&
+            (report.get_filter_value("shift") || "") === shift;
     }
 
     function applyResult(result) {
@@ -3879,6 +3883,16 @@ function load_downtime_summary_readonly(report) {
 
         $(".downtime-signoff-action-button")
             .prop("disabled", true);
+
+        // The verification endpoint already returns the current rows behind
+        // these totals, even when Frappe has no generated report to display.
+        if (Array.isArray(result.all_records)) {
+            const category = report.get_filter_value("asset_category");
+            const rows = category
+                ? result.all_records.filter(row => row.asset_category === category)
+                : result.all_records;
+            render_downtime_cards(report, rows, false);
+        }
 
         setup_downtime_submission_ui(
             result, department, key
@@ -3954,8 +3968,9 @@ function load_downtime_summary_readonly(report) {
         false
     );
 
+    const pending = { pending: true };
     downtime_summary_cache.clear();
-    downtime_summary_cache.set(key, { pending: true });
+    downtime_summary_cache.set(key, pending);
 
     frappe.call({
         method:
@@ -3968,8 +3983,7 @@ function load_downtime_summary_readonly(report) {
             department: department
         },
         callback: function (response) {
-            const entry = downtime_summary_cache.get(key);
-            if (!entry || !entry.pending) return;
+            if (downtime_summary_cache.get(key) !== pending) return;
 
             if (!response.message) {
                 downtime_summary_cache.delete(key);
@@ -3989,8 +4003,7 @@ function load_downtime_summary_readonly(report) {
             applyResult(response.message);
         },
         error: function () {
-            const entry = downtime_summary_cache.get(key);
-            if (!entry || !entry.pending) return;
+            if (downtime_summary_cache.get(key) !== pending) return;
 
             downtime_summary_cache.delete(key);
 
@@ -4003,6 +4016,80 @@ function load_downtime_summary_readonly(report) {
             }
         }
     });
+}
+
+
+async function open_downtime_classification_editor(report, result, department, record_id, button) {
+    const scope = {
+        report_date: report.get_filter_value("report_date"),
+        site: report.get_filter_value("site"),
+        shift: report.get_filter_value("shift") || "",
+        department,
+        breakdown_name: record_id,
+    };
+    const method = "engineering.engineering.report.down_time.downtime_verification.";
+    const stillSelected = () => frappe.query_report === report && report.report_name === "Down Time" &&
+        scope.report_date === report.get_filter_value("report_date") &&
+        scope.site === report.get_filter_value("site") &&
+        scope.shift === (report.get_filter_value("shift") || "");
+
+    button.disabled = true;
+    let edit;
+    try {
+        edit = await frappe.xcall(method + "get_breakdown_classification_edit", scope, "GET");
+    } finally {
+        button.disabled = false;
+    }
+    if (!edit || !button.isConnected || !stillSelected()) return;
+
+    const fields = [{
+        fieldname: "classification",
+        label: __("Failure Classification"),
+        fieldtype: "Link",
+        options: "Breakdown Failure Classification",
+        reqd: 1,
+        default: edit.classification,
+    }];
+    if (edit.requires_reason) {
+        fields.push({
+            fieldname: "correction_reason",
+            label: __("Classification Correction Reason"),
+            fieldtype: "Small Text",
+            reqd: 1,
+        });
+    }
+
+    const dialog = new frappe.ui.Dialog({
+        title: __("Edit Failure Classification"),
+        fields,
+        primary_action_label: __("Save Classification"),
+        async primary_action(values) {
+            if (!values || !button.isConnected || !stillSelected()) return;
+            if (values.classification === edit.classification) {
+                dialog.hide();
+                return;
+            }
+            dialog.disable_primary_action();
+            try {
+                const saved = await frappe.xcall(method + "update_breakdown_classification", {
+                    ...scope,
+                    classification: values.classification,
+                    correction_reason: values.correction_reason,
+                    expected_modified: edit.modified,
+                }, "POST");
+                const record = result.all_records.find(row => row.breakdown_docname === record_id);
+                if (record) record.failure_classification = saved.classification;
+                if (button.isConnected && stillSelected()) button.textContent = saved.classification;
+                dialog.hide();
+                frappe.show_alert({message: __("Failure Classification saved."), indicator: "green"});
+            } catch (error) {
+                // Frappe displays the server error; keep the picker open for correction.
+            } finally {
+                dialog.enable_primary_action();
+            }
+        },
+    });
+    dialog.show();
 }
 
 
@@ -4064,6 +4151,13 @@ function setup_downtime_submission_ui(result, department, cacheKey) {
         const id = String($inputs.first().attr("data-record-key") || "");
 
         $card.attr("data-verification-id", id);
+
+        $card.find(".dt-edit-classification").off("click.dt_classification")
+            .on("click.dt_classification", function () {
+                if (!id || !available.has(id)) return;
+                open_downtime_classification_editor(frappe.query_report, result, department, id, this)
+                    .catch(() => {}); // Frappe displays the server error.
+            });
 
         $inputs.off("change.dt_preview change.dt_submission");
 

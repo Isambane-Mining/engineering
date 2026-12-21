@@ -26,14 +26,14 @@ SHIFT_STARTS = {
 }
 
 
-def site_timeline(movements, current_location, now=None):
+def site_timeline(movements, current_location, now=None, *, recorded_movement_targets=False):
 	"""Return [(from datetime or None, site)] in time order.
 
 	movements: [(moved_at, source_location, target_location)] for one machine, any order.
 	Moves without a target site (e.g. issued to an employee) are ignored, and so are moves
 	dated after `now` (mistyped dates such as 2031). The site after the last move is the
-	machine's current location, so the timeline always ends where the Asset says the
-	machine is now.
+	machine's current location, unless recorded_movement_targets is enabled to
+	retain the latest submitted target for compliance.
 	"""
 	moves = sorted((m for m in movements if m[2] and (now is None or m[0] <= now)), key=lambda m: m[0])
 	if not moves:
@@ -42,7 +42,8 @@ def site_timeline(movements, current_location, now=None):
 	timeline = [(None, first_source or first_target)]
 	for moved_at, _source, target in moves[:-1]:
 		timeline.append((moved_at, target))
-	timeline.append((moves[-1][0], current_location or moves[-1][2]))
+	last_at, _last_source, last_target = moves[-1]
+	timeline.append((last_at, last_target if recorded_movement_targets else current_location or last_target))
 	return timeline
 
 
@@ -152,7 +153,7 @@ def at_site(asset, shift_system, shift, shift_date):
 	return site_at(timeline, shift_start(shift_system, shift, shift_date)) == asset.location
 
 
-def get_timelines(asset_rows, from_date=None, to_date=None):
+def get_timelines(asset_rows, from_date=None, to_date=None, *, recorded_movement_targets=False):
 	"""{asset name: site history} for the given Asset rows (name, location), from the database.
 
 	With from_date and to_date, the shifts each machine worked and its breakdowns in the
@@ -176,7 +177,12 @@ def get_timelines(asset_rows, from_date=None, to_date=None):
 	for asset, moved_at, source, target in movements:
 		by_asset.setdefault(asset, []).append((moved_at, source, target))
 	now = frappe.utils.now_datetime()
-	timelines = {a.name: site_timeline(by_asset.get(a.name, []), a.location, now) for a in asset_rows}
+	timelines = {
+		a.name: site_timeline(
+			by_asset.get(a.name, []), a.location, now, recorded_movement_targets=recorded_movement_targets
+		)
+		for a in asset_rows
+	}
 	if not (from_date and to_date):
 		return timelines
 	worked = _worked_windows(names, from_date, to_date)

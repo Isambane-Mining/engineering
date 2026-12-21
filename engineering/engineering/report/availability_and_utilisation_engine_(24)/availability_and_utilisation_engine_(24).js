@@ -13,10 +13,10 @@
     const formula_details = {
         'Industry Formula': {
             availability: 'Available = Shift Hours − Raw Breakdown − Raw Planned Maintenance\nAvailability = Available Hours / Shift Hours',
-            utilisation: 'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = eligible Shift Hours\nUtilisation = Calculation Working Hours / Utilisation Available Hours',
-            variables: 'Shift Hours = configured Industry Calculation Hours by site, shift and day type (normal shift duration if unset). Raw Breakdown and Raw Planned Maintenance = recorded downtime within those hours from shift start, including startup/fatigue overlap. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
-            example: 'One 12-hour shift: breakdown 2 h, planned maintenance 1 h, working 9 h. Available = 9 h; availability = 9 / 12 = 75%. Use of Availability available = 9 h; Use of Availability = 9 / 9 = 100%. Utilisation = 9 / 12 = 75%.',
-            rules: 'No startup, fatigue, safety meeting or tramming out deductions. Exclude zero-planned MPP shifts. Under All Machines, spare machine-days with zero recorded work are excluded only from utilisation; availability and use of availability are unchanged. Use Industry Calculation Hours from Startup and Fatigue specifications. Raw downtime is used within the calculation window without startup/fatigue overlap exclusions. Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours)); sum shift denominators for weighted period/parent/bottom results.',
+            utilisation: 'Use of Availability Available Hours = Industry Calculation Hours − Breakdown − Planned Maintenance\nUse of Availability = Calculation Working Hours / Use of Availability Available Hours\nUtilisation Available Hours = eligible Industry Calculation Hours\nUtilisation = Calculation Working Hours / Utilisation Available Hours',
+            variables: 'Shift Hours = full shift duration for Availability. Industry Calculation Hours = site, shift and day-type settings for Use of Availability, or normal duration if unset. Use of Availability deducts downtime within that configured window. Working Hours = valid recorded working hours (preserved for display). Calculation Working Hours = MIN(Working Hours, scheduled Shift Hours).',
+            example: 'Saturday: 9 h configured − 2 h breakdown − 1 h maintenance = 6 h available to use. 4 h worked ÷ 6 h = 66.7%.',
+            rules: 'No startup, fatigue, safety meeting or tramming out deductions. Exclude zero-planned MPP shifts. Under All Machines, spare shifts with zero recorded work are excluded from Use of Availability but still count toward Availability. The separate scheduled-hours Utilisation measure excludes only fully idle spare days. Use Industry Calculation Hours from Startup and Fatigue specifications. Raw downtime is used within the calculation window without startup/fatigue overlap exclusions. Cap calculation working hours at scheduled Shift Hours. Use of Availability Available Hours = Industry Calculation Hours − Breakdown − Planned Maintenance; sum shift denominators for weighted period/parent/bottom results.',
         },
         'Isambane Formula': {
             availability: 'Remaining Required Hours = MAX(Required Hours − PBM Total Downtime, 0)\nAvailability Available Hours = MAX(Working Hours, Remaining Required Hours)\nAvailability = Availability Available Hours / Required Hours',
@@ -151,24 +151,20 @@
                 ], 'availability')}
 
                 ${card('Use of Availability', [
-                    'Use of Availability Available Hours = MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))',
-                    'Use of Availability % = Calculation Working Hours / Use of Availability Available Hours'
+                    'Use of Availability Available Hours = Industry Calculation Hours − Breakdown − Planned Maintenance',
+                    'Use of Availability % = Calculation Working Hours / Use of Availability Available Hours',
+                    'Under All Machines, each idle spare shift is excluded from Use of Availability.'
                 ], 'utilisation')}
 
                 ${card('Utilisation', [
-                    'Utilisation Available Hours = eligible Shift Hours (idle spare days excluded under All Machines)',
+                    'Utilisation Available Hours = eligible Industry Calculation Hours (idle spare days excluded under All Machines)',
                     'Utilisation % = Calculation Working Hours / Utilisation Available Hours'
                 ], 'utilisation')}
 
                 <section class="au24-isambane-example">
                     <h4>Example</h4>
-                    <div>Shift Hours = 12 h · Breakdown = 2 h · Planned Maintenance = 1 h · Working Hours = 9 h</div>
-                    <strong>Availability Available Hours = 9 h</strong>
-                    <strong>Availability = 75%</strong>
-                    <strong>Use of Availability Available Hours = 9 h</strong>
-                    <strong>Use of Availability = 100%</strong>
-                    <strong>Utilisation Available Hours = 12 h</strong>
-                    <strong>Utilisation = 75%</strong>
+                    <div>Saturday: 9 h configured − 2 h breakdown − 1 h maintenance = 6 h available to use</div>
+                    <strong>Use of Availability = 4 h worked ÷ 6 h = 66.7%</strong>
                 </section>
             </div>`;
 
@@ -214,6 +210,27 @@
         }
 
         sync_formula(report);
+    }
+
+    function hide_industry_utilisation_columns(report) {
+        if (report._au24_industry_display || typeof report.render_datatable !== 'function') return;
+        report._au24_industry_display = true;
+        const render = report.render_datatable;
+        const hidden_fields = new Set(['utilisation_available', 'utilisation_percent']);
+        report.render_datatable = function (...args) {
+            const columns = this.columns;
+            if (!columns?.some(column => column.fieldname === 'use_of_availability_percent')) {
+                return render.apply(this, args);
+            }
+            // Prepared reports use the same renderer on refresh. Limit the
+            // column change to rendering, so print/export still see all fields.
+            this.columns = columns.filter(column => !hidden_fields.has(column.fieldname));
+            try {
+                return render.apply(this, args);
+            } finally {
+                this.columns = columns;
+            }
+        };
     }
 
     function apply_group_styling(datatable) {
@@ -329,6 +346,7 @@
         const industry = columns.some(column => column.fieldname === 'use_of_availability_available');
         datatable.datatableWrapper.classList.toggle('au24-industry-columns', industry);
         const weights = columns.map(column => column.fieldname === 'asset' ? 240 : column.fieldname === 'asset_type' ? 125 :
+            column.fieldname === 'breakdown_reason' ? 225 : column.fieldname === 'breakdown_classification' ? 195 :
             column.fieldname === 'use_of_availability_available' || column.fieldname === 'utilisation_available' ? 190 : column.fieldtype === 'Percent' ? 150 : 140);
         const width = Math.max(industry ? 1500 : 1100, datatable.datatableWrapper.clientWidth) - weights.length - 2;
         const total = weights.reduce((sum, value) => sum + value, 0);
@@ -421,17 +439,17 @@
             ],
             use_of_availability_available: [
                 'Use of Availability Available Hours (h)', 'use',
-                'MAX(Availability Available Hours, MIN(Working Hours, Shift Hours))',
+                'Industry Calculation Hours − breakdown and planned maintenance within the configured window',
                 null
             ],
             use_of_availability_percent: [
                 'Use of Availability (%)', 'use',
-                'Calculation Working Hours ÷ Use of Availability Available Hours',
+                'Calculation Working Hours ÷ Use of Availability Available Hours (idle spare shifts excluded under All Machines)',
                 null
             ],
             utilisation_available: [
                 'Utilisation Available Hours (h)', 'utilisation',
-                'Eligible Shift Hours (idle spare days excluded under All Machines)',
+                'Eligible Industry Calculation Hours (idle spare days excluded under All Machines)',
                 'MAX(Required Hours − PBM Total Downtime, MIN(Working Hours, Required Hours))'
             ],
             utilisation_percent: [
@@ -657,7 +675,7 @@
             link_filter('exclude_assets', 'Exclude Machines', 'Asset'),
             link_filter('companies', 'Company', 'Company'),
             { fieldname: 'asset_ownership', label: __('Asset Ownership'), fieldtype: 'Select',
-                options: 'Isambane & Excavo Assets\nSupplier Assets\nAll Assets', default: 'Isambane & Excavo Assets' },
+                options: 'Isambane & Excavo Assets\nSupplier Assets\nAll Assets', default: 'All Assets' },
             { fieldname: 'machine_scope', label: __('Machine Filter'), fieldtype: 'Select',
                 options: 'All Machines\nProduction Machines\nSpare Machines',
                 default: 'All Machines',
@@ -665,7 +683,7 @@
                     if (!report._no_refresh) report.refresh(true);
                 } },
             { fieldname: 'formula', label: __('Formula'), fieldtype: 'Select',
-                options: 'Industry Formula\nIsambane Formula', default: 'Isambane Formula', reqd: 1,
+                options: 'Industry Formula\nIsambane Formula', default: 'Industry Formula', reqd: 1,
                 on_change(report) {
                     sync_formula(report);
                     if (!report._no_refresh) report.refresh(true);
@@ -679,6 +697,7 @@
                 } },
         ],
         onload(report) {
+            hide_industry_utilisation_columns(report);
             report.page.main.addClass('au24-report');
             // Desk reuses the same Query Report wrapper when switching reports.
 
@@ -714,6 +733,10 @@
                     align: ['Int', 'Float', 'Percent', 'Currency'].includes(column.fieldtype) ? 'right' : 'left' })) };
         },
         formatter(value, row, column, data, default_formatter) {
+            if (['breakdown_reason', 'breakdown_classification'].includes(column.fieldname)) {
+                const text = escape(value || '');
+                return text ? `<span title="${text}">${text}</span>` : '';
+            }
             const shiftRow = data?.is_atomic === true;
             let rendered;
             if (value === null || value === undefined) {
@@ -731,7 +754,7 @@
                     const flag = column.fieldname === 'use_of_availability_percent' ? 'use_of_availability_inconsistent' : 'utilisation_inconsistent';
                     const flagged = shiftRow && kind !== 'availability' && Boolean(data?.[flag]);
                     const warning = __('Recorded Working Hours: {0} h. Calculation Working Hours: {1} h. Calculation hours are capped at scheduled Shift Hours per shift; totals sum capped shift hours.', [data?.working_hours, data?.effective_working_hours]);
-                    const title = flagged ? ` title="${escape(warning)}"` : '';
+                    const title = flagged ? ` title="${escape(kind === 'use' ? data.performance_warning || warning : warning)}"` : '';
                     const progress = Math.min(100, Math.max(0, Number(value) * 100));
                     rendered = `<span class="au24-percent au24-${kind}${flagged ? ' au24-inconsistent' : ''}"${title}>${rendered}${flagged ? ` <span role="img" aria-label="${escape(__('Data warning'))}">⚠</span>` : ''}<span class="au24-track" aria-hidden="true"><span class="au24-fill" style="width:${progress}%"></span></span></span>`;
                 }
@@ -744,8 +767,13 @@
                 const kind = column.fieldname === 'availability_available' ? 'availability' : column.fieldname === 'use_of_availability_available' ? 'use' : 'utilisation';
                 rendered = `<span class="au24-calculated-hours au24-${kind}">${rendered}</span>`;
             }
+            const excludedUse = (column.fieldname === 'use_of_availability_available' && value === 0) ||
+                (column.fieldname === 'use_of_availability_percent' && value == null);
+            if (data?.use_of_availability_excluded && excludedUse) {
+                rendered = `<span class="text-muted" title="${escape(__('Idle spare shift: excluded from Use of Availability, but still counts toward Availability.'))}">${rendered}</span>`;
+            }
             if (data?.utilisation_excluded && ['utilisation_available', 'utilisation_percent'].includes(column.fieldname)) {
-                rendered = `<span class="text-muted" title="${escape(__('Idle spare machine-day: excluded from utilisation only.'))}">${rendered}</span>`;
+                rendered = `<span class="text-muted" title="${escape(__('Idle spare machine-day: excluded from this measure. It still counts towards Availability.'))}">${rendered}</span>`;
             }
             const formulaHelp = value != null
                 ? get_formula_tooltip(data, column.fieldname)
@@ -760,6 +788,14 @@
             }
 
             if (data?.excluded_shift) rendered = `<span class="au24-excluded" title="${escape(__('Original Engine integrity exclusion: this shift is not included in parent or bottom totals.'))}">${rendered}</span>`;
+            if (column.fieldname === 'asset' && data?.indent === 2 && !data.is_total_row
+                    && typeof data.is_spare_swing_unit === 'boolean') {
+                const spare = data.is_spare_swing_unit;
+                const label = spare ? __('Swing/Spare') : __('Production');
+                const colour = spare ? '#4b0082' : '#1e3a8a';
+                const background = spare ? '#e6d6ff' : '#dbeafe';
+                rendered += ` <span class="au24-machine-scope" style="background:${background};color:${colour};padding:2px 6px;border-radius:6px;white-space:nowrap">${escape(label)}</span>`;
+            }
             if (data && data.indent < 3 && !data.is_total_row) rendered = `<span class="au24-tree-summary">${rendered}</span>`;
             if (data?.indent === 3 && !data.is_total_row && column.fieldname === 'asset' && ['Day', 'Night'].includes(data.shift)) {
                 rendered = `<span class="au24-shift-${data.shift.toLowerCase()}">${rendered}</span>`;

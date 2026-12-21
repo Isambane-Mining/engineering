@@ -31,7 +31,14 @@ class MonthEndIndustry(unittest.TestCase):
             "asset_ownership": ["Suppliers Assets"], "au_target_filter": ["Industry Formula"],
         })
 
-    def test_operational_utilisation_is_first_and_diagnostic_stays_separate(self):
+    def test_month_end_omits_validation_column(self):
+        columns = load_fn(MONTH_END, "get_columns", {"_": lambda label: label})()
+        fields = [col["fieldname"] for col in columns]
+        self.assertNotIn("au_validation_status", fields)
+        self.assertIn("avail_percent", fields)
+        self.assertIn("util_percent", fields)
+
+    def test_industry_col_shows_only_operational_utilisation(self):
         ns = dict(
             _=lambda x: x,
             get_columns=lambda: [
@@ -49,10 +56,9 @@ class MonthEndIndustry(unittest.TestCase):
         self.assertEqual([(c["fieldname"], c["label"]) for c in columns], [
             ("avail_percent", "Avail (%)"),
             ("use_of_availability_percent", "Utilisation (%) - Use of Availability"),
-            ("util_percent", "Scheduled-Hours Utilisation (%)"),
         ])
         self.assertEqual(rows[0], {"use_of_availability_percent": 80, "util_percent": 66.7})
-        self.assertIn("diagnostic", note)
+        self.assertIsNone(note)
 
     def test_industry_rows_keep_both_metrics_and_forward_configured_hours(self):
         supply = ([SimpleNamespace(name="asset-1", asset_name="IS001")], {}, {}, [],
@@ -97,6 +103,44 @@ class MonthEndIndustry(unittest.TestCase):
         self.assertAlmostEqual(machine["util_percent"], 66.6666667)
         self.assertAlmostEqual(machine["use_of_availability_percent"], 80)
         self.assertAlmostEqual(machine["avail_percent"], 83.3333333)
+
+
+    def test_report_tree_groups_existing_totals_and_machines_without_recalculating(self):
+        def total(category, scope, amount):
+            return dict(asset_category=category, asset_name="", summary_scope=scope,
+                        is_scope_total=1, available_hrs=amount)
+
+        sample = [
+            total("Diesel Bowsers", "overall", 5),
+            total("Dozer", "overall", 7),
+            total("Excavator", "overall", 15),
+            total("Excavator", "production", 11),
+            total("Excavator", "spare", 4),
+            dict(asset_category="Excavator", asset_name="EX02", available_hrs=4, is_spare_swing_unit=1),
+            dict(asset_category="Excavator", asset_name="EX01", available_hrs=11),
+            total("ADT", "overall", 3),
+        ]
+        build = load_fn(MONTH_END, "_month_end_report_tree", {"defaultdict": defaultdict,
+            "MONTH_END_PRIME_CATEGORIES": ("ADT", "Excavator", "Dozer")})
+        rows = build(sample)
+        self.assertEqual([row["asset_category"] for row in rows if row["indent"] == 0],
+                         ["ADT", "Excavator", "Dozer", "Diesel Bowsers"])
+        self.assertEqual([(row.get("summary_scope") or row["asset_name"], row["indent"], row["available_hrs"])
+                          for row in rows if row["asset_category"] == "Excavator"],
+                         [("overall", 0, 15), ("production", 1, 11), ("EX01", 2, 11),
+                          ("spare", 1, 4), ("EX02", 2, 4)])
+        self.assertTrue(all("indent" not in row for row in sample))
+
+    def test_report_uses_industry_when_unset_and_preserves_an_explicit_selection(self):
+        parsed = ast.parse(MONTH_END.read_text())
+        entry = [n for n in parsed.body if isinstance(n, ast.FunctionDef) and n.name == "execute"][-1]
+        ns = dict(frappe=SimpleNamespace(_dict=dict), INDUSTRY_FORMULA="Industry Formula",
+                  _execute_month_end_industry=lambda f: ([], [{"formula": f["au_target_filter"]}]),
+                  _month_end_execute_before_is538_dedupe=lambda f: ([], [{"formula": f["au_target_filter"]}]),
+                  _month_end_remove_duplicate_is538=lambda rows: rows, _month_end_report_tree=lambda rows: rows)
+        exec(compile(ast.Module(body=[entry], type_ignores=[]), str(MONTH_END), "exec"), ns)
+        self.assertEqual(ns["execute"]()[1][0]["formula"], "Industry Formula")
+        self.assertEqual(ns["execute"]({"au_target_filter": "85% A & U"})[1][0]["formula"], "85% A & U")
 
 
 if __name__ == "__main__":

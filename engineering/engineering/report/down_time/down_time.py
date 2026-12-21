@@ -383,6 +383,38 @@ def get_avail_util_scope_summary(previous_date, site, machine_scope):
     return summary
 
 
+def get_industry_avail_util_scope_summary(previous_date, site, machine_scope):
+    engine = daily_au_dashboard.industry_engine()
+    filters = daily_au_dashboard.industry_filters(
+        site, previous_date, previous_date, machine_scope, "Isambane & Excavo Assets",
+    )
+    if not site:
+        filters["sites"] = []
+    _, rows, *_ = engine.execute(filters)
+
+    summary = blank_avail_util_summary()
+    by_category = {key: [] for key in summary}
+    for row in rows:
+        if row.get("is_atomic"):
+            key = get_summary_category_key(row.get("asset_type"))
+            if key in by_category:
+                by_category[key].append(row)
+
+    for key, shifts in by_category.items():
+        if not shifts:
+            continue
+        totals = engine.total_row(shifts)
+        values = daily_au_dashboard.industry_dashboard_values(totals)
+        machines = {row["fleet_number"] for row in shifts if row.get("fleet_number")}
+        summary[key].update(
+            availability=values["availability_percentage"],
+            utilisation=values["utilisation_percentage"],
+            working_hours=round(totals["working_hours"] / len(machines), 2) if machines else None,
+            breakdown_hours=round(totals["breakdown_hours"] / len(machines), 2) if machines else None,
+        )
+    return summary
+
+
 def get_previous_day_breakdown_summary(previous_date, site=None):
     rows = get_data(frappe._dict({
         "report_date": previous_date,
@@ -406,16 +438,19 @@ def get_previous_day_breakdown_summary(previous_date, site=None):
     return summary
 
 
-@frappe.whitelist()
-def get_previous_day_avail_util_summary(report_date, site=None):
+def _previous_day_summary(report_date, site, scope_summary):
     previous_date = getdate(report_date) - timedelta(days=1)
-
     return {
         "previous_date": previous_date,
-        "production": get_avail_util_scope_summary(previous_date, site, "Production Machines"),
-        "spare": get_avail_util_scope_summary(previous_date, site, "Swing/Spare Machines"),
+        "production": scope_summary(previous_date, site, "Production Machines"),
+        "spare": scope_summary(previous_date, site, "Swing/Spare Machines"),
         "previous_day_breakdowns": get_previous_day_breakdown_summary(previous_date, site),
     }
+
+
+@frappe.whitelist()
+def get_previous_day_avail_util_summary(report_date, site=None):
+    return _previous_day_summary(report_date, site, get_industry_avail_util_scope_summary)
 
 
 def get_data(filters):
@@ -908,7 +943,8 @@ def attach_signed_report_pdf(parent, report_date, site, asset_category, shift, d
 
     signoff_row = parent.signoff_information[0] if parent.signoff_information else None
 
-    avail_util_summary = get_previous_day_avail_util_summary(report_date, site)
+    # Keep the signed PDF on its existing reporting basis.
+    avail_util_summary = _previous_day_summary(report_date, site, get_avail_util_scope_summary)
 
     html = get_signed_report_html(
         parent=parent,

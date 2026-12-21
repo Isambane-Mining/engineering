@@ -150,14 +150,13 @@ def execute(filters=None):
 
 def get_columns():
 	return [
-		{"label": _("Asset Category"), "fieldname": "asset_category", "fieldtype": "Data", "width": 130},
+		{"label": _("Asset Category"), "fieldname": "asset_category", "fieldtype": "Data", "width": 265},
 		{"label": _("Asset Name"), "fieldname": "asset_name", "fieldtype": "Data", "width": 110},
 		{"label": _("Req Hrs"), "fieldname": "required_hrs", "fieldtype": "Float", "precision": 1, "width": 90},
 		{"label": _("Work Hrs"), "fieldname": "work_hrs", "fieldtype": "Float", "precision": 1, "width": 90},
 		{"label": _("Avail Hrs"), "fieldname": "available_hrs", "fieldtype": "Float", "precision": 1, "width": 95},
 		{"label": _("Avail Hrs Above 100"), "fieldname": "available_hrs_above_100", "fieldtype": "Float", "precision": 1, "width": 155},
 		{"label": _("Mechanical Downtime"), "fieldname": "mechanical_downtime", "fieldtype": "Float", "precision": 1, "width": 160},
-		{"label": _("A&U Validation"), "fieldname": "au_validation_status", "fieldtype": "Small Text", "width": 300},
 		{"label": _("Avail (%)"), "fieldname": "avail_percent", "fieldtype": "Percent", "precision": 1, "width": 100},
 		{"label": _("Util (%)"), "fieldname": "util_percent", "fieldtype": "Percent", "precision": 1, "width": 100},
 		{"label": _("Breakdown Reason"), "fieldname": "breakdown_reason", "fieldtype": "Small Text", "width": 300},
@@ -4197,16 +4196,15 @@ def _month_end_industry_rows(filters):
         all_rows = [row for fleet in ordered for row in by_fleet[fleet]]
         result.append(dict(display_row(category, all_rows), summary_scope="overall",
                            summary_label=f"{category} - Overall Total", is_scope_total=1))
-        if scope == "All Machines":
-            for is_spare, tag, label in (
-                (False, "production", "Production Machines"),
-                (True, "spare", "Swing/Spare Machines"),
-            ):
-                team_rows = [row for fleet in ordered if (fleet in spares) == is_spare for row in by_fleet[fleet]]
-                if team_rows:
-                    result.append(dict(display_row(category, team_rows), summary_scope=tag,
-                                       summary_label=f"{category} - {label}", is_scope_total=1,
-                                       is_spare_scope_total=int(is_spare)))
+        for is_spare, tag, label in (
+            (False, "production", "Production Machines"),
+            (True, "spare", "Swing/Spare Machines"),
+        ):
+            team_rows = [row for fleet in ordered if (fleet in spares) == is_spare for row in by_fleet[fleet]]
+            if team_rows:
+                result.append(dict(display_row(category, team_rows), summary_scope=tag,
+                                   summary_label=f"{category} - {label}", is_scope_total=1,
+                                   is_spare_scope_total=int(is_spare)))
         for fleet in ordered:
             metrics = dict(display_row(category, by_fleet[fleet], fleet), is_spare_swing_unit=int(fleet in spares))
             for field in ("breakdown_reason", "planned_maintenance_reason"):
@@ -4225,53 +4223,73 @@ def _execute_month_end_industry(filters):
             "available_hrs": "Availability Hours",
             "available_hrs_above_100": "Use of Availability Hours",
             "mechanical_downtime": "Breakdown / Maintenance Hours",
-            "util_percent": "Scheduled-Hours Utilisation (%)",
         }.get(column["fieldname"])
         if label:
             column["label"] = _(label)
             column["width"] = max(column["width"], 155)
     index = next(i for i, column in enumerate(columns) if column["fieldname"] == "util_percent")
-    columns.insert(index, dict(label=_("Utilisation (%) - Use of Availability"), fieldname="use_of_availability_percent",
-                               fieldtype="Percent", precision=1, width=210))
+    columns[index] = dict(label=_("Utilisation (%) - Use of Availability"), fieldname="use_of_availability_percent",
+                               fieldtype="Percent", precision=1, width=210)
     _month_end_add_planned_reason_column(columns)
     return (
-        columns, _month_end_industry_rows(filters),
-        _("Industry Utilisation uses Use of Availability and matches the Daily dashboard. Scheduled-Hours Utilisation is shown separately as a diagnostic."),
+        columns, _month_end_industry_rows(filters), None,
     )
+
+
+MONTH_END_PRIME_CATEGORIES = ("ADT", "Excavator", "Dozer")
+
+
+def _month_end_report_tree(rows):
+    """Arrange existing calculated rows for Frappe’s native indent-based tree."""
+    categories = defaultdict(list)
+    other = []
+    for row in rows or ():
+        category = row.get("asset_category")
+        if category:
+            categories[category].append(row)
+        elif not row.get("is_separator"):
+            other.append(dict(row, indent=0))
+
+    priority = {category: i for i, category in enumerate(MONTH_END_PRIME_CATEGORIES)}
+    output = []
+    for category in sorted(categories, key=lambda key: priority.get(key, len(priority))):
+        group = categories[category]
+        scopes = {r.get("summary_scope"): r for r in group if r.get("is_scope_total")}
+        if "overall" not in scopes:
+            output.extend(dict(r, indent=0) for r in group)
+            continue
+
+        output.append(dict(scopes["overall"], indent=0))
+        machines_by_scope = defaultdict(list)
+        for row in group:
+            if not row.get("is_scope_total"):
+                tag = "spare" if row.get("is_spare_swing_unit") else "production"
+                machines_by_scope[tag].append(row)
+
+        for tag in ("production", "spare"):
+            if tag not in scopes:
+                output.extend(dict(r, indent=1) for r in machines_by_scope[tag])
+        for tag in ("production", "spare"):
+            if tag in scopes:
+                output.append(dict(scopes[tag], indent=1))
+                output.extend(dict(r, indent=2) for r in machines_by_scope[tag])
+
+    return output + other
 
 
 def execute(filters=None):
     filters = frappe._dict(filters or {})
-    if filters.get("au_target_filter") == INDUSTRY_FORMULA:
-        return _execute_month_end_industry(filters)
+    filters["au_target_filter"] = filters.get("au_target_filter") or INDUSTRY_FORMULA
+    if filters["au_target_filter"] == INDUSTRY_FORMULA:
+        columns, rows, *tail = _execute_month_end_industry(filters)
+        return columns, _month_end_report_tree(rows), *tail
 
-    result = _month_end_execute_before_is538_dedupe(
-        filters
-    )
-
-    if not result:
-        return result
-
-    # Standard Script Report:
-    # (columns, data, ...)
-    if isinstance(result, tuple):
-        result = list(result)
-
-        if len(result) > 1:
-            result[1] = (
-                _month_end_remove_duplicate_is538(
-                    result[1]
-                )
-            )
-
-        return tuple(result)
-
-    # Defensive support if this report returns a list.
+    result = _month_end_execute_before_is538_dedupe(filters)
+    if isinstance(result, tuple) and len(result) > 1:
+        columns, rows, *tail = result
+        return columns, _month_end_report_tree(_month_end_remove_duplicate_is538(rows)), *tail
     if isinstance(result, list):
-        return _month_end_remove_duplicate_is538(
-            result
-        )
-
+        return _month_end_report_tree(_month_end_remove_duplicate_is538(result))
     return result
 
 
