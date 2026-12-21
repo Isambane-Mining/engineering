@@ -348,6 +348,10 @@ class Engine24Tests(unittest.TestCase):
         with patch.object(c, '_', side_effect=lambda text: text), \
                 patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 21)):
             tree, warnings = c.build_rows(f, assets, days, preuse, pbm)
+            scopes = {(row["fleet_number"], row["shift_date"]): row["is_spare_swing_unit"]
+                      for row in tree if row.get("indent") == 2}
+            self.assertEqual(scopes, {("IS01", "2026-12-18"): True, ("IS01", "2026-12-19"): True,
+                                      ("IS02", "2026-12-18"): False, ("IS02", "2026-12-19"): False})
             atoms = [row for row in tree if row.get('is_atomic')]
             idle = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-19']
             active = [row for row in atoms if row['fleet_number']=='IS01' and row['shift_date']=='2026-12-18']
@@ -426,10 +430,12 @@ class Engine24Tests(unittest.TestCase):
                 row = dict(source)
                 engine.apply_au_percentage_basis([row], basis)
                 atom = c.engine_values(row)
-                atom.update(engine_shift=row, asset_type='ADT', fleet_number='IS01',
+                atom.update(engine_shift=dict(row, is_spare_swing_unit=1), asset_type='ADT', fleet_number='IS01',
                             site='LAB', shift_date='2026-12-01', shift=row['shift'], is_atomic=True)
                 atoms.append(atom)
-            total = c.build_report_tree(atoms, 'Isambane Formula', basis)[-1]
+            tree = c.build_report_tree(atoms, 'Isambane Formula', basis)
+            self.assertIs(next(row for row in tree if row["indent"] == 2)["is_spare_swing_unit"], True)
+            total = tree[-1]
             self.assertEqual(total['working_hours'], 18)
             self.assertEqual(total['availability_available'], 22)
             self.assertAlmostEqual(total['availability_percent'], round(22 / 24 * 100 * multiplier, 3) / 100)

@@ -300,6 +300,12 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
 
                 # Collect the actual scheduled rows first: an active spare includes
                 # every scheduled shift of its day, not only the shift it worked.
+                machine_scope = f.get("machine_scope", "All Machines")
+                is_spare_swing_unit = machine_scope == "Spare Machines" or (
+                    machine_scope == "All Machines"
+                    and any(str(value).strip() in planning.get("spare_assets", ())
+                            for value in (asset.name, asset.asset_name))
+                )
                 day_rows = []
                 for shift in sorted(shifts):
                     # a moved machine counts at the site it was at when the shift started
@@ -348,6 +354,7 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
 
                     row.update(
                         site=asset.location,
+                        is_spare_swing_unit=is_spare_swing_unit,
                         asset_type=asset.asset_category,
                         fleet_number=asset.asset_name,
                         shift_date=str(day),
@@ -366,9 +373,8 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
 
                     day_rows.append(row)
 
-                if (f.get("machine_scope", "All Machines") == "All Machines"
-                        and any(str(value).strip() in planning.get("spare_assets", ())
-                                for value in (asset.name, asset.asset_name))
+                if (machine_scope == "All Machines"
+                        and is_spare_swing_unit
                         and not any(row["working_hours"] > 0 for row in day_rows)):
                     for row in day_rows:
                         row["utilisation_available"] = 0.0
@@ -509,6 +515,9 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
             row["asset"] = str(identity.get("shift_date"))
         elif indent == 2:
             row["asset"] = identity.get("fleet_number")
+            scope_source = identity if industry else identity["engine_shift"]
+            if "is_spare_swing_unit" in scope_source:
+                row["is_spare_swing_unit"] = bool(scope_source["is_spare_swing_unit"])
             row.update(show_breakdown_notes(children))
             if industry:
                 row["shift_details"] = [
@@ -542,7 +551,7 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
 
 def get_columns(formula='Industry Formula'):
     industry = formula == 'Industry Formula'
-    specifications = [('Asset', 'asset', 'Data', 120),
+    specifications = [('Asset', 'asset', 'Data', 245),
         ('Asset Type', 'asset_type', 'Data', 120), ('Shift Hours (h)' if industry else 'Total Hours (24h)', 'total_hours', 'Float', 135),
         ('Raw Breakdowns (h)' if industry else 'Breakdowns (h)', 'breakdown_hours', 'Float', 135),
         ('Raw Planned Maintenance (h)' if industry else 'Planned Maintenance (h)', 'planned_maintenance_hours', 'Float', 175),

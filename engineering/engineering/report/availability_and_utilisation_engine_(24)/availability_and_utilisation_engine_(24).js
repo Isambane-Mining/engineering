@@ -787,6 +787,14 @@
             }
 
             if (data?.excluded_shift) rendered = `<span class="au24-excluded" title="${escape(__('Original Engine integrity exclusion: this shift is not included in parent or bottom totals.'))}">${rendered}</span>`;
+            if (column.fieldname === 'asset' && data?.indent === 2 && !data.is_total_row
+                    && typeof data.is_spare_swing_unit === 'boolean') {
+                const spare = data.is_spare_swing_unit;
+                const label = spare ? __('Swing/Spare') : __('Production');
+                const colour = spare ? '#4b0082' : '#1e3a8a';
+                const background = spare ? '#e6d6ff' : '#dbeafe';
+                rendered += ` <span class="au24-machine-scope" style="background:${background};color:${colour};padding:2px 6px;border-radius:6px;white-space:nowrap">${escape(label)}</span>`;
+            }
             if (data && data.indent < 3 && !data.is_total_row) rendered = `<span class="au24-tree-summary">${rendered}</span>`;
             if (data?.indent === 3 && !data.is_total_row && column.fieldname === 'asset' && ['Day', 'Night'].includes(data.shift)) {
                 rendered = `<span class="au24-shift-${data.shift.toLowerCase()}">${rendered}</span>`;

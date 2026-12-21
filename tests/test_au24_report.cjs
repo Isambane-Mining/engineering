@@ -187,3 +187,16 @@ test('breakdown text displays safely with a hover title and leaves empty summari
         assert.equal(settings.formatter(undefined, null, column, { indent: 0, is_total_row: true }, String), '');
     }
 });
+
+test('machine labels distinguish Production blue and Swing/Spare purple without colouring metrics', () => {
+    const { settings } = load();
+    const render = (field, indent, spare) => settings.formatter('EX01', 0,
+        { fieldname: field }, { indent, is_spare_swing_unit: spare }, String);
+    assert.match(render('asset', 2, true), /#e6d6ff/);
+    assert.match(render('asset', 2, true), /Swing\/Spare/);
+    assert.match(render('asset', 2, false), /#dbeafe/);
+    assert.match(render('asset', 2, false), /Production/);
+    assert.doesNotMatch(render('asset', 2, undefined), /au24-machine-scope/);
+    assert.doesNotMatch(render('asset', 3, true), /au24-machine-scope/);
+    assert.doesNotMatch(render('working_hours', 2, true), /au24-machine-scope/);
+});
