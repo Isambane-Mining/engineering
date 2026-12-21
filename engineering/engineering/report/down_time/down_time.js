@@ -824,6 +824,19 @@ function format_downtime_duration(value) {
     return parts.join(" ");
 }
 
+function render_downtime_classification(row, editable) {
+    if (row.downtime_type !== "Breakdown") return "";
+    const escape = frappe.utils.escape_html;
+    const label = escape(__("Failure Classification"));
+    const classification = escape(row.failure_classification || __("Not recorded"));
+    const value = editable && row.breakdown_docname
+        ? '<button type="button" class="btn btn-default btn-xs dt-edit-classification">' + classification + '</button>'
+        : classification;
+    return '<div class="mobile-downtime-row full-width">' +
+        '<span class="mobile-downtime-label">' + label + ':</span><br>' + value + '</div>';
+}
+
+
 function render_downtime_cards(report, data = report.data || [], build_summary = true) {
     const $report = report.$report;
     $report.find(".mobile-downtime-wrapper, .downtime-desktop-verify-wrapper").remove();
@@ -958,14 +971,7 @@ function render_downtime_cards(report, data = report.data || [], build_summary =
                         ${frappe.utils.escape_html(row.breakdown_reason || "")}
                     </div>
 
-                    <div class="mobile-downtime-row full-width">
-                        <span class="mobile-downtime-label">Failure Classification:</span><br>
-                        ${frappe.utils.escape_html(
-                            row.downtime_type === "Breakdown"
-                                ? (row.failure_classification || "Not recorded")
-                                : "Not applicable"
-                        )}
-                    </div>
+                    ${render_downtime_classification(row, !build_summary)}
 
                     <div class="mobile-downtime-row">
                         <span class="mobile-downtime-label">Resolution:</span><br>
@@ -4013,6 +4019,80 @@ function load_downtime_summary_readonly(report) {
 }
 
 
+async function open_downtime_classification_editor(report, result, department, record_id, button) {
+    const scope = {
+        report_date: report.get_filter_value("report_date"),
+        site: report.get_filter_value("site"),
+        shift: report.get_filter_value("shift") || "",
+        department,
+        breakdown_name: record_id,
+    };
+    const method = "engineering.engineering.report.down_time.downtime_verification.";
+    const stillSelected = () => frappe.query_report === report && report.report_name === "Down Time" &&
+        scope.report_date === report.get_filter_value("report_date") &&
+        scope.site === report.get_filter_value("site") &&
+        scope.shift === (report.get_filter_value("shift") || "");
+
+    button.disabled = true;
+    let edit;
+    try {
+        edit = await frappe.xcall(method + "get_breakdown_classification_edit", scope, "GET");
+    } finally {
+        button.disabled = false;
+    }
+    if (!edit || !button.isConnected || !stillSelected()) return;
+
+    const fields = [{
+        fieldname: "classification",
+        label: __("Failure Classification"),
+        fieldtype: "Link",
+        options: "Breakdown Failure Classification",
+        reqd: 1,
+        default: edit.classification,
+    }];
+    if (edit.requires_reason) {
+        fields.push({
+            fieldname: "correction_reason",
+            label: __("Classification Correction Reason"),
+            fieldtype: "Small Text",
+            reqd: 1,
+        });
+    }
+
+    const dialog = new frappe.ui.Dialog({
+        title: __("Edit Failure Classification"),
+        fields,
+        primary_action_label: __("Save Classification"),
+        async primary_action(values) {
+            if (!values || !button.isConnected || !stillSelected()) return;
+            if (values.classification === edit.classification) {
+                dialog.hide();
+                return;
+            }
+            dialog.disable_primary_action();
+            try {
+                const saved = await frappe.xcall(method + "update_breakdown_classification", {
+                    ...scope,
+                    classification: values.classification,
+                    correction_reason: values.correction_reason,
+                    expected_modified: edit.modified,
+                }, "POST");
+                const record = result.all_records.find(row => row.breakdown_docname === record_id);
+                if (record) record.failure_classification = saved.classification;
+                if (button.isConnected && stillSelected()) button.textContent = saved.classification;
+                dialog.hide();
+                frappe.show_alert({message: __("Failure Classification saved."), indicator: "green"});
+            } catch (error) {
+                // Frappe displays the server error; keep the picker open for correction.
+            } finally {
+                dialog.enable_primary_action();
+            }
+        },
+    });
+    dialog.show();
+}
+
+
 // LAB verification interface: controls are rendered against the
 // authoritative outstanding record IDs returned by the server.
 function setup_downtime_submission_ui(result, department, cacheKey) {
@@ -4071,6 +4151,13 @@ function setup_downtime_submission_ui(result, department, cacheKey) {
         const id = String($inputs.first().attr("data-record-key") || "");
 
         $card.attr("data-verification-id", id);
+
+        $card.find(".dt-edit-classification").off("click.dt_classification")
+            .on("click.dt_classification", function () {
+                if (!id || !available.has(id)) return;
+                open_downtime_classification_editor(frappe.query_report, result, department, id, this)
+                    .catch(() => {}); // Frappe displays the server error.
+            });
 
         $inputs.off("change.dt_preview change.dt_submission");
 

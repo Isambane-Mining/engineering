@@ -149,3 +149,58 @@ test('late responses and legacy sign-off do not rebuild cards for the wrong scop
     assert.deepEqual(rows, []);
     assert.deepEqual(submission, []);
 });
+
+test('only Breakdown cards show the classification field, and only live verification cards offer editing', () => {
+    const ctx = vm.createContext({
+        __: text => text,
+        frappe: { utils: { escape_html: s => String(s).replaceAll('<', '&lt;').replaceAll('>', '&gt;') } },
+    });
+    const start = source.indexOf('function render_downtime_classification(');
+    const end = source.indexOf('function render_downtime_cards(', start);
+    vm.runInContext(source.slice(start, end), ctx);
+    assert.equal(ctx.render_downtime_classification({ downtime_type: 'Planned Maintenance' }, true), '');
+    const row = { downtime_type: 'Breakdown', breakdown_docname: 'BD-1', failure_classification: '<Cooling>' };
+    const edit = ctx.render_downtime_classification(row, true);
+    assert.match(edit, /dt-edit-classification/);
+    assert.match(edit, /&lt;Cooling&gt;/);
+    assert.doesNotMatch(ctx.render_downtime_classification(row, false), /dt-edit-classification/);
+});
+
+test('inline picker saves only the exact breakdown and keeps verification state', async () => {
+    const { ctx, report } = loadVerification();
+    const button = { disabled: false, isConnected: true, textContent: 'Cooling' };
+    const result = { all_records: [
+        { breakdown_docname: 'BD-1', failure_classification: 'Cooling', verification_status: 'Not Verified' },
+        { breakdown_docname: 'BD-2', failure_classification: 'Electrical' },
+    ] };
+    const calls = [];
+    let settings;
+    ctx.frappe.xcall = async (method, args, type) => {
+        calls.push({ method, args, type });
+        return calls.length === 1
+            ? { classification: 'Cooling', modified: 'revision', requires_reason: true }
+            : { classification: 'Hydraulic' };
+    };
+    ctx.frappe.show_alert = () => {};
+    ctx.frappe.ui = { Dialog: class {
+        constructor(s) { settings = s; }
+        show() {}
+        hide() {}
+        disable_primary_action() {}
+        enable_primary_action() {}
+    } };
+    await ctx.open_downtime_classification_editor(report, result, 'Engineering', 'BD-1', button);
+    assert.equal(calls[0].type, 'GET');
+    assert.equal(settings.fields[0].options, 'Breakdown Failure Classification');
+    assert.equal(settings.fields[1].reqd, 1);
+    await settings.primary_action({ classification: 'Hydraulic', correction_reason: 'Checked mechanic report' });
+    assert.match(calls[1].method, /update_breakdown_classification$/);
+    assert.equal(calls[1].type, 'POST');
+    assert.equal(calls[1].args.breakdown_name, 'BD-1');
+    assert.equal(calls[1].args.expected_modified, 'revision');
+    assert.equal(calls[1].args.correction_reason, 'Checked mechanic report');
+    assert.equal(button.textContent, 'Hydraulic');
+    assert.equal(result.all_records[0].verification_status, 'Not Verified');
+    assert.equal(result.all_records[1].failure_classification, 'Electrical');
+    assert.equal(calls.length, 2);
+});
