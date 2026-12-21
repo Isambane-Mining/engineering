@@ -127,7 +127,11 @@ def put_back_machine(settlement):
 	doc = frappe.get_doc(SETTLEMENT, settlement)
 	doc.check_permission("write")
 	report.check_access("Asset", doc.asset)
-	open_settlements = frappe.get_all(SETTLEMENT, filters={"asset": doc.asset, "reopened": 0}, pluck="name")
+	open_settlements = frappe.get_all(
+		SETTLEMENT,
+		filters={"asset": doc.asset, "reopened": 0, "fault_code": ["is", "not set"]},
+		pluck="name",
+	)
 	for name in open_settlements:
 		other = frappe.get_doc(SETTLEMENT, name)
 		other.reopened = 1
@@ -155,6 +159,9 @@ def rank_site(filters):
 	attach_machine_tickets(
 		with_faults, tickets, report.get_ticket_closers([t for rows in tickets.values() for t in rows])
 	)
+	dismissals = report.get_dismissals([machine["asset"] for machine in with_faults])
+	for machine in with_faults:
+		report.attach_dismissals(machine["faults"], dismissals.get(machine["asset"], {}))
 	views = report.get_views(
 		[machine["asset"] for machine in with_faults],
 		report.seen_since([fault for machine in with_faults for fault in machine["faults"]]),
@@ -182,17 +189,8 @@ def site_machines(site):
 
 
 def ticket_records(assets):
-	"""The machines' fault tickets (Machine Report's get_tickets for many machines), newest first."""
-	if not assets:
-		return {}
-	rows = frappe.get_all(
-		report.TICKET_DOCTYPE,
-		filters={"asset": ["in", assets], "description_of_breakdown": ["like", "[%"]},
-		fields=report.TICKET_FIELDS,
-		order_by="creation desc",
-		limit_page_length=0,
-	)
-	return _group(report.name_ticket_openers(rows))
+	"""{asset: the machine's fault tickets, newest first} (Machine Report's fetch_tickets)."""
+	return _group(report.fetch_tickets(assets))
 
 
 def latest_settlements(assets):
@@ -200,7 +198,7 @@ def latest_settlements(assets):
 		return {}
 	rows = frappe.get_all(
 		SETTLEMENT,
-		filters={"asset": ["in", assets], "reopened": 0},
+		filters={"asset": ["in", assets], "reopened": 0, "fault_code": ["is", "not set"]},
 		fields=["name", "asset", "settled_on", "settled_by", "note"],
 		order_by="settled_on desc",
 	)

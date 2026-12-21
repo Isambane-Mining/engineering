@@ -29,13 +29,14 @@ SHIFT_LIST_SIZE = 10
 
 
 def record_ticket_closer(doc, method=None):
-	"""Mechanical Service Report on_update: a timeline comment by whoever closed a fault ticket."""
-	if (
-		doc.status == "Closed"
-		and doc.has_value_changed("status")
-		and report.parse_ticket(doc.description_of_breakdown)
-	):
-		doc.add_comment("Info", report.TICKET_CLOSED_COMMENT)
+	"""Mechanical Service Report on_update: closing an MSR on a fault ticket's job card closes the
+	ticket; a comment on the job card's timeline records who closed it."""
+	if not (doc.status == "Closed" and doc.has_value_changed("status") and doc.job_card_number):
+		return
+	if frappe.db.get_value(report.TICKET_DOCTYPE, doc.job_card_number, "fault_code"):
+		frappe.get_doc(report.TICKET_DOCTYPE, doc.job_card_number).add_comment(
+			"Info", report.TICKET_CLOSED_COMMENT
+		)
 
 
 def queue_critical_alert(doc, method=None):
@@ -70,6 +71,7 @@ def send_critical_alert(asset, fault_code):
 		tickets,
 		report.get_ticket_closers(tickets),
 	)
+	report.attach_dismissals(rows, report.get_dismissals([asset]).get(asset, {}))
 	fault = next(
 		(
 			row

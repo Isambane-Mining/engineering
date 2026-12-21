@@ -206,15 +206,16 @@ class FaultTicketTests(unittest.TestCase):
 		}
 		result = run(grades)
 		ticket = {
-			"name": "TEST-MSR-1",
+			"name": "TEST-JC-1",
+			"fault_code": "1.1",
+			"artisan_fullname": "Test Artisan",
 			"status": "Open",
-			"description_of_breakdown": "[1.1] Coolant low\nPriority: Critical\nAssigned to: Engineering Foreman",
 			"end_time": None,
 		}
 		top.attach_machine_tickets(result["machines"], {"A1": [ticket]})
 		rows = {r["asset"]: r for r in top.build_rows(result, filters())}
-		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-MSR-1")
-		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Engineering Foreman")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-JC-1")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Test Artisan")
 		self.assertNotIn("ticket", rows["A2"]["faults"][0])
 
 
@@ -599,7 +600,12 @@ class PutBackTests(unittest.TestCase):
 
 		stand_in.get_doc = lambda doctype, name: Settlement(name)
 		stand_in.get_all = lambda doctype, filters=None, pluck=None, **kwargs: (
-			["MRS-00002", "MRS-00001"] if doctype == top.SETTLEMENT and filters["reopened"] == 0 else []
+			# Only machine settlements: a dismissed fault code stays dismissed.
+			["MRS-00002", "MRS-00001"]
+			if doctype == top.SETTLEMENT
+			and filters["reopened"] == 0
+			and filters["fault_code"] == ["is", "not set"]
+			else []
 		)
 		with patch.object(report, "check_access") as check:
 			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")

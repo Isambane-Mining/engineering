@@ -46,19 +46,21 @@
 	const TOP_FAULTS = 6;
 	const FAULT_RANK = { Critical: 2, High: 1 };
 
-	// The site's worst fault codes: Critical before High, then in the machines' ranking order.
+	// The site's worst fault codes that get a card: Critical before High, then in the machines'
+	// ranking order.
 	function top_faults(report) {
 		const site = report.get_filter_value("site") || "";
-		return (report.data || [])
-			.flatMap((row, order) =>
-				(row.faults || []).map((fault) => ({
-					...fault,
-					asset: row.asset,
-					asset_category: row.category,
-					site,
-					order,
-				}))
-			)
+		const faults = (report.data || []).flatMap((row, order) =>
+			(row.faults || []).map((fault) => ({
+				...fault,
+				asset: row.asset,
+				asset_category: row.category,
+				site,
+				order,
+			}))
+		);
+		return engineering.fault_tickets
+			.card_faults(faults)
 			.sort((a, b) => (FAULT_RANK[b.severity] || 0) - (FAULT_RANK[a.severity] || 0) || a.order - b.order)
 			.slice(0, TOP_FAULTS);
 	}
@@ -159,10 +161,11 @@
 					const button = $(event.currentTarget);
 					put_back(report, button.attr("data-put-back"), button.attr("data-asset"));
 				})
-				.on("click.top_risk", "[data-fault]", (event) => {
-					const fault = top_faults(report)[Number($(event.currentTarget).attr("data-fault"))];
+				.on("click.top_risk", "[data-fault-action]", (event) => {
+					const button = $(event.currentTarget);
+					const fault = top_faults(report)[Number(button.attr("data-fault"))];
 					if (fault) {
-						engineering.fault_tickets.open(fault, () => report.refresh());
+						engineering.fault_tickets.act(button.attr("data-fault-action"), fault, () => report.refresh());
 					}
 				});
 		},

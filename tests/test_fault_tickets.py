@@ -153,22 +153,31 @@ class FaultListTests(unittest.TestCase):
 
 
 class TicketCloserTests(unittest.TestCase):
-	def ticket(self, status, changed=True, description="[1.1] Fault 1.1\nPriority: High"):
-		doc = MagicMock(status=status, description_of_breakdown=description)
+	def msr(self, status, changed=True, job_card="JC-1"):
+		doc = MagicMock(status=status, job_card_number=job_card)
 		doc.has_value_changed.return_value = changed
 		return doc
 
-	def test_comment_only_when_a_fault_ticket_closes(self):
-		closing = self.ticket("Closed")
-		alerts.record_ticket_closer(closing)
-		closing.add_comment.assert_called_once_with("Info", "Fault ticket closed")
-		for doc in (
-			self.ticket("Closed", changed=False),
-			self.ticket("Open"),
-			self.ticket("Closed", description="R/H strut"),
+	def test_closing_an_msr_comments_on_its_fault_ticket(self):
+		job_card = MagicMock()
+		db = MagicMock()
+		db.get_value.side_effect = lambda doctype, name, field: "1.1" if name == "JC-1" else None
+		with (
+			patch.object(stand_in, "db", db, create=True),
+			patch.object(stand_in, "get_doc", MagicMock(return_value=job_card), create=True),
 		):
-			alerts.record_ticket_closer(doc)
-			doc.add_comment.assert_not_called()
+			alerts.record_ticket_closer(self.msr("Closed"))
+			job_card.add_comment.assert_called_once_with("Info", "Fault ticket closed")
+			job_card.add_comment.reset_mock()
+			# Not closed now, still open, no job card, or a job card that isn't a fault ticket.
+			for doc in (
+				self.msr("Closed", changed=False),
+				self.msr("Open"),
+				self.msr("Closed", job_card=""),
+				self.msr("Closed", job_card="JC-2"),
+			):
+				alerts.record_ticket_closer(doc)
+			job_card.add_comment.assert_not_called()
 
 
 if __name__ == "__main__":

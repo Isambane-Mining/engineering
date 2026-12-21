@@ -210,7 +210,8 @@ const FAULT_ROWS = [
 		category: "ADT",
 		faults: [
 			{ fault_code: "2.2", indicator: "Harsh braking", severity: "High", detail: "CCU 2.2" },
-			{ fault_code: "1.1", indicator: "Coolant <low>", severity: "Critical", detail: "ECU 1.1", ticket: "TEST-MSR-1", ticket_status: "Open" },
+			{ fault_code: "1.1", indicator: "Coolant <low>", severity: "Critical", detail: "ECU 1.1", ticket: "TEST-JC-1", ticket_status: "Open" },
+			{ fault_code: "7.7", indicator: "Dismissed one", severity: "Critical", detail: "ECU 7.7", dismissed: { by: "Test User" } },
 		],
 	},
 	{
@@ -276,15 +277,18 @@ test("top 6 fault tickets: Critical first, then in ranking order, with the machi
 	assert.match(panel.content, /Ticket open/);
 });
 
-test("tapping a top fault opens its ticket form for that machine and site", async () => {
+test("a top fault card's button acts on that machine and site", async () => {
 	const { definition, report, handlers, context } = await topRiskPage();
-	const opened = [];
-	context.engineering.fault_tickets.open = (fault) => opened.push(fault);
+	const pressed = [];
+	context.engineering.fault_tickets.act = (action, fault) => pressed.push({ action, fault });
 	definition.onload(report);
 	await definition.after_refresh(report);
-	handlers["click.top_risk [data-fault]"]({ currentTarget: { __element: true, attrs: { "data-fault": "1" } } });
-	assert.equal(opened.length, 1);
-	const { asset, asset_category, site, fault_code } = opened[0];
+	handlers["click.top_risk [data-fault-action]"]({
+		currentTarget: { __element: true, attrs: { "data-fault": "1", "data-fault-action": "open" } },
+	});
+	assert.equal(pressed.length, 1);
+	assert.equal(pressed[0].action, "open");
+	const { asset, asset_category, site, fault_code } = pressed[0].fault;
 	assert.deepEqual({ asset, asset_category, site, fault_code }, {
 		asset: "TEST-ADT-02",
 		asset_category: "ADT",
