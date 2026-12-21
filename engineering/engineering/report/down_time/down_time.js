@@ -1269,7 +1269,7 @@ function get_avail_util_bubble_html(row) {
             <strong>${label}</strong>
             <div class="downtime-avail-util-values">
                 <div class="downtime-avail-util-value ${availability_class}">Avail<br>${availability}</div>
-                <div class="downtime-avail-util-value ${utilisation_class}">Util<br>${utilisation}</div>
+                <div class="downtime-avail-util-value ${utilisation_class}" title="Use of Availability">Use of Avail.<br>${utilisation}</div>
             </div>
             <div class="downtime-avail-util-hours">
                 Avg Work: ${working_hours} &nbsp;|&nbsp; Avg Breakdown: ${breakdown_hours}
