@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"skzRE6WTC2\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h1\\\">Engineering</span>\", \"col\": 12}}, {\"id\": \"sZDBbZCI3L\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h3\\\">Dashboards</span>\", \"col\": 12}}, {\"id\": \"fleetMgmtShortcut1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fleet Management Dashboard\", \"col\": 4}}, {\"id\": \"siteDashboard\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Site Dashboard\", \"col\": 4}}, {\"id\": \"engineeringProductionReports\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Engineering and Production Reports\", \"col\": 4}}, {\"id\": \"LtXdvfLbmE\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Weekly A & U Dashboard\", \"col\": 4}}, {\"id\": \"machinesAvailableShortcut\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Machines Available\", \"col\": 4}}, {\"id\": \"lKxVpGPEZa\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Availability & Utilisation Dashboard\", \"col\": 4}}, {\"id\": \"scServScheDash\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Service Schedule Dashboard\", \"col\": 4}}, {\"id\": \"scFleeCompDash\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fleet Compliance Dashboard\", \"col\": 4}}, {\"id\": \"scContRoomCorrDash\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Control Room Correction Dashboard\", \"col\": 4}}, {\"id\": \"aCmzuqPZli\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Weekly Performance Tool\", \"col\": 4}}, {\"id\": \"spacerCapture\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"headerCapture\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h3\\\">Capture</span>\", \"col\": 12}}, {\"id\": \"cardAUCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"A & U Capture\", \"col\": 4}}, {\"id\": \"cardWorkshopCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"Workshop Capture\", \"col\": 4}}, {\"id\": \"cardLegalsCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals Capture\", \"col\": 4}}, {\"id\": \"spacerCapture3\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cardMachineCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"Machine Capture\", \"col\": 4}}, {\"id\": \"cardFleetCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"Fleet Capture\", \"col\": 4}}, {\"id\": \"cardPlanningCapture\", \"type\": \"card\", \"data\": {\"card_name\": \"Planning Capture\", \"col\": 4}}, {\"id\": \"spacerReports\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"headerReports\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h3\\\">Reports</span>\", \"col\": 12}}, {\"id\": \"cardDowntimeReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Downtime Reports\", \"col\": 4}}, {\"id\": \"cardConditionReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Condition Reports\", \"col\": 4}}, {\"id\": \"cardAUReports\", \"type\": \"card\", \"data\": {\"card_name\": \"A & U Reports\", \"col\": 4}}, {\"id\": \"spacerReports3\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cardLegalsReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals Reports\", \"col\": 4}}, {\"id\": \"cardDieselReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Diesel Reports\", \"col\": 4}}, {\"id\": \"cardFleetReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Fleet Reports\", \"col\": 4}}, {\"id\": \"spacerReports6\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cardProductivityReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Productivity Reports\", \"col\": 4}}, {\"id\": \"cardMachineReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Machine Reports\", \"col\": 4}}, {\"id\": \"spacerSettings\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"headerSettings\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h3\\\">Settings</span>\", \"col\": 12}}, {\"id\": \"cardLegalsandIntegrationSettings\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals and Integration Settings\", \"col\": 4}}, {\"id\": \"cardEngineeringSettings\", \"type\": \"card\", \"data\": {\"card_name\": \"Engineering Settings\", \"col\": 4}}, {\"id\": \"cardEmailAlerts\", \"type\": \"card\", \"data\": {\"card_name\": \"Email Alerts\", \"col\": 4}}, {\"id\": \"spacerUnfinished\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"headerUnfinished\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h3\\\">Unfinished</span>\", \"col\": 12}}, {\"id\": \"cardUnfinishedMOS\", \"type\": \"card\", \"data\": {\"card_name\": \"MOS\", \"col\": 4}}, {\"id\": \"cardUnfinishedMachines\", \"type\": \"card\", \"data\": {\"card_name\": \"Machines\", \"col\": 4}}, {\"id\": \"cardUnfinishedTyres\", \"type\": \"card\", \"data\": {\"card_name\": \"Tyres\", \"col\": 4}}, {\"id\": \"spacerUnfinished3\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cardUnfinishedTyreReports\", \"type\": \"card\", \"data\": {\"card_name\": \"Tyre Reports\", \"col\": 4}}]",
+ "content": "[{\"id\": \"hdr01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h2\\\"><b>Capture</b></span>\", \"col\": 12}}, {\"id\": \"par02\", \"type\": \"paragraph\", \"data\": {\"text\": \"<span class=\\\"text-muted\\\">Forms filled in on site by the workshop, planners and clerks.</span>\", \"col\": 12}}, {\"id\": \"cd03\", \"type\": \"card\", \"data\": {\"card_name\": \"A & U Capture\", \"col\": 4}}, {\"id\": \"cd04\", \"type\": \"card\", \"data\": {\"card_name\": \"Workshop Capture\", \"col\": 4}}, {\"id\": \"cd05\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals Capture\", \"col\": 4}}, {\"id\": \"sp06\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd07\", \"type\": \"card\", \"data\": {\"card_name\": \"Machine Capture\", \"col\": 4}}, {\"id\": \"cd08\", \"type\": \"card\", \"data\": {\"card_name\": \"Fleet Capture\", \"col\": 4}}, {\"id\": \"cd09\", \"type\": \"card\", \"data\": {\"card_name\": \"Planning Capture\", \"col\": 4}}, {\"id\": \"sp10\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"hdr11\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h2\\\"><b>Reports &amp; Dashboards</b></span>\", \"col\": 12}}, {\"id\": \"par12\", \"type\": \"paragraph\", \"data\": {\"text\": \"<span class=\\\"text-muted\\\">Dashboards first, then the reports, by topic.</span>\", \"col\": 12}}, {\"id\": \"hdr13\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Availability and Downtime</b></span>\", \"col\": 12}}, {\"id\": \"sc14\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Weekly A & U Dashboard\", \"col\": 4}}, {\"id\": \"sc15\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Machines Available\", \"col\": 4}}, {\"id\": \"sc16\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Availability & Utilisation Dashboard\", \"col\": 4}}, {\"id\": \"sc17\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Control Room Correction Dashboard\", \"col\": 4}}, {\"id\": \"sp18\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd19\", \"type\": \"card\", \"data\": {\"card_name\": \"Downtime Reports\", \"col\": 4}}, {\"id\": \"cd20\", \"type\": \"card\", \"data\": {\"card_name\": \"A & U Reports\", \"col\": 4}}, {\"id\": \"hdr21\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Machines and Condition</b></span>\", \"col\": 12}}, {\"id\": \"sc22\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Service Schedule Dashboard\", \"col\": 4}}, {\"id\": \"sc23\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reliability Engineering\", \"col\": 4}}, {\"id\": \"sc24\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Monthly TMM Assurance\", \"col\": 4}}, {\"id\": \"sc25\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Machine Reliability\", \"col\": 4}}, {\"id\": \"sp26\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd27\", \"type\": \"card\", \"data\": {\"card_name\": \"Condition Reports\", \"col\": 4}}, {\"id\": \"cd28\", \"type\": \"card\", \"data\": {\"card_name\": \"Machine Reports\", \"col\": 4}}, {\"id\": \"hdr29\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Fleet and Legals</b></span>\", \"col\": 12}}, {\"id\": \"sc30\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fleet Management Dashboard\", \"col\": 4}}, {\"id\": \"sc31\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fleet Compliance Dashboard\", \"col\": 4}}, {\"id\": \"sc32\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Vehicle Licence Expiration\", \"col\": 4}}, {\"id\": \"sc33\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Engineering Legals Monthly Summary\", \"col\": 4}}, {\"id\": \"sp34\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd35\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals Reports\", \"col\": 4}}, {\"id\": \"cd36\", \"type\": \"card\", \"data\": {\"card_name\": \"Fleet Reports\", \"col\": 4}}, {\"id\": \"hdr37\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Site and Productivity</b></span>\", \"col\": 12}}, {\"id\": \"sc38\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Site Dashboard\", \"col\": 4}}, {\"id\": \"sc39\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Engineering and Production Reports\", \"col\": 4}}, {\"id\": \"sc40\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"ADT Hourly Productivity\", \"col\": 4}}, {\"id\": \"sc41\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"HOD Presentation\", \"col\": 4}}, {\"id\": \"sc42\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Weekly Performance Tool\", \"col\": 4}}, {\"id\": \"sp43\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd44\", \"type\": \"card\", \"data\": {\"card_name\": \"Productivity Reports\", \"col\": 4}}, {\"id\": \"hdr45\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Diesel</b></span>\", \"col\": 12}}, {\"id\": \"cd46\", \"type\": \"card\", \"data\": {\"card_name\": \"Diesel Reports\", \"col\": 4}}, {\"id\": \"sp47\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"hdr48\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h2\\\"><b>Settings &amp; Retired</b></span>\", \"col\": 12}}, {\"id\": \"par49\", \"type\": \"paragraph\", \"data\": {\"text\": \"<span class=\\\"text-muted\\\">Setup lists, email alerts, and forms that are not in use.</span>\", \"col\": 12}}, {\"id\": \"cd50\", \"type\": \"card\", \"data\": {\"card_name\": \"Legals and Integration Settings\", \"col\": 4}}, {\"id\": \"cd51\", \"type\": \"card\", \"data\": {\"card_name\": \"Engineering Settings\", \"col\": 4}}, {\"id\": \"cd52\", \"type\": \"card\", \"data\": {\"card_name\": \"Email Alerts\", \"col\": 4}}, {\"id\": \"sp53\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd54\", \"type\": \"card\", \"data\": {\"card_name\": \"MOS\", \"col\": 4}}, {\"id\": \"cd55\", \"type\": \"card\", \"data\": {\"card_name\": \"Machines\", \"col\": 4}}, {\"id\": \"cd56\", \"type\": \"card\", \"data\": {\"card_name\": \"Tyres\", \"col\": 4}}, {\"id\": \"sp57\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"cd58\", \"type\": \"card\", \"data\": {\"card_name\": \"Tyre Reports\", \"col\": 4}}]",
  "creation": "2026-09-01 06:16:15.374789",
  "custom_blocks": [],
  "docstatus": 0,
@@ -342,7 +342,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Legals Reports",
-   "link_count": 2,
+   "link_count": 1,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -361,18 +361,8 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Engineering Legals Monthly Summary",
-   "link_count": 0,
-   "link_to": "engineering-legals-monthly-summary-link",
-   "link_type": "Page",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "Fleet Reports",
-   "link_count": 3,
+   "link_count": 1,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -384,26 +374,6 @@
    "link_count": 0,
    "link_to": "Fleet Compliance Overview",
    "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Licence Expiration Report",
-   "link_count": 0,
-   "link_to": "Licence Expiration",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Vehicle Licence Expiration",
-   "link_count": 0,
-   "link_to": "vehicle-licence-expiration",
-   "link_type": "Page",
    "onboard": 0,
    "type": "Link"
   },
@@ -460,7 +430,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Productivity Reports",
-   "link_count": 3,
+   "link_count": 1,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -472,26 +442,6 @@
    "link_count": 0,
    "link_to": "Support Equipment Hours Report",
    "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "ADT Hourly Productivity",
-   "link_count": 0,
-   "link_to": "adt-hourly-productivity",
-   "link_type": "Page",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "HOD Presentation",
-   "link_count": 0,
-   "link_to": "hod-presentation",
-   "link_type": "Page",
    "onboard": 0,
    "type": "Link"
   },
@@ -559,7 +509,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Machine Reports",
-   "link_count": 6,
+   "link_count": 3,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -591,36 +541,6 @@
    "link_count": 0,
    "link_to": "Machine Map",
    "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Reliability Engineering",
-   "link_count": 0,
-   "link_to": "reliability-engineering",
-   "link_type": "Page",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Monthly TMM Assurance",
-   "link_count": 0,
-   "link_to": "monthly-tmm-assurance",
-   "link_type": "Page",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Machine Reliability",
-   "link_count": 0,
-   "link_to": "machine-reliability",
-   "link_type": "Page",
    "onboard": 0,
    "type": "Link"
   },
@@ -697,7 +617,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Email Alerts",
-   "link_count": 3,
+   "link_count": 4,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -728,6 +648,16 @@
    "label": "Oil Sample Email Alerts",
    "link_count": 0,
    "link_to": "API Wearcheck Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Fault Email Alerts",
+   "link_count": 0,
+   "link_to": "Fault Alert Settings",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -1017,7 +947,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-15 16:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Engineering",
@@ -1040,7 +970,7 @@
  "sequence_id": 44.0,
  "shortcuts": [
   {
-   "color": "Yellow",
+   "color": "Grey",
    "doc_view": "",
    "label": "Site Dashboard",
    "link_to": "site-dashboard",
@@ -1061,7 +991,7 @@
    "type": "Page"
   },
   {
-   "color": "Blue",
+   "color": "Grey",
    "doc_view": "List",
    "label": "Weekly Performance Tool",
    "link_to": "Production Efficiency",
@@ -1069,21 +999,21 @@
    "type": "DocType"
   },
   {
-   "color": "Green",
+   "color": "Grey",
    "doc_view": "",
    "label": "Fleet Management Dashboard",
    "link_to": "Fleet Management",
    "type": "Dashboard"
   },
   {
-   "color": "Blue",
+   "color": "Grey",
    "doc_view": "",
    "label": "Engineering and Production Reports",
    "link_to": "engineering-and-production-reports",
    "type": "Page"
   },
   {
-   "color": "Blue",
+   "color": "Grey",
    "doc_view": "",
    "label": "Machines Available",
    "link_to": "machines-available",
@@ -1108,6 +1038,55 @@
    "doc_view": "",
    "label": "Control Room Correction Dashboard",
    "link_to": "downtime-correction-dashboard",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Engineering Legals Monthly Summary",
+   "link_to": "engineering-legals-monthly-summary-link",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Vehicle Licence Expiration",
+   "link_to": "vehicle-licence-expiration",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "ADT Hourly Productivity",
+   "link_to": "adt-hourly-productivity",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "HOD Presentation",
+   "link_to": "hod-presentation",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Reliability Engineering",
+   "link_to": "reliability-engineering",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Monthly TMM Assurance",
+   "link_to": "monthly-tmm-assurance",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Machine Reliability",
+   "link_to": "machine-reliability",
    "type": "Page"
   }
  ],
