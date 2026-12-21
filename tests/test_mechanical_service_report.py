@@ -23,16 +23,25 @@ with patch.dict(sys.modules, modules):
 
 
 class BreakdownReasonTest(unittest.TestCase):
-	def describe(self, reason, description="Typed by hand"):
-		doc = types.SimpleNamespace(breakdown_reason=reason, description_of_breakdown=description)
+	def describe(self, reason, description=""):
+		field = types.SimpleNamespace(options="\nOil Leak\nBrakes\nOther")
+		doc = types.SimpleNamespace(
+			breakdown_reason=reason,
+			description_of_breakdown=description,
+			meta=types.SimpleNamespace(get_field=lambda fieldname: field),
+		)
 		msr.MechanicalServiceReport.set_breakdown_description(doc)
 		return doc.description_of_breakdown
 
-	def test_a_listed_reason_is_the_description(self):
+	def test_a_listed_reason_is_the_description_unless_it_has_its_own(self):
 		self.assertEqual(self.describe("Oil Leak"), "Oil Leak")
-		# Other, or no reason (older MSRs), keeps what was typed.
-		self.assertEqual(self.describe("Other"), "Typed by hand")
-		self.assertEqual(self.describe(""), "Typed by hand")
+		# Picking another reason replaces the last one.
+		self.assertEqual(self.describe("Brakes", "Oil Leak"), "Brakes")
+		# A fault's text or a typed description stays; so does anything under Other or no reason.
+		fault_text = "[18036.31] Park Brake Burnout"
+		self.assertEqual(self.describe("Brakes", fault_text), fault_text)
+		self.assertEqual(self.describe("Other", "Typed by hand"), "Typed by hand")
+		self.assertEqual(self.describe("", "Typed by hand"), "Typed by hand")
 
 
 if __name__ == "__main__":

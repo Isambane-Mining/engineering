@@ -117,7 +117,7 @@
    "fieldname": "description_of_breakdown",
    "fieldtype": "Small Text",
    "label": "Description of Breakdown/Maintenance",
-   "depends_on": "eval:doc.breakdown_reason === \"Other\" || (!doc.breakdown_reason && doc.description_of_breakdown)",
+   "depends_on": "eval:doc.breakdown_reason === \"Other\" || (doc.description_of_breakdown && doc.description_of_breakdown !== doc.breakdown_reason)",
    "description": "Choose Other under Breakdown / Maintenance to type a description."
   },
   {
@@ -325,13 +325,13 @@
    "fieldname": "breakdown_reason",
    "fieldtype": "Select",
    "label": "Breakdown / Maintenance",
-   "options": "\nInspection\nStart Up Inspection\nPre-Use Inspection\nService\nOil Leak\nHydraulic Oil Leak\nNot Starting\nPark Brake Not Working\nLights Not Working\nAircon Not Working\nOil Sample Feedback\nOther"
+   "options": "\nInspection\nStart Up Inspection\nPre-Use Inspection\nService\nOil Leak\nHydraulic Oil Leak\nNot Starting\nPark Brake Not Working\nLights Not Working\nAircon Not Working\nOil Sample Feedback\nBrakes\nCooling System\nEngine Oil\nTransmission\nHydraulics\nElectrical\nOperator Behaviour\nOther"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-21 18:00:00.000000",
+ "modified": "2026-12-21 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Mechanical Service Report",

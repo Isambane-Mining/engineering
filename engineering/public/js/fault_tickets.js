@@ -20,6 +20,19 @@ engineering.fault_tickets = (() => {
 	const SEVERITIES = ["Critical", "High"];
 	const SEVERITY_PILLS = { Critical: "red", High: "red" };
 	const TICKET_PILLS = { Open: "orange", Closed: "green" };
+	// The MSR's Breakdown / Maintenance group for a fault, from words in its name; the first match
+	// wins, so harsh braking is operator behaviour, not brakes. Anything else is Other.
+	const FAULT_GROUPS = [
+		["Operator Behaviour", /harsh|over ?speed|abuse/i],
+		["Brakes", /brake/i],
+		["Cooling System", /coolant|overheat|radiator/i],
+		["Engine Oil", /engine oil|oil pressure/i],
+		["Transmission", /transmission|gearbox/i],
+		["Hydraulics", /hydraulic/i],
+		["Electrical", /battery|voltage|alternator|electric/i],
+	];
+	const fault_group = (fault) =>
+		(FAULT_GROUPS.find(([, words]) => words.test(fault.indicator || "")) || ["Other"])[0];
 
 	const esc = (text) => frappe.utils.escape_html(String(text ?? ""));
 	const pill = (label, colour) => `<span class="indicator-pill ${colour}">${esc(label)}</span>`;
@@ -123,7 +136,7 @@ engineering.fault_tickets = (() => {
 			service_date: frappe.datetime.get_today(),
 			asset: fault.asset,
 			service_breakdown: "Breakdown",
-			breakdown_reason: "Other",
+			breakdown_reason: fault_group(fault),
 			description_of_breakdown: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
 				.filter(Boolean)
 				.join("\n"),
@@ -154,5 +167,5 @@ engineering.fault_tickets = (() => {
 		}
 	}
 
-	return { SEVERITIES, cards, panel, card_faults, act, is_unattended };
+	return { SEVERITIES, FAULT_GROUPS, cards, panel, card_faults, act, is_unattended, fault_group };
 })();

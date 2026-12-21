@@ -56,7 +56,12 @@ function loadReport() {
 	);
 	vm.runInContext(source, context);
 	const definition = frappe.query_reports["Machine Report"];
-	return { frappe, definition, filter: (name) => definition.filters.find((f) => f.fieldname === name) };
+	return {
+		frappe,
+		definition,
+		tickets: context.engineering.fault_tickets,
+		filter: (name) => definition.filters.find((f) => f.fieldname === name),
+	};
 }
 
 const plain = (value) => String(value ?? "");
@@ -294,9 +299,31 @@ test("Open ticket opens a new MSR with the machine, site and fault filled in", a
 		fault_code: "100.1",
 		priority: "Critical",
 		service_breakdown: "Breakdown",
-		breakdown_reason: "Other",
+		breakdown_reason: "Cooling System",
 		description_of_breakdown: "[100.1] Coolant <low>\nECU 100.1",
 	});
+});
+
+test("a fault opens its MSR under the system group its name points to", () => {
+	const { tickets } = loadReport();
+	const group = (indicator) => tickets.fault_group({ indicator });
+	assert.equal(group("Harsh Braking Detected"), "Operator Behaviour");
+	assert.equal(group("Park Brake Burnout Event Detected"), "Brakes");
+	assert.equal(group("Coolant Level too Low (Red Warning Lamp!)"), "Cooling System");
+	assert.equal(group("Engine Oil Pressure Very Low"), "Engine Oil");
+	assert.equal(group("Transmission oil level is BELOW the allowable limit"), "Transmission");
+	assert.equal(group("Turbo spin-down interrupted"), "Other");
+	// Every group is an option of the MSR's Breakdown / Maintenance field.
+	const msr = JSON.parse(
+		fs.readFileSync(
+			"engineering/engineering/doctype/mechanical_service_report/mechanical_service_report.json",
+			"utf8"
+		)
+	);
+	const options = msr.fields.find((f) => f.fieldname === "breakdown_reason").options.split("\n");
+	for (const [name] of tickets.FAULT_GROUPS) {
+		assert.ok(options.includes(name), name);
+	}
 });
 
 test("Dismiss asks why, saves the dismissal and refreshes, also with an open ticket", async () => {
