@@ -1,5 +1,8 @@
 frappe.ui.form.on("Mechanical Service Report", {
     refresh(frm) {
+        // First, so an error further down can't keep the button away.
+        render_print_button(frm);
+
         // Set dynamic filter for Asset based on selected Site
         // Only submitted Assets for selected Site will show
         set_asset_filter(frm);
@@ -14,7 +17,6 @@ frappe.ui.form.on("Mechanical Service Report", {
         // Make saved comment history read-only on the form side.
         // Server-side Python still controls the real lock.
         lock_comment_history_grid(frm);
-        render_print_button(frm);
     },
 
     onload(frm) {
@@ -34,6 +36,11 @@ frappe.ui.form.on("Mechanical Service Report", {
 
         toggle_fields_until_site_selected(frm);
         toggle_new_job_field(frm);
+
+        // An MSR opened from a fault card comes with that machine, at this site.
+        if (frm.is_new() && frm.doc.fault_code) {
+            return;
+        }
 
         // Clear asset-related fields when site changes
         frm.set_value("asset", "");

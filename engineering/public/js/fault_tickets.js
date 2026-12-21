@@ -115,12 +115,13 @@ engineering.fault_tickets = (() => {
 
 	// A new, unsaved MSR with the fault filled in; the rest is captured on the form.
 	function open_ticket(fault) {
+		// The fault code first: the MSR's site trigger keeps the machine of an MSR with one.
 		frappe.new_doc(DOCTYPE, {
+			fault_code: fault.fault_code,
+			priority: fault.severity,
 			site: fault.site || "",
 			service_date: frappe.datetime.get_today(),
 			asset: fault.asset,
-			fault_code: fault.fault_code,
-			priority: fault.severity,
 			service_breakdown: "Breakdown",
 			description_of_breakdown: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
 				.filter(Boolean)
