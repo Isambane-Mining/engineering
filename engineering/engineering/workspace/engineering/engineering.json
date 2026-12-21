@@ -242,7 +242,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Workshop Capture",
-   "link_count": 6,
+   "link_count": 7,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -273,6 +273,16 @@
    "label": "LDV Checklist Register (Capture)",
    "link_count": 0,
    "link_to": "Engineering LDV Checklist Register",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Job Card (Capture)",
+   "link_count": 0,
+   "link_to": "Isambane Opencast Mining Job Card",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -947,7 +957,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-21 14:00:00.000000",
+ "modified": "2026-12-21 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Engineering",
