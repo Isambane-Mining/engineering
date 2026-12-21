@@ -30,8 +30,10 @@ function loadPage() {
 
 const data = {
 	through_date: "2026-12-13",
-	safety: { lti_free_days: 120, incidents: 2 },
-	production: { actual: 9000, target: 10000, variance: -1000, achievement: 90, date: "2026-12-13" },
+	safety: { lti_free_days: 120, scratch_free_days: 30, incidents: 2 },
+	production: { actual: 9000, target: 10000, variance: -1000, achievement: 90, date: "2026-12-13",
+		bcm_per_hour: 1800, bcm_per_hour_target: 1900 },
+	diesel: { litres: 60000, bcm: 300000, cap: 0.2, green_limit: 0.8, amber_limit: 1.2 },
 	engineering: {
 		availability_target: 0.85,
 		excavators: { availability: 0.8, utilisation: 0.7 },
@@ -64,7 +66,10 @@ test("overview: tinted tiles, graded values and bars with target ticks", () => {
 	const html = loadPage().markup.overview(data);
 	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--good"><dt>LTI-free days<\/dt><dd>120</);
 	assert.match(html, /eng-stat eng-stat--lg eng-stat--tint eng-stat--bad"><dt>Incidents in period<\/dt><dd>2</);
-	assert.match(html, /eng-stat eng-stat--muted"><dt>Scratch-free days<\/dt><dd>—</, "missing figures are muted");
+	assert.match(html, /eng-stat--tint eng-stat--good"><dt>Scratch-free days<\/dt><dd>30</);
+	assert.match(html, /eng-stat eng-stat--muted"><dt>LTIFR<\/dt><dd>—</, "missing figures are muted");
+	assert.match(html, /eng-stat--sm eng-stat--warn"><dt>Average BCM\/h<\/dt><dd>1\D?800 <small>target 1\D?900</,
+		"BCM/h within 10% of the plan's target is amber");
 	assert.match(html, /eng-stat--lg eng-stat--warn"><dt>Target achievement<\/dt><dd>90%</, "90% is within 10% of target");
 	assert.match(html, /eng-stat--sm eng-stat--warn"><dt>Daily variance<\/dt><dd>-1\D?000 <small>BCM/);
 	assert.match(html, barPattern("warn", "90%", "100%"), "daily actual against the daily target");
@@ -79,6 +84,69 @@ test("overview: tinted tiles, graded values and bars with target ticks", () => {
 	assert.match(html, /data-theme="gray"[^>]*>30 machines</);
 	assert.match(html, /eng-icon eng-icon--green"><svg class="icon icon-sm" aria-hidden="true">\s*<use href="#icon-shield-check">/);
 	assert.match(html, /eng-panel eng-panel--accent/);
+});
+
+test("safety: LTIFR against its target, marked when it is the company's", () => {
+	const page = loadPage();
+	const site = page.markup.overview({ ...data, safety: { ltifr: 2.55, ltifr_target: 2.2, ltifr_scope: "site" } });
+	assert.match(site, /eng-stat--tint eng-stat--bad"><dt>LTIFR<\/dt><dd>2[.,]55 <small>target 2[.,]2<\/small>/);
+	const company = page.markup.overview({ ...data, safety: { ltifr: 0.45, ltifr_target: 1.39, ltifr_scope: "company" } });
+	assert.match(company, /eng-stat--tint eng-stat--good"><dt>LTIFR<\/dt><dd>0[.,]45 <small>target 1[.,]39 · company<\/small>/);
+});
+
+test("diesel cap: L/BCM graded by the tracker's limits, the green limit as the tick", () => {
+	const page = loadPage();
+	const html = page.markup.overview(data);
+	assert.match(html, /eng-stat--tint eng-stat--good"><dt>Diesel cap<\/dt><dd>0[.,]2 <small>L\/BCM/);
+	assert.match(html, /<dt>Diesel issued<\/dt><dd>60\D?000 <small>L</);
+	assert.match(html, barPattern("good", "16.7%", "66.7%"), "scale to the amber limit, tick at green");
+	assert.doesNotMatch(html, /Working hours/);
+	const tone = (cap) => page.markup.overview({ ...data, diesel: { ...data.diesel, cap } })
+		.match(/eng-stat--(\w+)"><dt>Diesel cap/)[1];
+	assert.deepEqual([tone(0.8), tone(1.0), tone(1.5)], ["good", "warn", "bad"]);
+	assert.match(page.markup.overview({ ...data, diesel: null }), /Diesel figures are unavailable/);
+});
+
+test("trends: a line per fleet group with gaps, a dashed target, a hover title per day", () => {
+	const page = loadPage();
+	const engineering = {
+		availability_target: 0.85,
+		utilisation_target: 0.75,
+		fleet_days: {
+			excavators: [
+				{ date: "2026-12-01", availability: 0.9, utilisation: 0.5, breakdown_hours: 10 },
+				{ date: "2026-12-02", availability: null, utilisation: 0.6, breakdown_hours: 30 },
+				{ date: "2026-12-03", availability: 0.8, utilisation: 0.7, breakdown_hours: 0 },
+			],
+			dozers: [{ date: "2026-12-03", availability: 0.6, utilisation: 0.4, breakdown_hours: 12 }],
+		},
+	};
+	const days = [
+		{ date: "2026-12-01", actual: 9000, target: 10000, to_date: 9000 },
+		{ date: "2026-12-02", target: null },
+		{ date: "2026-12-03", actual: 11000, target: 10000, to_date: 20000 },
+	];
+	const html = page.markup.trends({ ...data, production_trend: days, engineering });
+	assert.match(html, /<h3>Production per day<\/h3>/);
+	assert.equal((html.match(/<svg class="eng-column /g) || []).length, 2, "every day of the period, gaps skipped");
+	// Availability: the excavator line breaks on the missing day, so two single points; dozers one point.
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="0,10 0,10"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="100,20 100,20"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--dozers"\s+points="100,40 100,40"/);
+	assert.match(html, /<polyline class="eng-line-chart__target"\s+points="0,15 50,15 100,15"/, "85% target");
+	assert.match(html, /<polyline class="eng-line eng-tone--excavators"\s+points="0,50 50,40 100,30"/, "utilisation unbroken");
+	assert.match(html, /<title>user:2026-12-02\nExcavators: —\nDozers: —\nTarget: 85%<\/title>/);
+	assert.match(html, /eng-legend__item eng-tone--excavators">Excavators <strong>80%<\/strong>/, "latest figure in the key");
+	assert.match(html, /<ol class="eng-line-chart__axis" aria-hidden="true"><li>30 h<\/li><li>15 h<\/li><li>0 h<\/li>/,
+		"hours scale up to a round top");
+	// Month to date against the daily targets added up; the day without a target carries the last one.
+	assert.match(html, /<polyline class="eng-line-chart__target"\s+points="0,66.7 50,33.3 100,0"/);
+	assert.match(html, /<polyline class="eng-line eng-tone--info"\s+points="0,70 0,70"/);
+	assert.match(html, /<li>30K BCM<\/li><li>15K BCM<\/li><li>0 BCM<\/li>/);
+	const week = Array.from({ length: 9 }, (_, index) => ({ date: `2026-12-0${index + 1}`, actual: 1, target: 1 }));
+	assert.equal((page.markup.briefing({ ...data, production_trend: week }).match(/<svg class="eng-column /g) || []).length, 7,
+		"the briefing keeps the last seven days");
+	assert.match(page.markup.trends({ ...data, engineering: {} }), /No daily figures are available/);
 });
 
 test("month bar: to date, forecast behind it and the target tick, keyed by three figures", () => {

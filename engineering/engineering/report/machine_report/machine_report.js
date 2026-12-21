@@ -99,17 +99,16 @@
 		return filters;
 	}
 
-	// High and Critical fault codes of the report, worst first (the server already sorts them),
-	// with the machine they belong to.
+	// The report's fault codes that get a card (High and Critical, not dismissed), worst first
+	// (the server already sorts them), with the machine they belong to.
 	function ticket_faults(report) {
 		const machine = {
 			asset: value(report, "asset"),
 			asset_category: value(report, "asset_category"),
 			site: value(report, "site"),
 		};
-		const severities = engineering.fault_tickets.SEVERITIES;
-		return (report.data || [])
-			.filter((row) => row.fault_code && severities.includes(row.severity))
+		return engineering.fault_tickets
+			.card_faults((report.data || []).filter((row) => row.fault_code))
 			.map((row) => ({ ...row, ...machine }));
 	}
 
@@ -241,10 +240,11 @@
 
 		onload(report) {
 			lay_out_filters(report);
-			report.page.wrapper.on("click", "[data-fault]", (event) => {
-				const fault = ticket_faults(report)[Number(event.currentTarget.dataset.fault)];
+			report.page.wrapper.on("click", "[data-fault-action]", (event) => {
+				const button = event.currentTarget;
+				const fault = ticket_faults(report)[Number(button.dataset.fault)];
 				if (fault) {
-					engineering.fault_tickets.open(fault, () => report.refresh());
+					engineering.fault_tickets.act(button.dataset.faultAction, fault, () => report.refresh());
 				}
 			});
 		},
@@ -265,6 +265,12 @@
 			}
 			if (column.fieldname !== "severity" || !data || !data.severity) {
 				return formatted;
+			}
+			// A dismissed fault doesn't count toward the risk level; who dismissed it and why is in the tooltip.
+			if (data.dismissed) {
+				const escape = frappe.utils.escape_html;
+				const why = [data.dismissed.by, data.dismissed.note].filter(Boolean).join(": ");
+				return `<span class="indicator-pill gray" title="${escape(why)}">${escape(__("Dismissed"))}</span>`;
 			}
 			const colour = PILLS[data.severity] || "gray";
 			const label = frappe.utils.escape_html(String(data.severity));

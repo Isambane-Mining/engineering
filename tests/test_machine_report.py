@@ -137,6 +137,20 @@ class FaultTests(unittest.TestCase):
 		)
 		self.assertEqual(rows[0]["indicator"], "Harsh braking")
 
+	def test_harsh_braking_is_the_brake_test_not_a_fault(self):
+		events = [
+			fault("18032.31", "High", "2026-12-02 22:00:00"),
+			fault("18036.31", "High", "2026-12-02 22:00:00"),
+		]
+		rows, _hidden = report.fault_rows(events, report.IOT_FILTERS["All"])
+		by_code = {row["fault_code"]: row for row in rows}
+		# Still listed, but Unrated: no risk, no fault card, no ticket.
+		self.assertEqual(by_code["18032.31"]["severity"], "Unrated")
+		self.assertIn("daily brake test, not a fault", by_code["18032.31"]["detail"])
+		self.assertFalse(report.is_unattended(by_code["18032.31"]))
+		self.assertEqual(report.risk_level(rows), "High")
+		self.assertEqual(by_code["18036.31"]["severity"], "High")
+
 	def test_caps_rows_and_counts_hidden(self):
 		events = [fault(f"9{n}.1", "High", "2026-12-02 22:00:00") for n in range(13)]
 		rows, hidden = report.fault_rows(events, report.IOT_FILTERS["Medium and up"])
@@ -293,13 +307,13 @@ class OilAndIdleTests(unittest.TestCase):
 
 
 class TicketTests(unittest.TestCase):
-	DESCRIPTION = "[100.1] Coolant level too low\nPriority: Critical\nAssigned to: Engineering Supervisor"
-
-	def ticket(self, name, status="Open", end_time=None, description=DESCRIPTION, action=""):
+	def ticket(self, name, status="Open", end_time=None, code="100.1", action=""):
 		return {
 			"name": name,
+			"fault_code": code,
+			"priority": "Critical",
+			"artisan_fullname": "Test Artisan",
 			"status": status,
-			"description_of_breakdown": description,
 			"description_of_work_done": action,
 			"end_time": end_time,
 		}
@@ -307,19 +321,6 @@ class TicketTests(unittest.TestCase):
 	def fault_row(self, when="2026-12-06 22:00:00"):
 		rows, _hidden = report.fault_rows([fault("100.1", "CRITICAL!", when, "Coolant level too low")], 0)
 		return rows
-
-	def test_parse_ticket(self):
-		self.assertEqual(
-			report.parse_ticket(self.DESCRIPTION),
-			{
-				"code": "100.1",
-				"fault": "Coolant level too low",
-				"priority": "Critical",
-				"assigned_to": "Engineering Supervisor",
-			},
-		)
-		self.assertIsNone(report.parse_ticket("R/H strut low"))
-		self.assertIsNone(report.parse_ticket(None))
 
 	def test_fault_rows_keep_code_and_last_seen(self):
 		row = self.fault_row()[0]
@@ -329,7 +330,7 @@ class TicketTests(unittest.TestCase):
 		tickets = [self.ticket("TEST-MSR-2"), self.ticket("TEST-MSR-1", "Closed", "2026-12-01 10:00:00")]
 		row = report.attach_tickets(self.fault_row(), tickets)[0]
 		self.assertEqual((row["ticket"], row["ticket_status"]), ("TEST-MSR-2", "Open"))
-		self.assertEqual(row["ticket_assigned_to"], "Engineering Supervisor")
+		self.assertEqual((row["ticket_priority"], row["ticket_assigned_to"]), ("Critical", "Test Artisan"))
 		self.assertEqual(row["ticket_url"], "/app/mechanical-service-report/TEST-MSR-2")
 
 	def test_closed_ticket_counts_until_the_fault_comes_back(self):
@@ -358,6 +359,34 @@ class TicketTests(unittest.TestCase):
 		self.assertEqual(again["fault_since"], "2026-12-08 22:00:00")
 		self.assertTrue(report.is_unattended(again))
 
+	def test_dismissed_until_the_fault_comes_back(self):
+		dismissal = {
+			"100.1": {
+				"settled_on": "2026-12-07 09:00:00",
+				"settled_by_name": "Test Foreman",
+				"note": "Sensor",
+			}
+		}
+		# Dismissed with an open ticket: set aside all the same.
+		row = report.attach_dismissals(
+			report.attach_tickets(self.fault_row(), [self.ticket("TEST-MSR-1")]), dismissal
+		)[0]
+		self.assertEqual(
+			row["dismissed"], {"by": "Test Foreman", "on": "2026-12-07 09:00:00", "note": "Sensor"}
+		)
+		self.assertFalse(report.is_unattended(row))
+		# Came in again after the dismissal: unattended from the dismissal on.
+		events = [
+			fault("100.1", "CRITICAL!", when, "Coolant")
+			for when in ("2026-12-06 22:00:00", "2026-12-08 22:00:00")
+		]
+		again = report.attach_dismissals(
+			report.attach_tickets(report.fault_rows(events, 0)[0], []), dismissal
+		)[0]
+		self.assertNotIn("dismissed", again)
+		self.assertEqual(again["fault_since"], "2026-12-07 09:00:00")
+		self.assertTrue(report.is_unattended(again))
+
 	def test_seen_by_counts_views_since_the_fault_became_unattended(self):
 		rows = report.attach_tickets(self.fault_row(), [])
 		self.assertEqual(str(report.seen_since(rows)), "2026-12-06 22:00:00")
@@ -376,10 +405,9 @@ class TicketTests(unittest.TestCase):
 			],
 		)
 
-	def test_other_codes_and_plain_msrs_are_ignored(self):
-		other = self.ticket("TEST-MSR-3", description="[200.5] Other\nPriority: High")
-		plain = self.ticket("TEST-MSR-4", description="R/H strut low")
-		self.assertNotIn("ticket", report.attach_tickets(self.fault_row(), [other, plain])[0])
+	def test_tickets_for_other_codes_are_ignored(self):
+		other = self.ticket("TEST-MSR-3", code="200.5")
+		self.assertNotIn("ticket", report.attach_tickets(self.fault_row(), [other])[0])
 
 
 class LinkTests(unittest.TestCase):
@@ -452,12 +480,7 @@ class ExecuteTests(unittest.TestCase):
 			"oil_samples": [],
 		}
 		filters = {"asset": "TEST-ADT-01", "from_date": "2026-11-10", "to_date": "2026-12-10"}
-		ticket = {
-			"name": "TEST-MSR-1",
-			"status": "Open",
-			"description_of_breakdown": "[100.1] Oil pressure\nPriority: Critical\nAssigned to: Engineering Foreman",
-			"end_time": None,
-		}
+		ticket = {"name": "TEST-MSR-1", "fault_code": "100.1", "status": "Open", "end_time": None}
 		views = {
 			"TEST-ADT-01": [("Test Foreman", "2026-12-06 21:00:00"), ("Test Foreman", "2026-12-07 06:10:00")]
 		}
@@ -465,6 +488,7 @@ class ExecuteTests(unittest.TestCase):
 			patch.object(report, "fetch_machine_data", return_value=data),
 			patch.object(report, "get_tickets", return_value=[ticket]),
 			patch.object(report, "get_ticket_closers", return_value={}),
+			patch.object(report, "get_dismissals", return_value={}),
 			patch.object(report, "get_views", return_value=views) as get_views,
 		):
 			columns, rows, message, chart, summary = report.execute(filters)
@@ -494,6 +518,11 @@ class RiskLevelTests(unittest.TestCase):
 		self.assertEqual(report.risk_level(rows[:2]), "No data")
 		rows.append(report._row(report.SECTION_IOT, "Engine overheat", "1", "", "", "Critical", ""))
 		self.assertEqual(report.risk_level(rows), "Critical")
+		rows[-1]["dismissed"] = {"by": "Test User", "on": "2026-12-11 08:00:00", "note": "Sensor"}
+		self.assertEqual(report.risk_level(rows), "Medium")
+		rows[-1].pop("dismissed")
+		rows[-1]["ticket_status"] = "Closed"
+		self.assertEqual(report.risk_level(rows), "Medium")
 
 
 class AccessTests(unittest.TestCase):

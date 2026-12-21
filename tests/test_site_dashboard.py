@@ -17,7 +17,7 @@ stand_in = types.ModuleType("frappe")
 stand_in._ = lambda text: text
 stand_in.whitelist = lambda **kwargs: lambda fn: fn
 stand_in_utils = types.ModuleType("frappe.utils")
-for name in ("cint", "flt", "get_datetime", "getdate", "now_datetime"):
+for name in ("cint", "get_datetime", "getdate", "now_datetime"):
 	setattr(stand_in_utils, name, lambda value=None: value)
 stand_in.utils = stand_in_utils
 
@@ -256,6 +256,42 @@ class TopRiskTest(unittest.TestCase):
 		self.report.execute = deny
 		self.assertIsNone(dashboard.top_risk("Test Site"))
 		self.assertEqual(self.logged, [])
+
+
+class LtifrTest(unittest.TestCase):
+	company: ClassVar[dict] = {"_company_ltifr_target": 1.39, "_company_ltifr_actual": 0.45}
+
+	def test_site_target_wins(self):
+		result = dashboard.ltifr({"ltifr": 2.55, "ltifr_target": 2.2}, self.company)
+		self.assertEqual(result, {"ltifr": 2.55, "ltifr_target": 2.2, "ltifr_scope": "site"})
+
+	def test_company_while_the_site_has_no_target(self):
+		result = dashboard.ltifr({"ltifr": 0.0, "ltifr_target": 0.0}, self.company)
+		self.assertEqual(result, {"ltifr": 0.45, "ltifr_target": 1.39, "ltifr_scope": "company"})
+
+	def test_nothing_without_any_target(self):
+		self.assertEqual(dashboard.ltifr({}, {}), {})
+
+
+class FleetDaysTest(unittest.TestCase):
+	def test_day_rows_by_fleet_group_in_date_order(self):
+		rows = [
+			{"indent": 0, "asset_type": "Excavator", "availability_percent": 0.9},
+			{"indent": 1, "asset_type": "ADTs", "shift_date": "2026-12-02", "availability_percent": 0.7,
+			 "utilisation_percent": 0.5, "breakdown_hours": 4},
+			{"indent": 1, "asset_type": "ADT", "shift_date": "2026-12-01", "availability_percent": 0.8,
+			 "utilisation_percent": 0.6, "breakdown_hours": 2},
+			{"indent": 1, "asset_type": "Grader", "shift_date": "2026-12-01", "availability_percent": 0.5},
+			{"indent": 2, "asset_type": "ADT", "shift_date": "2026-12-01", "fleet_number": "TEST-1"},
+		]
+		self.assertEqual(dashboard.fleet_days(rows), {"adts": [
+			{"date": "2026-12-01", "availability": 0.8, "utilisation": 0.6, "breakdown_hours": 2},
+			{"date": "2026-12-02", "availability": 0.7, "utilisation": 0.5, "breakdown_hours": 4},
+		]})
+
+	def test_fleet_key(self):
+		self.assertEqual([dashboard.fleet_key(name) for name in ("Excavators", " dozer", "ADT’s", "Grader", None)],
+						 ["excavators", "dozers", "adts", None, None])
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 """Fault tickets outside the reports: who closed a ticket, and the fault messages.
 
-Messages go to the recipients in Fault Alert Settings, per site. Email only for now:
-WhatsApp rows get nothing until frappe_whatsapp is set up.
-- The shift list, at the start of each shift: Top Risk Machines' unattended High and
-  Critical faults (no ticket, or an open one), with who has seen them.
+Messages go to the recipients in Risk Notification Recipients, per site. Email only for now:
+WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stays off).
+- The shift summary, at the start of each shift: Top Risk Machines' summary and its top
+  unattended High and Critical faults (no ticket, or an open one), with who has seen them.
 - A critical alert as soon as a Critical fault code comes in unattended, once until it
   is settled.
 Each email is a Communication on the site's Location or the machine's Asset, so it shows
@@ -23,18 +23,15 @@ from engineering.controllers.asset_site_history import SHIFT_STARTS, _system
 from engineering.engineering.report.machine_report import machine_report as report
 from engineering.engineering.report.top_risk_machines import top_risk_machines as risk
 
-SETTINGS = "Fault Alert Settings"
+SETTINGS = "Risk Notification Recipients"
 # The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
 SHIFT_LIST_SIZE = 10
 
 
 def record_ticket_closer(doc, method=None):
-	"""Mechanical Service Report on_update: a timeline comment by whoever closed a fault ticket."""
-	if (
-		doc.status == "Closed"
-		and doc.has_value_changed("status")
-		and report.parse_ticket(doc.description_of_breakdown)
-	):
+	"""Mechanical Service Report on_update: an MSR opened from a fault card is that fault's ticket;
+	when it closes, a comment on its timeline records who closed it."""
+	if doc.fault_code and doc.status == "Closed" and doc.has_value_changed("status"):
 		doc.add_comment("Info", report.TICKET_CLOSED_COMMENT)
 
 
@@ -44,7 +41,7 @@ def queue_critical_alert(doc, method=None):
 		doc.record_type != "Fault Event"
 		or report.normalize_bell_severity(doc.severity) != "Critical"
 		or not doc.asset
-		or not frappe.db.get_single_value(SETTINGS, "enabled")
+		or not frappe.db.get_single_value(SETTINGS, "send_email")
 	):
 		return
 	fault_code = str(doc.fault_code or "").strip()
@@ -60,7 +57,7 @@ def queue_critical_alert(doc, method=None):
 
 def send_critical_alert(asset, fault_code):
 	site = frappe.db.get_value("Asset", asset, "location")
-	recipients = get_emails(pick_recipients(frappe.get_single(SETTINGS).recipients, site, "critical_alerts"))
+	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site, "critical_alerts")
 	if not recipients:
 		return
 	filters = report.clean_filters({"asset": asset})
@@ -70,6 +67,7 @@ def send_critical_alert(asset, fault_code):
 		tickets,
 		report.get_ticket_closers(tickets),
 	)
+	report.attach_dismissals(rows, report.get_dismissals([asset]).get(asset, {}))
 	fault = next(
 		(
 			row
@@ -106,12 +104,12 @@ def send_critical_alert(asset, fault_code):
 
 
 def send_shift_fault_lists():
-	"""Hourly at :05: the shift list for each site whose shift started this hour."""
+	"""Hourly at :05: the Top Risk Machines summary for each site whose shift started this hour."""
 	settings = frappe.get_single(SETTINGS)
-	if not settings.enabled:
+	if not settings.send_email:
 		return
 	hour = now_datetime().hour
-	for site in sorted({row.location for row in settings.recipients if row.shift_list}):
+	for site in sorted({row.location for row in settings.recipients if row.shift_summary}):
 		shift_system = frappe.db.get_value(
 			"Monthly Production Planning",
 			{"location": site},
@@ -119,16 +117,16 @@ def send_shift_fault_lists():
 			order_by="prod_month_end_date desc",
 		)
 		if hour in shift_start_hours(shift_system):
-			send_shift_fault_list(site, get_emails(pick_recipients(settings.recipients, site, "shift_list")))
+			send_shift_fault_list(site, pick_emails(settings.recipients, site, "shift_summary"))
 
 
 def send_shift_fault_list(site, recipients):
+	"""Top Risk Machines' summary and its top unattended faults, sent every shift, also when there are none."""
 	if not recipients:
 		return
 	filters = risk.clean_filters({"site": site})
-	items = unattended_faults(risk.rank_site(filters)["machines"])
-	if not items:
-		return
+	result = risk.rank_site(filters)
+	items = unattended_faults(result["machines"])
 	shown = items[:SHIFT_LIST_SIZE]
 	links = {
 		machine["asset"]: get_url(risk.machine_report_url(machine["asset"], filters)) for machine, _ in shown
@@ -136,26 +134,18 @@ def send_shift_fault_list(site, recipients):
 	top_risk = get_url(
 		"/app/query-report/{0}?{1}".format(quote("Top Risk Machines"), urlencode({"site": site}))
 	)
+	totals = result["totals"]
 	make(
 		doctype="Location",
 		name=site,
-		subject=f"Unattended faults at {site}: {len(items)}",
-		content=fault_list_html(
-			f"Top {len(shown)} of {len(items)} unattended High and Critical faults at {site}",
-			shown,
-			get_url(),
-			links,
-			more=(len(items) - len(shown), top_risk),
+		subject=f"Top Risk Machines at {site}: {totals['critical']} critical and {totals['high']} high machines, "
+		f"{len(items)} unattended faults",
+		content=shift_summary_html(
+			site, risk.build_summary(result), shown, len(items), get_url(), links, top_risk
 		),
 		recipients=recipients,
 		send_email=True,
 	)
-
-
-def get_emails(users):
-	if not users:
-		return []
-	return frappe.get_all("User", filters={"name": ["in", users], "enabled": 1}, pluck="email")
 
 
 # ---------------------------------------------------------------------------
@@ -163,15 +153,9 @@ def get_emails(users):
 # ---------------------------------------------------------------------------
 
 
-def pick_recipients(rows, site, kind):
-	"""Users of the site's Email rows that get this kind of message ("shift_list" or "critical_alerts")."""
-	return sorted(
-		{
-			row.user
-			for row in rows
-			if row.location == site and row.get(kind) and (row.channel or "Email") == "Email"
-		}
-	)
+def pick_emails(rows, site, kind):
+	"""Emails of the site's rows that get this kind of message ("shift_summary" or "critical_alerts")."""
+	return sorted({row.email for row in rows if row.location == site and row.get(kind) and row.email})
 
 
 def shift_start_hours(shift_system):
@@ -190,9 +174,28 @@ def unattended_faults(machines):
 	return sorted(items, key=lambda item: -report.SEVERITY_RANK[item[1]["severity"]])
 
 
-def fault_list_html(title, items, base_url, machine_links, more=None):
-	"""The email body: one table row per fault, links back to the desk. more: (count, url) of the
-	faults left out."""
+def shift_summary_html(site, summary, items, total, base_url, machine_links, top_risk_url):
+	"""The shift email: Top Risk Machines' summary cards as one table row, the top unattended faults (of total),
+	and a link to the report."""
+	cards = "".join(
+		f"<td>{escape(str(card['label']))}<br><b>{escape(str(card['value']))}</b></td>" for card in summary
+	)
+	faults = (
+		fault_list_html(
+			f"Top {len(items)} of {total} unattended High and Critical faults", items, base_url, machine_links
+		)
+		if items
+		else "<p>No unattended High or Critical faults.</p>"
+	)
+	return (
+		f"<p><b>Top Risk Machines at {escape(site)}</b></p>"
+		f'<table border="1" cellpadding="6"><tr>{cards}</tr></table>{faults}'
+		f'<p><a href="{escape(top_risk_url)}">Open Top Risk Machines for {escape(site)}</a></p>'
+	)
+
+
+def fault_list_html(title, items, base_url, machine_links):
+	"""One table row per fault, with links back to the desk."""
 
 	def when(value):
 		at = report._datetime(value)
@@ -226,7 +229,4 @@ def fault_list_html(title, items, base_url, machine_links, more=None):
 		for machine, fault in items
 	)
 	head = "".join(f"<th>{label}</th>" for label in ("Machine", "Fault", "Severity", "Ticket", "Seen by"))
-	footer = ""
-	if more and more[0]:
-		footer = f'<p>{more[0]} more in <a href="{escape(more[1])}">Top Risk Machines</a>.</p>'
-	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>{footer}'
+	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>'

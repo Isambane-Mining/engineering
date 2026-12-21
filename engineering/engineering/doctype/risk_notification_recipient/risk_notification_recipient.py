@@ -1,9 +1,9 @@
-# Copyright (c) 2026, BuFf0k and contributors
+# Copyright (c) 2026, Isambane Mining and contributors
 # For license information, please see license.txt
 
 # import frappe
 from frappe.model.document import Document
 
 
-class IsambaneOpencastMiningJobCard(Document):
+class RiskNotificationRecipient(Document):
 	pass

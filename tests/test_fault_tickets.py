@@ -60,15 +60,21 @@ def fault(code, severity, ticket=None, status=None, **extra):
 
 
 class RecipientTests(unittest.TestCase):
-	def test_only_the_sites_email_rows_for_that_message(self):
+	def test_only_the_sites_rows_with_an_email_for_that_message(self):
 		rows = [
-			Row(location="Site A", user="a@example.com", channel="Email", shift_list=1, critical_alerts=0),
-			Row(location="Site A", user="b@example.com", channel="WhatsApp", shift_list=1, critical_alerts=1),
-			Row(location="Site A", user="c@example.com", channel="Email", shift_list=0, critical_alerts=1),
-			Row(location="Site B", user="d@example.com", channel="Email", shift_list=1, critical_alerts=1),
+			Row(location="Site A", email="a@example.com", shift_summary=1, critical_alerts=0),
+			Row(
+				location="Site A",
+				email="",
+				whatsapp_number="+27 82 000 0000",
+				shift_summary=1,
+				critical_alerts=1,
+			),
+			Row(location="Site A", email="c@example.com", shift_summary=0, critical_alerts=1),
+			Row(location="Site B", email="d@example.com", shift_summary=1, critical_alerts=1),
 		]
-		self.assertEqual(alerts.pick_recipients(rows, "Site A", "shift_list"), ["a@example.com"])
-		self.assertEqual(alerts.pick_recipients(rows, "Site A", "critical_alerts"), ["c@example.com"])
+		self.assertEqual(alerts.pick_emails(rows, "Site A", "shift_summary"), ["a@example.com"])
+		self.assertEqual(alerts.pick_emails(rows, "Site A", "critical_alerts"), ["c@example.com"])
 
 	def test_shift_start_hours(self):
 		self.assertEqual(alerts.shift_start_hours("2x12Hour"), [6, 18])
@@ -127,28 +133,37 @@ class FaultListTests(unittest.TestCase):
 		self.assertIn("Test Supervisor 07 Dec 07:45", html)
 		self.assertIn("Not seen yet", html)
 		self.assertNotIn("TEST-MSR-2", html)
-		self.assertNotIn("more in", html)
-		more = alerts.fault_list_html(
-			"Top 2", items, "https://site.test", links, more=(14, "https://site.test/trm")
+
+	def test_shift_summary_has_the_report_cards_its_faults_and_a_link(self):
+		items = alerts.unattended_faults(MACHINES)
+		links = {"TEST-ADT-01": "https://site.test/a", "TEST-DOZ-02": "https://site.test/d"}
+		summary = [{"label": "Machines", "value": 12}, {"label": "Critical", "value": 1}]
+		html = alerts.shift_summary_html(
+			"Site <A>", summary, items[:1], 14, "https://site.test", links, "https://site.test/trm"
 		)
-		self.assertIn('14 more in <a href="https://site.test/trm">Top Risk Machines</a>', more)
+		self.assertIn("Top Risk Machines at Site &lt;A&gt;", html)
+		self.assertIn("<td>Machines<br><b>12</b></td><td>Critical<br><b>1</b></td>", html)
+		self.assertIn("Top 1 of 14 unattended High and Critical faults", html)
+		self.assertIn('<a href="https://site.test/trm">Open Top Risk Machines for Site &lt;A&gt;</a>', html)
+		none = alerts.shift_summary_html(
+			"Site A", summary, [], 0, "https://site.test", {}, "https://site.test/trm"
+		)
+		self.assertIn("No unattended High or Critical faults.", none)
+		self.assertIn("https://site.test/trm", none)
 
 
 class TicketCloserTests(unittest.TestCase):
-	def ticket(self, status, changed=True, description="[1.1] Fault 1.1\nPriority: High"):
-		doc = MagicMock(status=status, description_of_breakdown=description)
+	def msr(self, status, changed=True, fault_code="1.1"):
+		doc = MagicMock(status=status, fault_code=fault_code)
 		doc.has_value_changed.return_value = changed
 		return doc
 
-	def test_comment_only_when_a_fault_ticket_closes(self):
-		closing = self.ticket("Closed")
-		alerts.record_ticket_closer(closing)
-		closing.add_comment.assert_called_once_with("Info", "Fault ticket closed")
-		for doc in (
-			self.ticket("Closed", changed=False),
-			self.ticket("Open"),
-			self.ticket("Closed", description="R/H strut"),
-		):
+	def test_closing_a_fault_msr_records_who_closed_it(self):
+		doc = self.msr("Closed")
+		alerts.record_ticket_closer(doc)
+		doc.add_comment.assert_called_once_with("Info", "Fault ticket closed")
+		# Not closed now, still open, or not opened from a fault card.
+		for doc in (self.msr("Closed", changed=False), self.msr("Open"), self.msr("Closed", fault_code="")):
 			alerts.record_ticket_closer(doc)
 			doc.add_comment.assert_not_called()
 

@@ -82,6 +82,7 @@ def summary(
 	has_iot=True,
 	risk="High",
 	iot_level="",
+	handled=None,
 ):
 	return {
 		"critical": iot_critical,
@@ -100,6 +101,7 @@ def summary(
 		"risk": risk,
 		"has_iot": has_iot,
 		"iot_level": iot_level,
+		"handled": handled,
 	}
 
 
@@ -178,6 +180,22 @@ class SummarizeTests(unittest.TestCase):
 		self.assertEqual((result["critical"], result["high"], result["medium"]), (0, 0, 0))
 		self.assertEqual((result["findings"], result["risk"]), ([], "No data"))
 
+	def test_dismissed_and_closed_faults_are_no_risk(self):
+		dismissed = row(report.SECTION_IOT, "Critical", "Engine overheat")
+		dismissed["dismissed"] = {"by": "Test User", "on": "2026-12-11 08:00:00", "note": "Sensor"}
+		closed = row(report.SECTION_IOT, "High", "Brake pressure")
+		closed.update(ticket_status="Closed", ticket_closed_at="2026-12-10 16:00:00", ticket_closed_by="")
+		result = top.summarize([dismissed, closed, row(report.SECTION_CONDITION, "Watch")], {})
+		self.assertEqual((result["critical"], result["high"], result["medium"]), (0, 0, 1))
+		self.assertEqual((result["findings"], result["faults"], result["risk"]), ([], [], "Medium"))
+		# The latest one settles the machine.
+		handled = result["handled"]
+		self.assertEqual(
+			(handled["settled_on"], handled["settled_by_name"], handled["name"]),
+			("2026-12-11 08:00:00", "Test User", ""),
+		)
+		self.assertIsNone(top.summarize([row(report.SECTION_IOT, "High")], {})["handled"])
+
 
 class FaultTicketTests(unittest.TestCase):
 	def fault_row(self, code, severity, name):
@@ -207,14 +225,15 @@ class FaultTicketTests(unittest.TestCase):
 		result = run(grades)
 		ticket = {
 			"name": "TEST-MSR-1",
+			"fault_code": "1.1",
+			"artisan_fullname": "Test Artisan",
 			"status": "Open",
-			"description_of_breakdown": "[1.1] Coolant low\nPriority: Critical\nAssigned to: Engineering Foreman",
 			"end_time": None,
 		}
 		top.attach_machine_tickets(result["machines"], {"A1": [ticket]})
 		rows = {r["asset"]: r for r in top.build_rows(result, filters())}
 		self.assertEqual(rows["A1"]["faults"][0]["ticket"], "TEST-MSR-1")
-		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Engineering Foreman")
+		self.assertEqual(rows["A1"]["faults"][0]["ticket_assigned_to"], "Test Artisan")
 		self.assertNotIn("ticket", rows["A2"]["faults"][0])
 
 
@@ -325,6 +344,21 @@ class SettledTests(unittest.TestCase):
 		rows = top.build_rows(result, filters())
 		self.assertEqual(rows[0]["status"], "New finding since 02 Dec")
 		self.assertEqual(rows[0]["settlement"], "")
+
+	def test_machine_with_all_faults_handled_is_settled(self):
+		handled = {"name": "", "settled_on": "2026-12-10 16:00:00", "settled_by_name": "", "note": "Handled"}
+		grades = {
+			"A1": summary(medium=1, risk="Medium", handled=handled),
+			"A2": summary(condition=1, handled=handled),
+		}
+		result = run(grades, show_settled=1)
+		# A2 still has a High condition finding, so it stays on the list.
+		self.assertEqual([m["asset"] for m in result["machines"]], ["A2"])
+		rows = top.build_rows(result, filters(show_settled=1))
+		self.assertEqual(
+			(rows[1]["asset"], rows[1]["risk"], rows[1]["settlement"], rows[1]["status"]),
+			("A1", "Settled", "", "Settled 10 Dec"),
+		)
 
 	def test_new_medium_finding_keeps_it_settled(self):
 		result = run({"A1": summary(medium=3)}, {"A1": settlement(datetime(2026, 12, 1, 9, 30))})
@@ -599,7 +633,12 @@ class PutBackTests(unittest.TestCase):
 
 		stand_in.get_doc = lambda doctype, name: Settlement(name)
 		stand_in.get_all = lambda doctype, filters=None, pluck=None, **kwargs: (
-			["MRS-00002", "MRS-00001"] if doctype == top.SETTLEMENT and filters["reopened"] == 0 else []
+			# Only machine settlements: a dismissed fault code stays dismissed.
+			["MRS-00002", "MRS-00001"]
+			if doctype == top.SETTLEMENT
+			and filters["reopened"] == 0
+			and filters["fault_code"] == ["is", "not set"]
+			else []
 		)
 		with patch.object(report, "check_access") as check:
 			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")

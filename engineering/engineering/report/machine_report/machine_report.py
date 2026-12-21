@@ -17,7 +17,6 @@ tests run without a bench.
 """
 
 import json
-import re
 from collections import Counter
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -60,6 +59,9 @@ OPERATOR_EVENT_CODES = {
 	"18036.31": "Park brake burnout",
 	"18043.31": "Turbo spin-down interrupted",
 }
+# Bell events that are routine, not faults: shown, but always Unrated, so they never count toward
+# the risk or get a ticket. Harsh braking comes in once a day on nearly every truck: the daily brake test.
+NOT_A_FAULT_CODES = {"18032.31": "daily brake test, not a fault"}
 PRODUCTION_CATEGORIES = {"ADT", "Dozer", "Excavator", "Loader", "RDT", "FEL"}
 # Hourly Production only records these shifts.
 HOURLY_SHIFTS = ("Day", "Night")
@@ -84,21 +86,24 @@ SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
-# Fault tickets are Mechanical Service Reports whose breakdown description starts with
-# "[<fault code>] <fault>", then "Priority: ..." and "Assigned to: ..." lines (see the .js).
+# A fault ticket is a Mechanical Service Report opened from a fault card, so it carries the fault
+# code. It is closed once the MSR is Closed (it has an end time).
 TICKET_DOCTYPE = "Mechanical Service Report"
-TICKET_FIRST_LINE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
 TICKET_SEVERITIES = ("Critical", "High")
 TICKET_FIELDS = [
 	"name",
 	"asset",
-	"status",
-	"description_of_breakdown",
-	"description_of_work_done",
+	"fault_code",
+	"priority",
+	"artisan_fullname",
 	"end_time",
+	"description_of_work_done",
+	"status",
 	"owner",
 	"creation",
 ]
+# Dismissing a fault card settles that one fault code: a Machine Risk Settlement with a fault code.
+DISMISSAL_DOCTYPE = "Machine Risk Settlement"
 # Timeline comment added when a ticket is closed (controllers/fault_tickets.py); its author is who closed it.
 TICKET_CLOSED_COMMENT = "Fault ticket closed"
 
@@ -109,6 +114,7 @@ def execute(filters=None):
 	data = fetch_machine_data(filters)
 	tickets = get_tickets(filters["asset"])
 	rows = attach_tickets(build_rows(data, filters), tickets, get_ticket_closers(tickets))
+	attach_dismissals(rows, get_dismissals([filters["asset"]]).get(filters["asset"], {}))
 	attach_seen(rows, get_views([filters["asset"]], seen_since(rows)).get(filters["asset"], []))
 	return get_columns(), rows, None, None, build_summary(rows, data, filters)
 
@@ -130,6 +136,18 @@ def log_seen(asset, since):
 		return False
 	frappe.get_doc({"doctype": "View Log", **seen}).insert(ignore_permissions=True)
 	return True
+
+
+@frappe.whitelist(methods=["POST"])
+def dismiss_fault(asset, fault_code, note):
+	"""Settle one fault code of a machine: it leaves the fault cards until it comes in again."""
+	frappe.has_permission(DISMISSAL_DOCTYPE, "create", throw=True)
+	check_access("Asset", asset)
+	doc = frappe.get_doc(
+		{"doctype": DISMISSAL_DOCTYPE, "asset": asset, "fault_code": fault_code, "note": note}
+	)
+	doc.insert()
+	return doc.name
 
 
 def check_access(doctype, name):
@@ -367,18 +385,22 @@ def _fetch_faults(values):
 def get_tickets(asset):
 	"""Fault tickets of the machine, newest first. Not part of fetch_machine_data: they don't
 	count toward the risk level, so Top Risk Machines doesn't need them."""
+	return fetch_tickets([asset])
+
+
+def fetch_tickets(assets):
+	"""The machines' fault tickets, newest first."""
+	if not assets:
+		return []
 	tickets = frappe.get_all(
 		TICKET_DOCTYPE,
-		filters={"asset": asset, "description_of_breakdown": ["like", "[%"]},
+		filters={"asset": ["in", assets], "fault_code": ["is", "set"]},
 		fields=TICKET_FIELDS,
 		order_by="creation desc",
-		limit=200,
+		limit_page_length=0,
 	)
-	return name_ticket_openers(tickets)
-
-
-def name_ticket_openers(tickets):
 	for ticket in tickets:
+		ticket["status"] = "Closed" if ticket["status"] == "Closed" else "Open"
 		ticket["opened_by"] = get_fullname(ticket["owner"])
 	return tickets
 
@@ -399,6 +421,24 @@ def get_ticket_closers(tickets):
 		order_by="creation asc",
 	)
 	return {comment["reference_name"]: get_fullname(comment["comment_email"]) for comment in comments}
+
+
+def get_dismissals(assets):
+	"""{asset: {fault code: newest standing dismissal}}, with who dismissed it."""
+	if not assets:
+		return {}
+	rows = frappe.get_all(
+		DISMISSAL_DOCTYPE,
+		filters={"asset": ["in", assets], "fault_code": ["is", "set"], "reopened": 0},
+		fields=["asset", "fault_code", "settled_on", "settled_by", "note"],
+		order_by="settled_on desc",
+		limit_page_length=0,
+	)
+	dismissals = {}
+	for row in rows:
+		row["settled_by_name"] = get_fullname(row["settled_by"]) if row["settled_by"] else ""
+		dismissals.setdefault(row["asset"], {}).setdefault(row["fault_code"], row)
+	return dismissals
 
 
 def get_views(assets, since):
@@ -681,7 +721,7 @@ def fault_rows(events, threshold):
 			{"count": 0, "severity": "Unrated", "first": None, "last": None, "description": "", "source": ""},
 		)
 		group["count"] += 1
-		severity = normalize_bell_severity(event.get("severity"))
+		severity = "Unrated" if code in NOT_A_FAULT_CODES else normalize_bell_severity(event.get("severity"))
 		if SEVERITY_RANK[severity] > SEVERITY_RANK[group["severity"]]:
 			group["severity"] = severity
 		when = _datetime(event.get("occurred_at"))
@@ -703,6 +743,8 @@ def fault_rows(events, threshold):
 		parts = [" ".join(part for part in (group["source"], code) if part)]
 		if group["last"]:
 			parts.append(_("last {0}").format(group["last"].strftime("%d %b")))
+		if code in NOT_A_FAULT_CODES:
+			parts.append(_(NOT_A_FAULT_CODES[code]))
 		detail = " · ".join(parts)
 		row = _row(
 			SECTION_IOT,
@@ -720,24 +762,6 @@ def fault_rows(events, threshold):
 	return rows, max(0, len(kept) - MAX_IOT_ROWS)
 
 
-def parse_ticket(description):
-	"""Fault code, priority and role from a ticket's breakdown description; None if it isn't one."""
-	lines = str(description or "").strip().splitlines()
-	first = TICKET_FIRST_LINE.match(lines[0].strip()) if lines else None
-	if not first:
-		return None
-	fields = {}
-	for line in lines[1:]:
-		label, _sep, text = line.partition(":")
-		fields[label.strip().lower()] = text.strip()
-	return {
-		"code": first.group(1).strip(),
-		"fault": first.group(2).strip(),
-		"priority": fields.get("priority", ""),
-		"assigned_to": fields.get("assigned to", ""),
-	}
-
-
 def attach_tickets(rows, tickets, closers=None):
 	"""Give each fault row its latest ticket (tickets come newest first). A ticket closed before
 	the fault was last seen no longer counts, so the fault can be ticketed again.
@@ -747,17 +771,14 @@ def attach_tickets(rows, tickets, closers=None):
 	closers = closers or {}
 	latest = {}
 	for ticket in tickets:
-		parsed = parse_ticket(ticket.get("description_of_breakdown"))
-		if parsed and parsed["code"] not in latest:
-			latest[parsed["code"]] = (ticket, parsed)
+		latest.setdefault(str(ticket.get("fault_code") or "").strip(), ticket)
 	for row in rows:
 		if not row.get("fault_code"):
 			continue
 		row["fault_since"] = row.get("fault_first") or ""
-		found = latest.get(row["fault_code"])
-		if not found:
+		ticket = latest.get(row["fault_code"])
+		if not ticket:
 			continue
-		ticket, parsed = found
 		closed = _datetime(ticket.get("end_time"))
 		last = _datetime(row.get("fault_last"))
 		if ticket.get("status") == "Closed" and closed and last and closed < last:
@@ -768,8 +789,8 @@ def attach_tickets(rows, tickets, closers=None):
 			{
 				"ticket": ticket["name"],
 				"ticket_status": ticket.get("status") or "Open",
-				"ticket_priority": parsed["priority"],
-				"ticket_assigned_to": parsed["assigned_to"],
+				"ticket_priority": ticket.get("priority") or "",
+				"ticket_assigned_to": ticket.get("artisan_fullname") or "",
 				"ticket_action": ticket.get("description_of_work_done") or "",
 				"ticket_opened_by": ticket.get("opened_by") or "",
 				"ticket_opened_at": _iso(ticket.get("creation")),
@@ -783,13 +804,37 @@ def attach_tickets(rows, tickets, closers=None):
 	return rows
 
 
+def attach_dismissals(rows, dismissals):
+	"""Mark the fault rows dismissed since they last came in (dismissed: by, on, note). A fault
+	that came in again after its dismissal is unattended again from the dismissal on."""
+	for row in rows:
+		found = dismissals.get(row.get("fault_code") or "")
+		if not found:
+			continue
+		settled = _datetime(found.get("settled_on"))
+		last = _datetime(row.get("fault_last"))
+		if settled and last and last > settled:
+			since = _datetime(row.get("fault_since"))
+			if since is None or since < settled:
+				row["fault_since"] = settled.isoformat(sep=" ")
+			continue
+		row["dismissed"] = {
+			"by": found.get("settled_by_name") or "",
+			"on": _iso(settled),
+			"note": found.get("note") or "",
+		}
+	return rows
+
+
+def is_handled(row):
+	"""A fault dismissed, or with its ticket closed, since it last came in: it no longer counts."""
+	return bool(row.get("dismissed")) or row.get("ticket_status") == "Closed"
+
+
 def is_unattended(row):
-	"""A High or Critical fault code that isn't settled: no ticket, or its ticket is still open."""
-	return (
-		bool(row.get("fault_code"))
-		and row.get("severity") in TICKET_SEVERITIES
-		and (row.get("ticket_status") != "Closed")
-	)
+	"""A High or Critical fault code that isn't handled: not dismissed, and no ticket or its
+	ticket is still open."""
+	return bool(row.get("fault_code")) and row.get("severity") in TICKET_SEVERITIES and not is_handled(row)
 
 
 def seen_since(rows):
@@ -986,11 +1031,13 @@ def oil_rows(samples):
 
 
 def risk_level(rows):
-	"""Worst IoT or Condition finding; Shifts rows don't count."""
+	"""Worst IoT or Condition finding; Shifts rows and handled faults don't count."""
 	ranked = [
 		row["severity"]
 		for row in rows
-		if row.get("section") in RISK_SECTIONS and row["severity"] not in ("No data", "Unrated")
+		if row.get("section") in RISK_SECTIONS
+		and row["severity"] not in ("No data", "Unrated")
+		and not is_handled(row)
 	]
 	if not ranked:
 		return "No data"

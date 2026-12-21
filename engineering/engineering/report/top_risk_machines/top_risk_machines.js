@@ -46,19 +46,21 @@
 	const TOP_FAULTS = 6;
 	const FAULT_RANK = { Critical: 2, High: 1 };
 
-	// The site's worst fault codes: Critical before High, then in the machines' ranking order.
+	// The site's worst fault codes that get a card: Critical before High, then in the machines'
+	// ranking order.
 	function top_faults(report) {
 		const site = report.get_filter_value("site") || "";
-		return (report.data || [])
-			.flatMap((row, order) =>
-				(row.faults || []).map((fault) => ({
-					...fault,
-					asset: row.asset,
-					asset_category: row.category,
-					site,
-					order,
-				}))
-			)
+		const faults = (report.data || []).flatMap((row, order) =>
+			(row.faults || []).map((fault) => ({
+				...fault,
+				asset: row.asset,
+				asset_category: row.category,
+				site,
+				order,
+			}))
+		);
+		return engineering.fault_tickets
+			.card_faults(faults)
 			.sort((a, b) => (FAULT_RANK[b.severity] || 0) - (FAULT_RANK[a.severity] || 0) || a.order - b.order)
 			.slice(0, TOP_FAULTS);
 	}
@@ -159,10 +161,11 @@
 					const button = $(event.currentTarget);
 					put_back(report, button.attr("data-put-back"), button.attr("data-asset"));
 				})
-				.on("click.top_risk", "[data-fault]", (event) => {
-					const fault = top_faults(report)[Number($(event.currentTarget).attr("data-fault"))];
+				.on("click.top_risk", "[data-fault-action]", (event) => {
+					const button = $(event.currentTarget);
+					const fault = top_faults(report)[Number(button.attr("data-fault"))];
 					if (fault) {
-						engineering.fault_tickets.open(fault, () => report.refresh());
+						engineering.fault_tickets.act(button.attr("data-fault-action"), fault, () => report.refresh());
 					}
 				});
 		},
@@ -175,7 +178,7 @@
 				return formatted;
 			}
 			// Settled rows have no figures: leave the cells empty, not 0.
-			if (data.settlement && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
+			if (data.risk === "Settled" && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
 				return "";
 			}
 			// A button, like the Machine Report's "Read from" links, opening its Machine Report.
@@ -196,7 +199,8 @@
 				if (data.settlement && frappe.model.can_write("Machine Risk Settlement")) {
 					return `<button type="button" class="btn btn-xs btn-default" data-put-back="${esc(data.settlement)}" data-asset="${esc(data.asset)}"${title}>${__("Put back")}</button>`;
 				}
-				if (!data.settlement && frappe.model.can_create("Machine Risk Settlement")) {
+				// Settled by its faults being handled: it comes back by itself when one comes in again.
+				if (data.risk !== "Settled" && frappe.model.can_create("Machine Risk Settlement")) {
 					return `<button type="button" class="btn btn-xs btn-default" data-settle="${esc(data.asset)}"${title}>${__("Settle")}</button>`;
 				}
 				return formatted;

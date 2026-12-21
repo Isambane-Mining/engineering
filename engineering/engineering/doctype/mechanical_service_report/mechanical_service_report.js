@@ -1,5 +1,8 @@
 frappe.ui.form.on("Mechanical Service Report", {
     refresh(frm) {
+        // First, so an error further down can't keep the button away.
+        render_print_button(frm);
+
         // Set dynamic filter for Asset based on selected Site
         // Only submitted Assets for selected Site will show
         set_asset_filter(frm);
@@ -34,6 +37,11 @@ frappe.ui.form.on("Mechanical Service Report", {
         toggle_fields_until_site_selected(frm);
         toggle_new_job_field(frm);
 
+        // An MSR opened from a fault card comes with that machine, at this site.
+        if (frm.is_new() && frm.doc.fault_code) {
+            return;
+        }
+
         // Clear asset-related fields when site changes
         frm.set_value("asset", "");
         frm.set_value("model", "");
@@ -43,6 +51,14 @@ frappe.ui.form.on("Mechanical Service Report", {
         if (frm.doc.site !== "Plot 22") {
             frm.set_value("is_this_a_new_job", "");
             frm.set_value("job_card_number", "");
+        }
+    },
+
+    breakdown_reason(frm) {
+        // Switching to Other starts an empty description, not the reason picked before.
+        const listed = (frm.fields_dict.breakdown_reason.df.options || "").split("\n");
+        if (frm.doc.breakdown_reason === "Other" && listed.includes(frm.doc.description_of_breakdown)) {
+            frm.set_value("description_of_breakdown", "");
         }
     },
 
@@ -157,6 +173,8 @@ function toggle_fields_until_site_selected(frm) {
         "service_interval",
         "outsourced",
         "outsourced_supplier",
+        "priority",
+        "breakdown_reason",
         "description_of_breakdown",
         "spares_required_and_comments",
         "description_of_work_done",
@@ -296,5 +314,71 @@ function lock_comment_history_grid(frm) {
 function set_read_only_if_exists(frm, fieldname, value) {
     if (frm.fields_dict[fieldname]) {
         frm.set_df_property(fieldname, "read_only", value);
+    }
+}
+
+
+// The big print button above the form. Printing saves the MSR first; required fields that are
+// still empty are asked for in a popup.
+function render_print_button(frm) {
+    const wrapper = frm.get_field("print_button").$wrapper;
+    wrapper.html(
+        `<button type="button" class="btn btn-primary btn-lg btn-block">${frappe.utils.icon("printer", "md")} ${__("Print MSR")}</button>`
+    );
+    wrapper.find("button").on("click", () => print_msr(frm));
+}
+
+function print_msr(frm) {
+    const missing = missing_required_fields(frm);
+    if (!missing.length) {
+        save_and_print(frm);
+        return;
+    }
+    const dialog = new frappe.ui.Dialog({
+        title: __("Fill in the required fields"),
+        fields: missing.map((df) => ({
+            fieldname: df.fieldname,
+            fieldtype: df.fieldtype,
+            label: df.label,
+            options: df.options,
+            reqd: 1,
+            get_query: frm.fields_dict[df.fieldname]?.get_query,
+        })),
+        primary_action_label: __("Save and print"),
+        async primary_action(values) {
+            dialog.hide();
+            await frm.set_value(values);
+            save_and_print(frm);
+        },
+    });
+    dialog.show();
+}
+
+// Required fields as the form has them now (some are switched on and off), still without a value.
+// A required number left at 0 (like Current Hours) counts as not filled in.
+function missing_required_fields(frm) {
+    const fields = frappe.meta.get_docfield_copy(frm.doctype, frm.doc.name) || {};
+    return Object.values(fields).filter(
+        (df) =>
+            df.reqd &&
+            (!frappe.model.has_value(frm.doctype, frm.doc.name, df.fieldname) ||
+                (frappe.model.numeric_fieldtypes.includes(df.fieldtype) && !frm.doc[df.fieldname]))
+    );
+}
+
+async function save_and_print(frm) {
+    if (frm.is_new() || frm.is_dirty()) {
+        await frm.save();
+    }
+    if (frm.is_new() || frm.is_dirty()) {
+        return;
+    }
+    const format = frappe.meta.get_print_formats(frm.doctype).includes("Mechanical Service Report")
+        ? "Mechanical Service Report"
+        : "Standard";
+    const query = new URLSearchParams({ doctype: frm.doctype, name: frm.doc.name, format, trigger_print: 1 });
+    const url = `/printview?${query}`;
+    if (!window.open(url, "_blank")) {
+        frappe.msgprint(`<a href="${url}" target="_blank" rel="noopener">${__("Open the MSR print")}</a>`);
     }
 }

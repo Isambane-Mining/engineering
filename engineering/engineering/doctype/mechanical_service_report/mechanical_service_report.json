@@ -6,6 +6,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "print_button",
   "section_break_seyr",
   "general_information_column",
   "site",
@@ -23,6 +24,8 @@
   "asset_category",
   "last_smr_preuse",
   "current_hours",
+  "fault_code",
+  "priority",
   "breakdown_and_work_section",
   "time_tracking_column",
   "start_time",
@@ -34,6 +37,7 @@
   "outsourced",
   "outsourced_supplier",
   "breakdown_and_work_column",
+  "breakdown_reason",
   "description_of_breakdown",
   "spares_required_and_comments",
   "description_of_work_done",
@@ -112,7 +116,9 @@
   {
    "fieldname": "description_of_breakdown",
    "fieldtype": "Small Text",
-   "label": "Description of Breakdown/Maintenance"
+   "label": "Description of Breakdown/Maintenance",
+   "depends_on": "eval:doc.breakdown_reason === \"Other\" || (doc.description_of_breakdown && doc.description_of_breakdown !== doc.breakdown_reason)",
+   "description": "Choose Other under Breakdown / Maintenance to type a description."
   },
   {
    "fieldname": "description_of_work_done",
@@ -149,7 +155,7 @@
    "fieldname": "service_breakdown",
    "fieldtype": "Select",
    "label": "What work was done?",
-   "options": "Service\nBreakdown\nPlanned Maintenance\nInspection\nUnplanned Maintenance",
+   "options": "\nService\nBreakdown\nPlanned Maintenance\nInspection\nUnplanned Maintenance",
    "reqd": 1
   },
   {
@@ -207,9 +213,8 @@
   },
   {
    "fieldname": "job_card_number",
-   "fieldtype": "Link",
-   "label": "Job Card Number",
-   "options": "Isambane Opencast Mining Job Card"
+   "fieldtype": "Data",
+   "label": "Job Card Number"
   },
   {
    "fieldname": "is_this_a_new_job",
@@ -296,12 +301,37 @@
    "label": "Status",
    "options": "Open\nClosed",
    "read_only": 1
+  },
+  {
+   "fieldname": "print_button",
+   "fieldtype": "HTML",
+   "label": "Print"
+  },
+  {
+   "description": "Filled in when the MSR is opened from a fault card in Top Risk Machines or the Machine Report.",
+   "fieldname": "fault_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Fault Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "\nLow\nMedium\nHigh\nCritical"
+  },
+  {
+   "fieldname": "breakdown_reason",
+   "fieldtype": "Select",
+   "label": "Breakdown / Maintenance",
+   "options": "\nInspection\nStart Up Inspection\nPre-Use Inspection\nService\nOil Leak\nHydraulic Oil Leak\nNot Starting\nPark Brake Not Working\nLights Not Working\nAircon Not Working\nOil Sample Feedback\nBrakes\nCooling System\nEngine Oil\nTransmission\nHydraulics\nElectrical\nOperator Behaviour\nOther"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-08 14:42:23.528066",
+ "modified": "2026-12-21 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Mechanical Service Report",

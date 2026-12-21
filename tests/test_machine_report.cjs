@@ -56,7 +56,12 @@ function loadReport() {
 	);
 	vm.runInContext(source, context);
 	const definition = frappe.query_reports["Machine Report"];
-	return { frappe, definition, filter: (name) => definition.filters.find((f) => f.fieldname === name) };
+	return {
+		frappe,
+		definition,
+		tickets: context.engineering.fault_tickets,
+		filter: (name) => definition.filters.find((f) => f.fieldname === name),
+	};
 }
 
 const plain = (value) => String(value ?? "");
@@ -137,6 +142,10 @@ test("severity column becomes an escaped indicator pill", () => {
 	);
 	assert.ok(definition.formatter("x", 0, column, { severity: "<b>" }, plain).includes("&lt;b&gt;"));
 	assert.equal(definition.formatter("3.0 h", 0, { fieldname: "value" }, { severity: "High" }, plain), "3.0 h");
+	const dismissed = { severity: "Critical", dismissed: { by: "Test User", note: "<i>Sensor</i>" } };
+	const pill = definition.formatter("x", 0, column, dismissed, plain);
+	assert.ok(pill.startsWith('<span class="indicator-pill gray" title="Test User: &lt;i&gt;'));
+	assert.ok(pill.endsWith(">Dismissed</span>"));
 });
 
 test("Read from column links to the source records", () => {
@@ -152,32 +161,6 @@ test("Read from column links to the source records", () => {
 		"Bell Results"
 	);
 });
-
-// A stand-in for frappe.ui.Dialog: keeps the fields and the two actions.
-function fakeDialog(dialogs) {
-	return class {
-		constructor(options) {
-			this.options = options;
-			this.field = Object.fromEntries(options.fields.map((df) => [df.fieldname, df]));
-			dialogs.push(this);
-		}
-		set_primary_action(label, action) {
-			this.primary = { label, action };
-		}
-		set_secondary_action_label(label) {
-			this.secondary_label = label;
-		}
-		set_secondary_action(action) {
-			this.secondary = action;
-		}
-		show() {
-			this.shown = true;
-		}
-		hide() {
-			this.shown = false;
-		}
-	};
-}
 
 // A stand-in for a jQuery element: keeps its html, shown state and click handlers.
 function fakeElement() {
@@ -234,30 +217,35 @@ const FAULTS = [
 		fault_code: "18032.31",
 		ticket: "TEST-MSR-1",
 		ticket_status: "Open",
-		ticket_assigned_to: "Engineering Foreman",
 		ticket_opened_by: "Test Foreman",
 		ticket_opened_at: "2026-12-09 06:20:00",
 		fault_since: "2026-12-09 05:00:00",
 		seen_by: [{ by: "Test Supervisor", at: "2026-12-09 07:45:00" }],
 	},
+	{
+		section: "IoT",
+		indicator: "Engine overspeed",
+		severity: "Critical",
+		fault_code: "200.2",
+		dismissed: { by: "Test Foreman", on: "2026-12-09 08:00:00", note: "Sensor" },
+	},
 	{ section: "IoT", indicator: "Detorque", severity: "Medium", fault_code: "300.1" },
 	{ section: "Condition", indicator: "Breakdowns", severity: "High" },
 ];
 
-// Runs the report once with FAULTS and returns a way to tap a fault card.
-async function runReport(data = FAULTS) {
+// Runs the report once with FAULTS and returns a way to press a fault card's button.
+async function runReport(data = FAULTS, { allowed = true } = {}) {
 	const { frappe, definition } = loadReport();
-	const dialogs = [];
-	const calls = { new_doc: [], set_value: [], alerts: [], xcall: [] };
-	frappe.ui = { Dialog: fakeDialog(dialogs) };
+	const calls = { new_doc: [], alerts: [], xcall: [], prompts: [], routes: [] };
 	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
 	frappe.datetime.str_to_user = (at) => at;
 	frappe.session = { user_fullname: "Test User" };
+	frappe.model = { can_create: () => allowed };
 	frappe.xcall = async (method, args) => calls.xcall.push({ method, args }) === 1;
 	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
-	frappe.db.set_value = async (doctype, name, values) => calls.set_value.push({ doctype, name, values });
+	frappe.prompt = (fields, callback, title, label) => calls.prompts.push({ fields, callback, title, label });
+	frappe.set_route = (...route) => calls.routes.push(route);
 	frappe.show_alert = (alert) => calls.alerts.push(alert);
-	frappe.msgprint = (message) => calls.alerts.push(message);
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
 	report.data = structuredClone(data);
 	report.$report_message = fakeElement();
@@ -265,11 +253,9 @@ async function runReport(data = FAULTS) {
 	report.filters = [fakeFilter()];
 	definition.onload(report);
 	await definition.after_refresh(report);
-	const tap = (index) => {
-		report.page.wrapper.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
-		return dialogs.at(-1);
-	};
-	return { report, calls, tap, panel: report.$report_message };
+	const press = (index, action) =>
+		report.page.wrapper.handlers[0]({ currentTarget: { dataset: { fault: String(index), faultAction: action } } });
+	return { report, calls, press, panel: report.$report_message };
 }
 
 test("fault cards show on the page with only High and Critical fault codes, escaped", async () => {
@@ -285,56 +271,81 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /Seen by Test Supervisor, Test User</);
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
-	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div role="button" tabindex="0" class="border rounded p-3 h-100" data-fault="0">/);
-	assert.doesNotMatch(panel.content, /list-group/);
+	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div class="border rounded p-3 h-100">/);
+	assert.doesNotMatch(panel.content, /list-group|role="button"|style=/);
 	assert.match(panel.content, /Coolant &lt;low&gt;/);
 	assert.match(panel.content, /Harsh braking/);
 	assert.match(panel.content, /No ticket/);
 	assert.match(panel.content, /Ticket open/);
-	assert.doesNotMatch(panel.content, /Detorque|Breakdowns/);
+	assert.match(panel.content, /TEST-MSR-1 · opened by Test Foreman 2026-12-09 06:20:00/);
+	// Each card: Dismiss, then Open ticket without a ticket or View ticket with one.
+	assert.match(panel.content, /btn btn-xs btn-default mr-2" data-fault-action="dismiss" data-fault="0">Dismiss</);
+	assert.match(panel.content, /btn btn-xs btn-primary mr-2" data-fault-action="open" data-fault="0">Open ticket</);
+	assert.match(panel.content, /data-fault-action="view" data-fault="1">View ticket</);
+	// Dismissed faults, Medium ones and other sections get no card.
+	assert.doesNotMatch(panel.content, /Engine overspeed|Detorque|Breakdowns/);
 	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
 });
 
-test("tapping a fault without a ticket opens a new MSR with the fault filled in", async () => {
-	const { calls, tap } = await runReport();
-	const dialog = tap(0);
-	assert.equal(dialog.shown, true);
-	assert.equal(dialog.field.fault.default, "Coolant <low>");
-	assert.equal(dialog.field.action_taken.hidden, 1);
-	assert.equal(dialog.secondary, undefined);
-	assert.equal(dialog.primary.label, "Create Ticket");
-	dialog.primary.action({ assigned_to: "Engineering Plant Manager" });
+test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {
+	const { calls, press } = await runReport();
+	press(0, "open");
 	const { doctype, values } = calls.new_doc[0];
 	assert.equal(doctype, "Mechanical Service Report");
-	assert.equal(values.asset, "TEST-ADT-01");
-	assert.equal(values.site, "Test Site");
-	assert.equal(values.service_breakdown, "Breakdown");
-	assert.equal(
-		values.description_of_breakdown,
-		"[100.1] Coolant <low>\nPriority: Critical\nAssigned to: Engineering Plant Manager"
-	);
-	assert.equal(dialog.shown, false);
+	assert.deepEqual(JSON.parse(JSON.stringify(values)), {
+		site: "Test Site",
+		service_date: "2026-12-10",
+		asset: "TEST-ADT-01",
+		fault_code: "100.1",
+		priority: "Critical",
+		service_breakdown: "Breakdown",
+		breakdown_reason: "Cooling System",
+		description_of_breakdown: "[100.1] Coolant <low>\nECU 100.1",
+	});
 });
 
-test("an open ticket needs the action taken before it closes", async () => {
-	const { calls, tap, report } = await runReport();
-	const dialog = tap(1);
-	assert.equal(dialog.primary.label, "Close Ticket");
-	assert.equal(dialog.secondary_label, "Print");
-	assert.equal(dialog.field.assigned_to.default, "Engineering Foreman");
-	assert.equal(dialog.field.assigned_to.read_only, 1);
-	assert.match(dialog.field.history.options, /Opened by Test Foreman · 2026-12-09 06:20:00/);
-	assert.match(dialog.field.history.options, /Seen by Test Supervisor 2026-12-09 07:45:00, Test User 2026-12-10 09:00:00/);
-	await dialog.primary.action({ action_taken: "  " });
-	assert.equal(calls.set_value.length, 0);
-	await dialog.primary.action({ action_taken: "Checked the brakes" });
-	await settle();
-	assert.deepEqual(JSON.parse(JSON.stringify(calls.set_value[0])), {
-		doctype: "Mechanical Service Report",
-		name: "TEST-MSR-1",
-		values: { description_of_work_done: "Checked the brakes", end_time: "2026-12-10 09:00:00" },
+test("a fault opens its MSR under the system group its name points to", () => {
+	const { tickets } = loadReport();
+	const group = (indicator) => tickets.fault_group({ indicator });
+	assert.equal(group("Harsh Braking Detected"), "Operator Behaviour");
+	assert.equal(group("Park Brake Burnout Event Detected"), "Brakes");
+	assert.equal(group("Coolant Level too Low (Red Warning Lamp!)"), "Cooling System");
+	assert.equal(group("Engine Oil Pressure Very Low"), "Engine Oil");
+	assert.equal(group("Transmission oil level is BELOW the allowable limit"), "Transmission");
+	assert.equal(group("Turbo spin-down interrupted"), "Other");
+	// Every group is an option of the MSR's Breakdown / Maintenance field.
+	const msr = JSON.parse(
+		fs.readFileSync(
+			"engineering/engineering/doctype/mechanical_service_report/mechanical_service_report.json",
+			"utf8"
+		)
+	);
+	const options = msr.fields.find((f) => f.fieldname === "breakdown_reason").options.split("\n");
+	for (const [name] of tickets.FAULT_GROUPS) {
+		assert.ok(options.includes(name), name);
+	}
+});
+
+test("Dismiss asks why, saves the dismissal and refreshes, also with an open ticket", async () => {
+	const { calls, press, report } = await runReport();
+	press(1, "dismiss");
+	const prompt = calls.prompts[0];
+	assert.equal(prompt.fields[0].reqd, 1);
+	assert.equal(prompt.label, "Dismiss");
+	await prompt.callback({ note: "Sensor fault" });
+	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall.at(-1))), {
+		method: "engineering.engineering.report.machine_report.machine_report.dismiss_fault",
+		args: { asset: "TEST-ADT-01", fault_code: "18032.31", note: "Sensor fault" },
 	});
 	assert.equal(report.refreshes, 1);
+	press(1, "view");
+	assert.deepEqual(calls.routes, [["Form", "Mechanical Service Report", "TEST-MSR-1"]]);
+});
+
+test("no card buttons without permission", async () => {
+	const { panel } = await runReport(FAULTS, { allowed: false });
+	assert.doesNotMatch(panel.content, /data-fault-action="(dismiss|open)"/);
+	assert.match(panel.content, /data-fault-action="view"/);
 });
 
 test("no fault panel before an asset is picked", async () => {

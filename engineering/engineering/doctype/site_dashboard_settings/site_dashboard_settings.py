@@ -36,7 +36,7 @@ def covering_plan(site, day):
             "docstatus": ["<", 2],
         },
         fields=["prod_month_start_date", "prod_month_end_date", "target_bcm_day",
-                "monthly_target_bcm", "month_forecated_bcm", "mtd_bcm_hour"],
+                "monthly_target_bcm", "month_forecated_bcm", "mtd_bcm_hour", "target_bcm_hour"],
         order_by="modified desc, name desc",
         limit=1,
     )

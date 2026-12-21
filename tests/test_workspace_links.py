@@ -3,7 +3,9 @@
 Run with: python -m unittest tests.test_workspace_links
 """
 
+import html
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -44,17 +46,18 @@ def card_entries(doc):
 	return out
 
 
-def engineering_sections(doc):
-	"""Return {h3 heading text: [blocks under it]} for the page content, in order."""
+def sections(doc, size="h2"):
+	"""Return {title: [blocks under it]} in page order: h2 for the sections, h4 for the topics in them."""
 	out = {}
-	current = None
 	for block in json.loads(doc["content"]):
 		text = block["data"].get("text", "")
-		if block["type"] == "header" and 'class="h3"' in text:
-			current = text.split(">", 1)[1].split("<", 1)[0]
-			out[current] = []
-		elif current:
-			out[current].append(block)
+		if block["type"] == "header" and f'class="{size}"' in text:
+			out[html.unescape(re.sub(r"<[^>]+>", "", text))] = []
+		elif block["type"] == "header" and 'class="h2"' in text:
+			out[None] = []
+		elif out:
+			out[list(out)[-1]].append(block)
+	out.pop(None, None)
 	return out
 
 
@@ -74,41 +77,76 @@ class TestWorkspaceLinks(unittest.TestCase):
 				self.assertEqual(placed, set(cards(doc)))
 
 	def test_engineering_cards_three_to_a_row(self):
-		# cards and links are ordered by use on the site, which the repo doesn't hold
-		for section, blocks in engineering_sections(load("engineering")).items():
-			card_blocks = [b for b in blocks if b["type"] == "card"]
-			with self.subTest(section=section):
-				self.assertTrue(all(b["data"]["col"] == 4 for b in card_blocks))
-				# a full-width spacer after every third card starts the next row
-				run = 0
-				for block in blocks:
-					run = 0 if block["type"] == "spacer" else run + (block["type"] == "card")
-					self.assertLessEqual(run, 3)
+		# col 4 everywhere; a full-width spacer after every third card
+		run = 0
+		for block in json.loads(load("engineering")["content"]):
+			if block["type"] in ("card", "shortcut"):
+				self.assertEqual(block["data"]["col"], 4)
+			run = 0 if block["type"] in ("spacer", "header") else run + (block["type"] == "card")
+			self.assertLessEqual(run, 3)
 
 	def test_engineering_sections(self):
-		# Dashboards holds only shortcuts; the other sections only cards
-		sections = engineering_sections(load("engineering"))
-		self.assertEqual(list(sections), ["Dashboards", "Capture", "Reports", "Settings", "Unfinished"])
-		kinds = {name: {b["type"] for b in blocks} - {"spacer"} for name, blocks in sections.items()}
-		self.assertEqual(kinds["Dashboards"], {"shortcut"})
-		for name in ("Capture", "Reports", "Settings", "Unfinished"):
+		# as the Production workspace: capture, then dashboards and reports by topic, then settings
+		doc = load("engineering")
+		self.assertEqual(list(sections(doc)), ["Capture", "Reports & Dashboards", "Settings & Retired"])
+		self.assertEqual(
+			list(sections(doc, "h4")),
+			[
+				"Availability and Downtime",
+				"Machines and Condition",
+				"Fleet and Legals",
+				"Site and Productivity",
+				"Diesel",
+			],
+		)
+		for name in ("Capture", "Settings & Retired"):
 			with self.subTest(section=name):
-				self.assertEqual(kinds[name], {"card"})
+				self.assertEqual({b["type"] for b in sections(doc)[name]} - {"spacer", "paragraph"}, {"card"})
+
+	def test_engineering_tiles_come_before_the_cards_of_their_topic(self):
+		for name, blocks in sections(load("engineering"), "h4").items():
+			kinds = [b["type"] for b in blocks if b["type"] in ("shortcut", "card")]
+			with self.subTest(topic=name):
+				self.assertEqual(kinds, sorted(kinds, key=lambda kind: kind == "card"))
+
+	def test_weekly_performance_tool_tile_last_in_its_topic(self):
+		blocks = sections(load("engineering"), "h4")["Site and Productivity"]
+		tiles = [b["data"]["shortcut_name"] for b in blocks if b["type"] == "shortcut"]
+		self.assertEqual(tiles[-1], "Weekly Performance Tool")
 
 	def test_engineering_section_links(self):
-		# Capture and Settings open doctypes; a target is linked only once on the page
+		# Capture opens doctypes; a target is linked only once on the page
 		doc = load("engineering")
-		links = {label: entries for label, entries in card_entries(doc).items()}
-		for section, blocks in engineering_sections(doc).items():
-			for block in blocks:
-				if block["type"] != "card" or section not in ("Capture", "Settings"):
-					continue
-				for entry in links[block["data"]["card_name"]]:
-					with self.subTest(section=section, link=entry["label"]):
-						self.assertEqual(entry["link_type"], "DocType")
+		links = card_entries(doc)
+		for block in sections(doc)["Capture"]:
+			if block["type"] != "card":
+				continue
+			for entry in links[block["data"]["card_name"]]:
+				with self.subTest(link=entry["label"]):
+					self.assertEqual(entry["link_type"], "DocType")
 		targets = [e["link_to"] for entries in links.values() for e in entries]
 		targets += [s["link_to"] for s in doc["shortcuts"]]
 		self.assertEqual(len(targets), len(set(targets)))
+
+	def test_report_cards_hold_no_pages(self):
+		# pages are dashboard tiles; the report cards hold forms and reports
+		doc = load("engineering")
+		links = card_entries(doc)
+		for block in sections(doc)["Reports & Dashboards"]:
+			for entry in links.get(block["data"].get("card_name"), []):
+				with self.subTest(link=entry["label"]):
+					self.assertNotEqual(entry["link_type"], "Page")
+
+	def test_no_report_link_next_to_a_dashboard_showing_that_report(self):
+		doc = load("engineering")
+		shown = set()
+		for shortcut in doc["shortcuts"]:
+			if shortcut["type"] == "Page":
+				for f in (MODULE_DIR / "page" / shortcut["link_to"].replace("-", "_")).glob("*.js"):
+					shown |= set(re.findall(r'(?:REPORT_NAME = |report_name: )"([^"]+)"', f.read_text()))
+		reports = {e["link_to"] for e in doc["links"] if e["type"] == "Link" and e["link_type"] == "Report"}
+		self.assertTrue(shown)
+		self.assertEqual(reports & shown, set())
 
 	def test_fleet_card_links_longest_label_first(self):
 		# Engineering's card links are ordered by use instead

@@ -9,6 +9,7 @@
   "asset",
   "asset_name",
   "location",
+  "fault_code",
   "note",
   "column_break_settled",
   "settled_on",
@@ -44,6 +45,15 @@
    "in_standard_filter": 1,
    "label": "Site",
    "options": "Location",
+   "read_only": 1
+  },
+  {
+   "description": "Set when one fault code is dismissed from the fault cards; empty when the whole machine is settled.",
+   "fieldname": "fault_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Fault Code",
    "read_only": 1
   },
   {
@@ -100,7 +110,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 14:10:00.000000",
+ "modified": "2026-12-21 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Machine Risk Settlement",
