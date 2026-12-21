@@ -123,6 +123,7 @@ engineering.fault_tickets = (() => {
 			service_date: frappe.datetime.get_today(),
 			asset: fault.asset,
 			service_breakdown: "Breakdown",
+			breakdown_reason: "Other",
 			description_of_breakdown: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
 				.filter(Boolean)
 				.join("\n"),

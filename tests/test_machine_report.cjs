@@ -294,6 +294,7 @@ test("Open ticket opens a new MSR with the machine, site and fault filled in", a
 		fault_code: "100.1",
 		priority: "Critical",
 		service_breakdown: "Breakdown",
+		breakdown_reason: "Other",
 		description_of_breakdown: "[100.1] Coolant <low>\nECU 100.1",
 	});
 });

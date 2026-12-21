@@ -16,6 +16,12 @@ class MechanicalServiceReport(Document):
         self.set_total_hours()
         self.set_msr_status()        
         self.validate_outsourced_supplier()
+        self.set_breakdown_description()
+
+    def set_breakdown_description(self):
+        # A reason picked from the list is the description; "Other" keeps the typed one.
+        if self.breakdown_reason and self.breakdown_reason != "Other":
+            self.description_of_breakdown = self.breakdown_reason
 
     def set_msr_status(self):
         if self.end_time:

@@ -37,6 +37,7 @@
   "outsourced",
   "outsourced_supplier",
   "breakdown_and_work_column",
+  "breakdown_reason",
   "description_of_breakdown",
   "spares_required_and_comments",
   "description_of_work_done",
@@ -115,7 +116,9 @@
   {
    "fieldname": "description_of_breakdown",
    "fieldtype": "Small Text",
-   "label": "Description of Breakdown/Maintenance"
+   "label": "Description of Breakdown/Maintenance",
+   "depends_on": "eval:doc.breakdown_reason === \"Other\" || (!doc.breakdown_reason && doc.description_of_breakdown)",
+   "description": "Choose Other under Breakdown / Maintenance to type a description."
   },
   {
    "fieldname": "description_of_work_done",
@@ -152,7 +155,7 @@
    "fieldname": "service_breakdown",
    "fieldtype": "Select",
    "label": "What work was done?",
-   "options": "Service\nBreakdown\nPlanned Maintenance\nInspection\nUnplanned Maintenance",
+   "options": "\nService\nBreakdown\nPlanned Maintenance\nInspection\nUnplanned Maintenance",
    "reqd": 1
   },
   {
@@ -317,12 +320,18 @@
    "fieldtype": "Select",
    "label": "Priority",
    "options": "\nLow\nMedium\nHigh\nCritical"
+  },
+  {
+   "fieldname": "breakdown_reason",
+   "fieldtype": "Select",
+   "label": "Breakdown / Maintenance",
+   "options": "\nInspection\nStart Up Inspection\nPre-Use Inspection\nService\nOil Leak\nHydraulic Oil Leak\nNot Starting\nPark Brake Not Working\nLights Not Working\nAircon Not Working\nOil Sample Feedback\nOther"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-21 17:30:00.000000",
+ "modified": "2026-12-21 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Mechanical Service Report",
