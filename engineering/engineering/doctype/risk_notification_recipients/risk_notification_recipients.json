@@ -1,33 +1,41 @@
 {
  "actions": [],
- "creation": "2026-12-18 12:00:00.000000",
+ "creation": "2026-12-21 12:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "enabled",
+  "send_email",
+  "send_whatsapp",
   "recipients"
  ],
  "fields": [
   {
    "default": "0",
-   "description": "Top Risk Machines' unattended High and Critical faults, sent to the recipients below.",
-   "fieldname": "enabled",
+   "description": "The Top Risk Machines summary at the start of each shift and Critical faults as they come in, to the recipients below.",
+   "fieldname": "send_email",
    "fieldtype": "Check",
-   "label": "Send Fault Messages"
+   "label": "Send Emails"
+  },
+  {
+   "default": "0",
+   "description": "WhatsApp isn't connected yet: leave this off.",
+   "fieldname": "send_whatsapp",
+   "fieldtype": "Check",
+   "label": "Send WhatsApp"
   },
   {
    "fieldname": "recipients",
    "fieldtype": "Table",
    "label": "Recipients",
-   "options": "Fault Alert Recipient"
+   "options": "Risk Notification Recipient"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
- "name": "Fault Alert Settings",
+ "name": "Risk Notification Recipients",
  "owner": "Administrator",
  "permissions": [
   {

@@ -655,9 +655,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Fault Email Alerts",
+   "label": "Risk Notification Recipients",
    "link_count": 0,
-   "link_to": "Fault Alert Settings",
+   "link_to": "Risk Notification Recipients",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -947,7 +947,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-21 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Engineering",

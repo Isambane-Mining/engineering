@@ -1,9 +1,9 @@
 """Fault tickets outside the reports: who closed a ticket, and the fault messages.
 
-Messages go to the recipients in Fault Alert Settings, per site. Email only for now:
-WhatsApp rows get nothing until frappe_whatsapp is set up.
-- The shift list, at the start of each shift: Top Risk Machines' unattended High and
-  Critical faults (no ticket, or an open one), with who has seen them.
+Messages go to the recipients in Risk Notification Recipients, per site. Email only for now:
+WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stays off).
+- The shift summary, at the start of each shift: Top Risk Machines' summary and its top
+  unattended High and Critical faults (no ticket, or an open one), with who has seen them.
 - A critical alert as soon as a Critical fault code comes in unattended, once until it
   is settled.
 Each email is a Communication on the site's Location or the machine's Asset, so it shows
@@ -23,7 +23,7 @@ from engineering.controllers.asset_site_history import SHIFT_STARTS, _system
 from engineering.engineering.report.machine_report import machine_report as report
 from engineering.engineering.report.top_risk_machines import top_risk_machines as risk
 
-SETTINGS = "Fault Alert Settings"
+SETTINGS = "Risk Notification Recipients"
 # The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
 SHIFT_LIST_SIZE = 10
 
@@ -44,7 +44,7 @@ def queue_critical_alert(doc, method=None):
 		doc.record_type != "Fault Event"
 		or report.normalize_bell_severity(doc.severity) != "Critical"
 		or not doc.asset
-		or not frappe.db.get_single_value(SETTINGS, "enabled")
+		or not frappe.db.get_single_value(SETTINGS, "send_email")
 	):
 		return
 	fault_code = str(doc.fault_code or "").strip()
@@ -60,7 +60,7 @@ def queue_critical_alert(doc, method=None):
 
 def send_critical_alert(asset, fault_code):
 	site = frappe.db.get_value("Asset", asset, "location")
-	recipients = get_emails(pick_recipients(frappe.get_single(SETTINGS).recipients, site, "critical_alerts"))
+	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site, "critical_alerts")
 	if not recipients:
 		return
 	filters = report.clean_filters({"asset": asset})
@@ -108,10 +108,10 @@ def send_critical_alert(asset, fault_code):
 def send_shift_fault_lists():
 	"""Hourly at :05: the Top Risk Machines summary for each site whose shift started this hour."""
 	settings = frappe.get_single(SETTINGS)
-	if not settings.enabled:
+	if not settings.send_email:
 		return
 	hour = now_datetime().hour
-	for site in sorted({row.location for row in settings.recipients if row.shift_list}):
+	for site in sorted({row.location for row in settings.recipients if row.shift_summary}):
 		shift_system = frappe.db.get_value(
 			"Monthly Production Planning",
 			{"location": site},
@@ -119,7 +119,7 @@ def send_shift_fault_lists():
 			order_by="prod_month_end_date desc",
 		)
 		if hour in shift_start_hours(shift_system):
-			send_shift_fault_list(site, get_emails(pick_recipients(settings.recipients, site, "shift_list")))
+			send_shift_fault_list(site, pick_emails(settings.recipients, site, "shift_summary"))
 
 
 def send_shift_fault_list(site, recipients):
@@ -150,26 +150,14 @@ def send_shift_fault_list(site, recipients):
 	)
 
 
-def get_emails(users):
-	if not users:
-		return []
-	return frappe.get_all("User", filters={"name": ["in", users], "enabled": 1}, pluck="email")
-
-
 # ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
 
 
-def pick_recipients(rows, site, kind):
-	"""Users of the site's Email rows that get this kind of message ("shift_list" or "critical_alerts")."""
-	return sorted(
-		{
-			row.user
-			for row in rows
-			if row.location == site and row.get(kind) and (row.channel or "Email") == "Email"
-		}
-	)
+def pick_emails(rows, site, kind):
+	"""Emails of the site's rows that get this kind of message ("shift_summary" or "critical_alerts")."""
+	return sorted({row.email for row in rows if row.location == site and row.get(kind) and row.email})
 
 
 def shift_start_hours(shift_system):

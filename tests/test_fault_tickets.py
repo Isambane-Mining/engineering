@@ -60,15 +60,21 @@ def fault(code, severity, ticket=None, status=None, **extra):
 
 
 class RecipientTests(unittest.TestCase):
-	def test_only_the_sites_email_rows_for_that_message(self):
+	def test_only_the_sites_rows_with_an_email_for_that_message(self):
 		rows = [
-			Row(location="Site A", user="a@example.com", channel="Email", shift_list=1, critical_alerts=0),
-			Row(location="Site A", user="b@example.com", channel="WhatsApp", shift_list=1, critical_alerts=1),
-			Row(location="Site A", user="c@example.com", channel="Email", shift_list=0, critical_alerts=1),
-			Row(location="Site B", user="d@example.com", channel="Email", shift_list=1, critical_alerts=1),
+			Row(location="Site A", email="a@example.com", shift_summary=1, critical_alerts=0),
+			Row(
+				location="Site A",
+				email="",
+				whatsapp_number="+27 82 000 0000",
+				shift_summary=1,
+				critical_alerts=1,
+			),
+			Row(location="Site A", email="c@example.com", shift_summary=0, critical_alerts=1),
+			Row(location="Site B", email="d@example.com", shift_summary=1, critical_alerts=1),
 		]
-		self.assertEqual(alerts.pick_recipients(rows, "Site A", "shift_list"), ["a@example.com"])
-		self.assertEqual(alerts.pick_recipients(rows, "Site A", "critical_alerts"), ["c@example.com"])
+		self.assertEqual(alerts.pick_emails(rows, "Site A", "shift_summary"), ["a@example.com"])
+		self.assertEqual(alerts.pick_emails(rows, "Site A", "critical_alerts"), ["c@example.com"])
 
 	def test_shift_start_hours(self):
 		self.assertEqual(alerts.shift_start_hours("2x12Hour"), [6, 18])
@@ -139,7 +145,9 @@ class FaultListTests(unittest.TestCase):
 		self.assertIn("<td>Machines<br><b>12</b></td><td>Critical<br><b>1</b></td>", html)
 		self.assertIn("Top 1 of 14 unattended High and Critical faults", html)
 		self.assertIn('<a href="https://site.test/trm">Open Top Risk Machines for Site &lt;A&gt;</a>', html)
-		none = alerts.shift_summary_html("Site A", summary, [], 0, "https://site.test", {}, "https://site.test/trm")
+		none = alerts.shift_summary_html(
+			"Site A", summary, [], 0, "https://site.test", {}, "https://site.test/trm"
+		)
 		self.assertIn("No unattended High or Critical faults.", none)
 		self.assertIn("https://site.test/trm", none)
 
