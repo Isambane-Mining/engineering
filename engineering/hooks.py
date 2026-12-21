@@ -171,7 +171,7 @@ scheduler_events = {
         "0 2 * * *": [
             "engineering.controllers.engine_24_nightly.prepare_engine_24_reports"
         ],
-        # Unattended fault list per site at the start of each shift (Fault Alert Settings).
+        # Top Risk Machines summary per site at the start of each shift (Risk Notification Recipients).
         "5 * * * *": [
             "engineering.controllers.fault_tickets.send_shift_fault_lists"
         ],
