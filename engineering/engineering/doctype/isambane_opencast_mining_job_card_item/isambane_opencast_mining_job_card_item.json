@@ -6,58 +6,49 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "part_used",
   "qty",
-  "date_start_time",
-  "date_finish_time",
-  "downtime_hrs"
+  "part_no",
+  "description",
+  "comment"
  ],
  "fields": [
   {
-   "columns": 3,
-   "fieldname": "part_used",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Parts Used"
-  },
-  {
-   "columns": 1,
-   "default": "0",
    "fieldname": "qty",
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Qty",
-   "precision": "0"
+   "columns": 1
   },
   {
-   "columns": 2,
-   "fieldname": "date_start_time",
-   "fieldtype": "Datetime",
+   "fieldname": "part_no",
+   "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Date/Start Time"
+   "label": "Part No",
+   "options": "Item",
+   "columns": 2
   },
   {
-   "columns": 2,
-   "fieldname": "date_finish_time",
-   "fieldtype": "Datetime",
+   "fieldname": "description",
+   "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Date/Finish Time"
+   "label": "Description",
+   "columns": 4,
+   "fetch_from": "part_no.item_name",
+   "fetch_if_empty": 1
   },
   {
-   "columns": 1,
-   "fieldname": "downtime_hrs",
-   "fieldtype": "Float",
+   "fieldname": "comment",
+   "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Downtime (hrs)",
-   "precision": "2",
-   "read_only": 1
+   "label": "Comment",
+   "columns": 3
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-04-16 07:50:29.428234",
+ "modified": "2026-12-21 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Isambane Opencast Mining Job Card Item",

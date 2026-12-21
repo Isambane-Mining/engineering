@@ -1,288 +1,343 @@
 {
  "actions": [],
  "allow_rename": 1,
- "autoname": "format:{job_card_no}-{equipment_no}-{site}",
+ "autoname": "JC-.#####",
  "creation": "2026-04-17 12:29:53.733452",
  "doctype": "DocType",
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "section_general_information",
-  "job_card_no",
+  "print_button",
+  "section_document_details",
   "date",
   "shift",
-  "priority",
-  "department_fixed_at",
-  "company_no",
-  "requested_by_site_engineering_manager",
-  "site_engineering_manager_signature",
-  "section_equipment_asset_details",
   "site",
-  "equipment_no",
-  "machine_type",
+  "requested_by",
+  "requested_by_name",
+  "column_break_document_details",
+  "service_breakdown",
+  "priority",
+  "reported_at",
+  "section_machine_information",
+  "asset",
+  "asset_category",
   "model",
-  "hour_meter",
-  "fault_work_type",
-  "section_job_description",
-  "fault_work_request_reported",
-  "mechanical_service_report",
-  "msr_1",
-  "msr_2",
-  "msr_3",
-  "section_work_completion_report",
+  "column_break_machine_information",
+  "current_hours",
+  "fault_code",
+  "service_interval",
+  "section_work_to_be_done",
+  "description_of_breakdown",
+  "section_responsible_employees",
+  "artisan_employee_code",
+  "artisan_fullname",
+  "artisan_type",
+  "column_break_responsible_employees",
+  "outsourced_supplier",
+  "plant_manager_forman_code",
+  "plant_man_forman_name",
+  "section_labour",
+  "labour",
+  "section_spares",
+  "spares",
+  "section_work_done",
+  "description_of_work_done",
+  "section_work_completion",
+  "start_time",
+  "end_time",
   "machine_tested",
-  "machine_status",
-  "further_repair_required",
-  "unsafe_to_operate",
-  "start_of_downtime",
-  "end_of_downtime",
+  "column_break_work_completion",
   "total_downtime_hrs",
-  "section_sign_off",
-  "company_no1",
-  "artisan_name_and_surname",
-  "artisan_signature",
-  "company_no2",
-  "supervisor_forman_name_and_surname",
-  "supervisor_foreman_signature"
+  "machine_status",
+  "section_signatures",
+  "artisan1",
+  "column_break_signatures",
+  "plant_manager_forman"
  ],
  "fields": [
   {
-   "fieldname": "section_general_information",
-   "fieldtype": "Section Break",
-   "label": "1. General Information"
+   "fieldname": "print_button",
+   "fieldtype": "HTML",
+   "label": "Print"
   },
   {
-   "fieldname": "job_card_no",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Job Card No.",
-   "options": "Name",
-   "reqd": 1
+   "fieldname": "section_document_details",
+   "fieldtype": "Section Break",
+   "label": "Document Details"
   },
   {
    "default": "Today",
    "fieldname": "date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Date",
-   "reqd": 1
+   "label": "Date"
   },
   {
    "fieldname": "shift",
    "fieldtype": "Select",
-   "in_list_view": 1,
    "label": "Shift",
-   "options": "Day\nNight",
-   "reqd": 1
-  },
-  {
-   "fieldname": "priority",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Priority",
-   "options": "Low\nMedium\nHigh\nCritical",
-   "reqd": 1
-  },
-  {
-   "fieldname": "section_equipment_asset_details",
-   "fieldtype": "Section Break",
-   "label": "2. Equipment / Asset Details"
+   "options": "\nDay\nNight"
   },
   {
    "fieldname": "site",
    "fieldtype": "Link",
    "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Site",
-   "options": "Location"
+   "options": "Location",
+   "reqd": 1,
+   "fetch_from": "asset.location",
+   "fetch_if_empty": 1
   },
   {
-   "fieldname": "equipment_no",
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "requested_by_name",
+   "fieldtype": "Data",
+   "label": "Requested By Name",
+   "read_only": 1,
+   "fetch_from": "requested_by.employee_name"
+  },
+  {
+   "fieldname": "column_break_document_details",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "service_breakdown",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Type",
+   "options": "\nService\nBreakdown\nPlanned Maintenance\nInspection\nUnplanned Maintenance"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Priority",
+   "options": "\nLow\nMedium\nHigh\nCritical"
+  },
+  {
+   "default": "Now",
+   "fieldname": "reported_at",
+   "fieldtype": "Datetime",
+   "label": "Reported On"
+  },
+  {
+   "fieldname": "section_machine_information",
+   "fieldtype": "Section Break",
+   "label": "Machine Information"
+  },
+  {
+   "fieldname": "asset",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Equipment No.",
-   "options": "Asset"
+   "in_standard_filter": 1,
+   "label": "Fleet Number",
+   "options": "Asset",
+   "reqd": 1
   },
   {
-   "fieldname": "machine_type",
+   "fieldname": "asset_category",
    "fieldtype": "Data",
-   "label": "Machine Type",
-   "options": "Asset Category",
-   "read_only": 1
+   "label": "Asset Category",
+   "read_only": 1,
+   "fetch_from": "asset.asset_category"
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
-   "options": "Item",
-   "read_only": 1
+   "read_only": 1,
+   "fetch_from": "asset.item_name"
   },
   {
-   "fieldname": "hour_meter",
+   "fieldname": "column_break_machine_information",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "current_hours",
    "fieldtype": "Float",
-   "label": "Hour Meter",
-   "precision": "0"
+   "label": "Current Hours"
   },
   {
-   "fieldname": "fault_work_type",
-   "fieldtype": "Select",
-   "label": "Fault / Work Type",
-   "options": "Breakdown Repair\nPreventative Maintenance\nInspection\nService\nTyre Repair\nElectrical Repair\nWelding\nOther"
+   "description": "Set when the job card is opened from a fault card in Top Risk Machines or the Machine Report.",
+   "fieldname": "fault_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Fault Code"
   },
   {
-   "fieldname": "section_job_description",
+   "fieldname": "service_interval",
+   "fieldtype": "Link",
+   "label": "Service Interval",
+   "options": "Service Interval"
+  },
+  {
+   "fieldname": "section_work_to_be_done",
    "fieldtype": "Section Break",
-   "label": "3. Job Description"
+   "label": "Description of Breakdown / Work to be Done"
   },
   {
-   "fieldname": "fault_work_request_reported",
+   "fieldname": "description_of_breakdown",
    "fieldtype": "Small Text",
-   "label": "Fault / Work Request Reported"
+   "label": "Description of Breakdown / Work to be Done"
   },
   {
-   "fieldname": "section_work_completion_report",
+   "fieldname": "section_responsible_employees",
    "fieldtype": "Section Break",
-   "label": "5. Work Completion Report"
+   "label": "Responsible Employees"
+  },
+  {
+   "fieldname": "artisan_employee_code",
+   "fieldtype": "Link",
+   "label": "Artisan Code",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "artisan_fullname",
+   "fieldtype": "Data",
+   "label": "Artisan Name",
+   "read_only": 1,
+   "fetch_from": "artisan_employee_code.employee_name"
+  },
+  {
+   "fieldname": "artisan_type",
+   "fieldtype": "Link",
+   "label": "Trade",
+   "options": "Designation",
+   "fetch_from": "artisan_employee_code.designation",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "column_break_responsible_employees",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "outsourced_supplier",
+   "fieldtype": "Link",
+   "label": "Outsourced Supplier",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "plant_manager_forman_code",
+   "fieldtype": "Link",
+   "label": "Plant Manager/Forman Code",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "plant_man_forman_name",
+   "fieldtype": "Data",
+   "label": "Plant Manager/Forman Name",
+   "read_only": 1,
+   "fetch_from": "plant_manager_forman_code.employee_name"
+  },
+  {
+   "fieldname": "section_labour",
+   "fieldtype": "Section Break",
+   "label": "Labour"
+  },
+  {
+   "fieldname": "labour",
+   "fieldtype": "Table",
+   "label": "Labour",
+   "options": "Isambane Opencast Mining Job Card Labour"
+  },
+  {
+   "fieldname": "section_spares",
+   "fieldtype": "Section Break",
+   "label": "Spares Required and Comments"
+  },
+  {
+   "fieldname": "spares",
+   "fieldtype": "Table",
+   "label": "Spares",
+   "options": "Isambane Opencast Mining Job Card Item"
+  },
+  {
+   "fieldname": "section_work_done",
+   "fieldtype": "Section Break",
+   "label": "Description of Work Done"
+  },
+  {
+   "fieldname": "description_of_work_done",
+   "fieldtype": "Small Text",
+   "label": "Description of Work Done"
+  },
+  {
+   "fieldname": "section_work_completion",
+   "fieldtype": "Section Break",
+   "label": "Work Completion"
+  },
+  {
+   "fieldname": "start_time",
+   "fieldtype": "Datetime",
+   "label": "Start Time"
+  },
+  {
+   "fieldname": "end_time",
+   "fieldtype": "Datetime",
+   "label": "End Time"
   },
   {
    "fieldname": "machine_tested",
    "fieldtype": "Select",
    "label": "Machine Tested",
-   "options": "Yes\nNo"
+   "options": "\nYes\nNo"
   },
   {
-   "fieldname": "machine_status",
-   "fieldtype": "Select",
-   "label": "Machine Status",
-   "options": "Awaiting Parts\nAvailable For Service\nRunning with Observation\nFurther Repair Required\nUnsafe to Operate\nRunning"
-  },
-  {
-   "fieldname": "start_of_downtime",
-   "fieldtype": "Datetime",
-   "label": "Start of Downtime"
-  },
-  {
-   "fieldname": "end_of_downtime",
-   "fieldtype": "Datetime",
-   "label": "End of Downtime"
-  },
-  {
-   "fieldname": "further_repair_required",
-   "fieldtype": "Select",
-   "label": "Further Repair Required",
-   "options": "Yes\nNo"
-  },
-  {
-   "fieldname": "unsafe_to_operate",
-   "fieldtype": "Select",
-   "label": "Unsafe to Operate",
-   "options": "Yes\nNo"
+   "fieldname": "column_break_work_completion",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "total_downtime_hrs",
    "fieldtype": "Float",
    "label": "Total Downtime (hrs)",
-   "precision": "0",
-   "read_only": 1
+   "precision": "2",
+   "read_only": 1,
+   "description": "End Time minus Start Time."
   },
   {
-   "fieldname": "section_sign_off",
+   "fieldname": "machine_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Machine Status",
+   "options": "\nAvailable\nRunning with Observation\nAwaiting Parts\nFurther Repair Required\nUnsafe to Operate"
+  },
+  {
+   "fieldname": "section_signatures",
    "fieldtype": "Section Break",
-   "label": "6. Sign-Off"
+   "label": "Signatures"
   },
   {
-   "fieldname": "artisan_signature",
+   "fieldname": "artisan1",
    "fieldtype": "Signature",
    "label": "Artisan Signature"
   },
   {
-   "fieldname": "supervisor_foreman_signature",
+   "fieldname": "column_break_signatures",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "plant_manager_forman",
    "fieldtype": "Signature",
-   "label": "Supervisor/Foreman Signature",
-   "options": "Employee"
-  },
-  {
-   "fetch_from": "company_no1.employee_name",
-   "fieldname": "artisan_name_and_surname",
-   "fieldtype": "Data",
-   "label": "Artisan Name and Surname",
-   "options": "Employee",
-   "reqd": 1
-  },
-  {
-   "fetch_from": "company_no2.employee_name",
-   "fieldname": "supervisor_forman_name_and_surname",
-   "fieldtype": "Data",
-   "label": "Supervisor/Forman Name and Surname",
-   "options": "Employee"
-  },
-  {
-   "fetch_from": "company_no.employee_name",
-   "fieldname": "requested_by_site_engineering_manager",
-   "fieldtype": "Data",
-   "label": "Requested By Site Engineering Manager",
-   "options": "Employee"
-  },
-  {
-   "fieldname": "department_fixed_at",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Department Fixed At",
-   "options": "Mining Onsite\nPlot 20\nPLOT 22\nPLANT",
-   "reqd": 1
-  },
-  {
-   "fieldname": "site_engineering_manager_signature",
-   "fieldtype": "Signature",
-   "label": "Site Engineering Manager Signature"
-  },
-  {
-   "fieldname": "company_no",
-   "fieldtype": "Link",
-   "label": "Company No",
-   "options": "Employee",
-   "reqd": 1
-  },
-  {
-   "fieldname": "company_no1",
-   "fieldtype": "Link",
-   "label": "Company No",
-   "options": "Employee",
-   "reqd": 1
-  },
-  {
-   "fieldname": "company_no2",
-   "fieldtype": "Link",
-   "label": "Company No",
-   "options": "Employee"
-  },
-  {
-   "fieldname": "mechanical_service_report",
-   "fieldtype": "Section Break",
-   "label": "4. Mechanical Service Report"
-  },
-  {
-   "fieldname": "msr_1",
-   "fieldtype": "Link",
-   "label": "MSR 1",
-   "options": "Mechanical Service Report"
-  },
-  {
-   "fieldname": "msr_2",
-   "fieldtype": "Link",
-   "label": "MSR 2",
-   "options": "Mechanical Service Report"
-  },
-  {
-   "fieldname": "msr_3",
-   "fieldtype": "Link",
-   "label": "MSR 3",
-   "options": "Mechanical Service Report"
+   "label": "Plant Manager / Forman Signature"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
- "links": [],
- "modified": "2026-10-08 14:42:23.510217",
+ "links": [
+  {
+   "group": "Mechanical Service Reports",
+   "link_doctype": "Mechanical Service Report",
+   "link_fieldname": "job_card_number"
+  }
+ ],
+ "modified": "2026-12-21 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Isambane Opencast Mining Job Card",
@@ -376,6 +431,9 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "title_field": "equipment_no",
- "track_changes": 1
+ "title_field": "asset",
+ "track_changes": 1,
+ "show_title_field_in_link": 0,
+ "search_fields": "asset,fault_code,site",
+ "default_print_format": "Isambane Job Card"
 }
