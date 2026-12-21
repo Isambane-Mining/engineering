@@ -1,0 +1,70 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "location",
+  "user",
+  "channel",
+  "shift_list",
+  "critical_alerts"
+ ],
+ "fields": [
+  {
+   "fieldname": "location",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Site",
+   "options": "Location",
+   "reqd": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Recipient",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "default": "Email",
+   "description": "WhatsApp isn't connected yet: WhatsApp rows get nothing for now.",
+   "fieldname": "channel",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Channel",
+   "options": "Email\nWhatsApp",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Unattended High and Critical machines at the start of each shift.",
+   "fieldname": "shift_list",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Shift List"
+  },
+  {
+   "default": "1",
+   "description": "A Critical fault code as soon as it comes in.",
+   "fieldname": "critical_alerts",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Critical Alerts"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-18 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Engineering",
+ "name": "Fault Alert Recipient",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -2,6 +2,15 @@ import frappe
 from frappe.utils import flt
 
 
+HOUR_FIELDS = (
+    "shift_required_hours",
+    "shift_working_hours",
+    "shift_available_hours",
+    "shift_breakdown_hours",
+    "shift_other_lost_hours",
+)
+
+
 def r1(v):
     return round(flt(v), 1)
 
@@ -34,18 +43,11 @@ def get_columns():
         {"label": "Shift", "fieldname": "shift", "fieldtype": "Data", "width": 70},
         {"label": "Location", "fieldname": "location", "fieldtype": "Data", "width": 90},
 
-        {"label": "Actual Hours", "fieldname": "actual_hours", "fieldtype": "Float", "width": 100, "precision": 1},
-        {"label": "Planned Downtime", "fieldname": "planned_downtime", "fieldtype": "Float", "width": 120, "precision": 1},
         {"label": "Req Hrs", "fieldname": "shift_required_hours", "fieldtype": "Float", "width": 90, "precision": 1},
         {"label": "Work Hrs", "fieldname": "shift_working_hours", "fieldtype": "Float", "width": 90, "precision": 1},
         {"label": "Avail Hrs", "fieldname": "shift_available_hours", "fieldtype": "Float", "width": 90, "precision": 1},
-        {"label": "Mechanical Downtime", "fieldname": "mechanical_downtime", "fieldtype": "Float", "width": 140, "precision": 1},
-        {"label": "Actual Breakdown", "fieldname": "actual_breakdown", "fieldtype": "Float", "width": 130, "precision": 1},
-        {"label": "Actual Inspection", "fieldname": "actual_inspection", "fieldtype": "Float", "width": 130, "precision": 1},
-        {"label": "Actual Service Time", "fieldname": "actual_service_time", "fieldtype": "Float", "width": 140, "precision": 1},
-        {"label": "Other Lost Hours", "fieldname": "other_lost_hours", "fieldtype": "Float", "width": 120, "precision": 1},
-        {"label": "General &...", "fieldname": "general_and", "fieldtype": "Float", "width": 90, "precision": 1},
-        {"label": "Other Lost Hours Variance", "fieldname": "other_lost_hours_variance", "fieldtype": "Float", "width": 160, "precision": 1},
+        {"label": "BD Hrs", "fieldname": "shift_breakdown_hours", "fieldtype": "Float", "width": 90, "precision": 1},
+        {"label": "Other Lost Hrs", "fieldname": "shift_other_lost_hours", "fieldtype": "Float", "width": 120, "precision": 1},
 
         {"label": "Avail (%)", "fieldname": "plant_shift_availability", "fieldtype": "Percent", "width": 85, "precision": 1},
         {"label": "Util (%)", "fieldname": "plant_shift_utilisation", "fieldtype": "Percent", "width": 85, "precision": 1},
@@ -65,15 +67,15 @@ def get_data(filters):
     conditions = []
     values = {}
 
-    if filters.get("start_date"):
-        conditions.append("shift_date >= %(start_date)s")
-        values["start_date"] = filters.get("start_date")
+    if filters.get("from_date"):
+        conditions.append("shift_date >= %(from_date)s")
+        values["from_date"] = filters.get("from_date")
 
-    if filters.get("end_date"):
-        conditions.append("shift_date <= %(end_date)s")
-        values["end_date"] = filters.get("end_date")
+    if filters.get("to_date"):
+        conditions.append("shift_date <= %(to_date)s")
+        values["to_date"] = filters.get("to_date")
 
-    if filters.get("site"):
+    if filters.get("site") and not filters.get("all_sites"):
         conditions.append("location = %(site)s")
         values["site"] = filters.get("site")
 
@@ -90,18 +92,11 @@ def get_data(filters):
             IFNULL(shift, '') AS shift,
             IFNULL(location, '') AS location,
 
-            IFNULL(actual_hours, 0) AS actual_hours,
-            IFNULL(planned_downtime, 0) AS planned_downtime,
             IFNULL(shift_required_hours, 0) AS shift_required_hours,
             IFNULL(shift_working_hours, 0) AS shift_working_hours,
             IFNULL(shift_available_hours, 0) AS shift_available_hours,
-            IFNULL(mechanical_downtime, 0) AS mechanical_downtime,
-            IFNULL(actual_breakdown, 0) AS actual_breakdown,
-            IFNULL(actual_inspection, 0) AS actual_inspection,
-            IFNULL(actual_service_time, 0) AS actual_service_time,
-            IFNULL(other_lost_hours, 0) AS other_lost_hours,
-            IFNULL(general_and, 0) AS general_and,
-            IFNULL(other_lost_hours_variance, 0) AS other_lost_hours_variance
+            IFNULL(shift_breakdown_hours, 0) AS shift_breakdown_hours,
+            IFNULL(shift_other_lost_hours, 0) AS shift_other_lost_hours
 
         FROM `tabAvailability and Utilisation`
         {where_clause}
@@ -194,34 +189,11 @@ def build_tree(rows):
 
 
 def make_total_row(rows):
-    total = {
-        "actual_hours": 0.0,
-        "planned_downtime": 0.0,
-        "shift_required_hours": 0.0,
-        "shift_working_hours": 0.0,
-        "shift_available_hours": 0.0,
-        "mechanical_downtime": 0.0,
-        "actual_breakdown": 0.0,
-        "actual_inspection": 0.0,
-        "actual_service_time": 0.0,
-        "other_lost_hours": 0.0,
-        "general_and": 0.0,
-        "other_lost_hours_variance": 0.0,
-    }
+    total = {key: 0.0 for key in HOUR_FIELDS}
 
     for row in rows:
-        total["actual_hours"] += flt(row.get("actual_hours"))
-        total["planned_downtime"] += flt(row.get("planned_downtime"))
-        total["shift_required_hours"] += flt(row.get("shift_required_hours"))
-        total["shift_working_hours"] += flt(row.get("shift_working_hours"))
-        total["shift_available_hours"] += flt(row.get("shift_available_hours"))
-        total["mechanical_downtime"] += flt(row.get("mechanical_downtime"))
-        total["actual_breakdown"] += flt(row.get("actual_breakdown"))
-        total["actual_inspection"] += flt(row.get("actual_inspection"))
-        total["actual_service_time"] += flt(row.get("actual_service_time"))
-        total["other_lost_hours"] += flt(row.get("other_lost_hours"))
-        total["general_and"] += flt(row.get("general_and"))
-        total["other_lost_hours_variance"] += flt(row.get("other_lost_hours_variance"))
+        for key in HOUR_FIELDS:
+            total[key] += flt(row.get(key))
 
     for key in list(total.keys()):
         total[key] = r1(total[key])

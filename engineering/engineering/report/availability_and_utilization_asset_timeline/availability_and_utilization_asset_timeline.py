@@ -292,7 +292,7 @@ def _add_site_history(assets, site, asset_category, start_date, end_date):
         filters={"name": ["in", [a["asset_id"] for a in assets]]},
         fields=["name", "location"],
     )
-    timelines = asset_site_history.get_timelines(current)
+    timelines = asset_site_history.get_timelines(current, start_date, end_date)
     for asset in assets:
         asset["site_timeline"] = timelines.get(asset["asset_id"])
     return assets
@@ -447,13 +447,17 @@ def _get_breakdown_intervals_map(site, asset_list, window_start, window_end):
 
     if frappe.db.exists("DocType", "Breakdown History"):
         missing_assets = [a for a in asset_list if not out.get(a)]
+        history = _get_breakdown_history_map(site, missing_assets, window_start, window_end)
+        now_dt = get_datetime()
         for plant_no in missing_assets:
-            fallback_intervals = _get_breakdown_history_intervals(
-                site=site,
-                plant_no=plant_no,
-                window_start=window_start,
-                window_end=window_end,
-                downtime_type_by_parent=downtime_type_by_parent,
+            last_before, events = history.get(plant_no, (None, []))
+            fallback_intervals = _breakdown_history_intervals(
+                last_before,
+                events,
+                window_start,
+                window_end,
+                downtime_type_by_parent,
+                now_dt,
             )
             if fallback_intervals:
                 out[plant_no].extend(fallback_intervals)
@@ -461,34 +465,59 @@ def _get_breakdown_intervals_map(site, asset_list, window_start, window_end):
     return out
 
 
-def _get_breakdown_history_intervals(
-    site, plant_no, window_start, window_end, downtime_type_by_parent=None
-):
-    downtime_type_by_parent = downtime_type_by_parent or {}
+def _get_breakdown_history_map(site, plant_nos, window_start, window_end):
+    """Per machine: its last Breakdown History row before the window, and its rows in it.
 
-    base_filters = {
-        "location": site,
-        "asset_name": plant_no,
-        "exclude_from_au": 0,
-    }
+    Two queries for all machines instead of two per machine: the table has no index on
+    asset_name, so each query is a full scan.
+    """
+    out = {}
+    if not plant_nos:
+        return out
 
-    last_before = frappe.get_all(
-        "Breakdown History",
-        filters={**base_filters, "update_date_time": ["<", window_start]},
-        fields=["update_date_time", "breakdown_status", "parent_breakdown"],
-        order_by="update_date_time desc",
-        limit=1,
+    last_rows = frappe.db.sql(
+        """
+        SELECT asset_name, update_date_time, breakdown_status, parent_breakdown
+        FROM (
+            SELECT
+                asset_name, update_date_time, breakdown_status, parent_breakdown,
+                ROW_NUMBER() OVER (PARTITION BY asset_name ORDER BY update_date_time DESC) AS rn
+            FROM `tabBreakdown History`
+            WHERE location = %(site)s
+                AND asset_name IN %(plant_nos)s
+                AND exclude_from_au = 0
+                AND update_date_time < %(window_start)s
+        ) last_row
+        WHERE rn = 1
+        """,
+        {"site": site, "plant_nos": tuple(plant_nos), "window_start": window_start},
+        as_dict=True,
     )
+    for r in last_rows:
+        out[r.asset_name] = (r, [])
 
     events = frappe.get_all(
         "Breakdown History",
         filters={
-            **base_filters,
+            "location": site,
+            "asset_name": ["in", plant_nos],
+            "exclude_from_au": 0,
             "update_date_time": ["between", [window_start, window_end]],
         },
-        fields=["update_date_time", "breakdown_status", "parent_breakdown"],
-        order_by="update_date_time asc",
+        fields=["asset_name", "update_date_time", "breakdown_status", "parent_breakdown"],
+        order_by="asset_name asc, update_date_time asc",
     )
+    for ev in events:
+        out.setdefault(ev.asset_name, (None, []))[1].append(ev)
+
+    return out
+
+
+def _breakdown_history_intervals(
+    last_before, events, window_start, window_end, downtime_type_by_parent, now_dt
+):
+    """Breakdown intervals inside the window from one machine's status changes (no database)."""
+    downtime_type_by_parent = downtime_type_by_parent or {}
 
     if not last_before and not events:
         return []
@@ -498,10 +527,10 @@ def _get_breakdown_history_intervals(
     current_parent_breakdown = None
     intervals = []
 
-    if last_before and str(last_before[0].get("breakdown_status") or "") != RESOLVED_STATUS:
+    if last_before and str(last_before.get("breakdown_status") or "") != RESOLVED_STATUS:
         in_breakdown = True
         current_start = window_start
-        current_parent_breakdown = last_before[0].get("parent_breakdown")
+        current_parent_breakdown = last_before.get("parent_breakdown")
 
     for ev in events:
         ev_time = ev.get("update_date_time")
@@ -537,7 +566,6 @@ def _get_breakdown_history_intervals(
             current_parent_breakdown = None
 
     if in_breakdown and current_start:
-        now_dt = get_datetime()
         s = max(current_start, window_start)
 
         if window_start <= now_dt < window_end:

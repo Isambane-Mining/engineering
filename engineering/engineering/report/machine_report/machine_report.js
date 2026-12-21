@@ -39,6 +39,9 @@
 		OK: "green",
 	};
 
+	// The fault cards and ticket form, shared with Top Risk Machines.
+	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
+
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
 
 	// Only links into the desk that the server built.
@@ -95,6 +98,84 @@
 		}
 		return filters;
 	}
+
+	// High and Critical fault codes of the report, worst first (the server already sorts them),
+	// with the machine they belong to.
+	function ticket_faults(report) {
+		const machine = {
+			asset: value(report, "asset"),
+			asset_category: value(report, "asset_category"),
+			site: value(report, "site"),
+		};
+		const severities = engineering.fault_tickets.SEVERITIES;
+		return (report.data || [])
+			.filter((row) => row.fault_code && severities.includes(row.severity))
+			.map((row) => ({ ...row, ...machine }));
+	}
+
+	// The fault cards, always shown on the page between the filters and the summary.
+	async function render_fault_panel(report) {
+		const panel = report.$report_message;
+		if (!panel) {
+			return;
+		}
+		if (!value(report, "asset") || !report.data) {
+			panel.empty().hide();
+			return;
+		}
+		await frappe.require(FAULT_TICKETS_JS);
+		const tickets = engineering.fault_tickets;
+		const machine = [value(report, "asset"), value(report, "asset_category"), value(report, "site")];
+		panel
+			.html(
+				tickets.panel(
+					__("Fault Tickets"),
+					machine.filter(Boolean).join(" · "),
+					ticket_faults(report),
+					__("No High or Critical fault codes in this period.")
+				)
+			)
+			.show();
+	}
+
+	// Opening a machine with unattended faults counts as seeing them. The report runs read-only,
+	// so the view is logged by its own call; the server skips it when the user already saw the
+	// newest of those faults. Returns whether a view was logged.
+	async function log_seen(report) {
+		const asset = value(report, "asset");
+		if (!asset || !report.data) {
+			return false;
+		}
+		await frappe.require(FAULT_TICKETS_JS);
+		const unattended = report.data.filter(engineering.fault_tickets.is_unattended);
+		const since = unattended
+			.map((row) => row.fault_since)
+			.filter(Boolean)
+			.sort()
+			.pop();
+		if (!since) {
+			return false;
+		}
+		const logged = await frappe.xcall(
+			"engineering.engineering.report.machine_report.machine_report.log_seen",
+			{ asset, since }
+		);
+		if (logged) {
+			const seen = { by: frappe.session.user_fullname, at: frappe.datetime.now_datetime() };
+			for (const row of unattended) {
+				row.seen_by = [...(row.seen_by || []).filter((view) => view.by !== seen.by), seen];
+			}
+		}
+		return logged;
+	}
+
+	// All filters on one row on wide screens, two per row on narrow ones (Bootstrap grid classes
+	// in place of Frappe's col-md-2).
+	const lay_out_filters = (report) => {
+		for (const filter of report.filters || []) {
+			filter.$wrapper.removeClass("col-md-2").addClass("col-6 col-lg");
+		}
+	};
 
 	frappe.query_reports["Machine Report"] = {
 		filters: [
@@ -157,6 +238,23 @@
 				default: "Medium and up",
 			},
 		],
+
+		onload(report) {
+			lay_out_filters(report);
+			report.page.wrapper.on("click", "[data-fault]", (event) => {
+				const fault = ticket_faults(report)[Number(event.currentTarget.dataset.fault)];
+				if (fault) {
+					engineering.fault_tickets.open(fault, () => report.refresh());
+				}
+			});
+		},
+
+		async after_refresh(report) {
+			await render_fault_panel(report);
+			if (await log_seen(report)) {
+				await render_fault_panel(report);
+			}
+		},
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);
