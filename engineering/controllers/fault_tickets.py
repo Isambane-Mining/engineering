@@ -106,7 +106,7 @@ def send_critical_alert(asset, fault_code):
 
 
 def send_shift_fault_lists():
-	"""Hourly at :05: the shift list for each site whose shift started this hour."""
+	"""Hourly at :05: the Top Risk Machines summary for each site whose shift started this hour."""
 	settings = frappe.get_single(SETTINGS)
 	if not settings.enabled:
 		return
@@ -123,12 +123,12 @@ def send_shift_fault_lists():
 
 
 def send_shift_fault_list(site, recipients):
+	"""Top Risk Machines' summary and its top unattended faults, sent every shift, also when there are none."""
 	if not recipients:
 		return
 	filters = risk.clean_filters({"site": site})
-	items = unattended_faults(risk.rank_site(filters)["machines"])
-	if not items:
-		return
+	result = risk.rank_site(filters)
+	items = unattended_faults(result["machines"])
 	shown = items[:SHIFT_LIST_SIZE]
 	links = {
 		machine["asset"]: get_url(risk.machine_report_url(machine["asset"], filters)) for machine, _ in shown
@@ -136,16 +136,14 @@ def send_shift_fault_list(site, recipients):
 	top_risk = get_url(
 		"/app/query-report/{0}?{1}".format(quote("Top Risk Machines"), urlencode({"site": site}))
 	)
+	totals = result["totals"]
 	make(
 		doctype="Location",
 		name=site,
-		subject=f"Unattended faults at {site}: {len(items)}",
-		content=fault_list_html(
-			f"Top {len(shown)} of {len(items)} unattended High and Critical faults at {site}",
-			shown,
-			get_url(),
-			links,
-			more=(len(items) - len(shown), top_risk),
+		subject=f"Top Risk Machines at {site}: {totals['critical']} critical and {totals['high']} high machines, "
+		f"{len(items)} unattended faults",
+		content=shift_summary_html(
+			site, risk.build_summary(result), shown, len(items), get_url(), links, top_risk
 		),
 		recipients=recipients,
 		send_email=True,
@@ -190,9 +188,28 @@ def unattended_faults(machines):
 	return sorted(items, key=lambda item: -report.SEVERITY_RANK[item[1]["severity"]])
 
 
-def fault_list_html(title, items, base_url, machine_links, more=None):
-	"""The email body: one table row per fault, links back to the desk. more: (count, url) of the
-	faults left out."""
+def shift_summary_html(site, summary, items, total, base_url, machine_links, top_risk_url):
+	"""The shift email: Top Risk Machines' summary cards as one table row, the top unattended faults (of total),
+	and a link to the report."""
+	cards = "".join(
+		f"<td>{escape(str(card['label']))}<br><b>{escape(str(card['value']))}</b></td>" for card in summary
+	)
+	faults = (
+		fault_list_html(
+			f"Top {len(items)} of {total} unattended High and Critical faults", items, base_url, machine_links
+		)
+		if items
+		else "<p>No unattended High or Critical faults.</p>"
+	)
+	return (
+		f"<p><b>Top Risk Machines at {escape(site)}</b></p>"
+		f'<table border="1" cellpadding="6"><tr>{cards}</tr></table>{faults}'
+		f'<p><a href="{escape(top_risk_url)}">Open Top Risk Machines for {escape(site)}</a></p>'
+	)
+
+
+def fault_list_html(title, items, base_url, machine_links):
+	"""One table row per fault, with links back to the desk."""
 
 	def when(value):
 		at = report._datetime(value)
@@ -226,7 +243,4 @@ def fault_list_html(title, items, base_url, machine_links, more=None):
 		for machine, fault in items
 	)
 	head = "".join(f"<th>{label}</th>" for label in ("Machine", "Fault", "Severity", "Ticket", "Seen by"))
-	footer = ""
-	if more and more[0]:
-		footer = f'<p>{more[0]} more in <a href="{escape(more[1])}">Top Risk Machines</a>.</p>'
-	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>{footer}'
+	return f'<p><b>{escape(title)}</b></p><table border="1" cellpadding="6"><tr>{head}</tr>{rows}</table>'

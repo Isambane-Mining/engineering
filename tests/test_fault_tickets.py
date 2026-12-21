@@ -127,11 +127,21 @@ class FaultListTests(unittest.TestCase):
 		self.assertIn("Test Supervisor 07 Dec 07:45", html)
 		self.assertIn("Not seen yet", html)
 		self.assertNotIn("TEST-MSR-2", html)
-		self.assertNotIn("more in", html)
-		more = alerts.fault_list_html(
-			"Top 2", items, "https://site.test", links, more=(14, "https://site.test/trm")
+
+	def test_shift_summary_has_the_report_cards_its_faults_and_a_link(self):
+		items = alerts.unattended_faults(MACHINES)
+		links = {"TEST-ADT-01": "https://site.test/a", "TEST-DOZ-02": "https://site.test/d"}
+		summary = [{"label": "Machines", "value": 12}, {"label": "Critical", "value": 1}]
+		html = alerts.shift_summary_html(
+			"Site <A>", summary, items[:1], 14, "https://site.test", links, "https://site.test/trm"
 		)
-		self.assertIn('14 more in <a href="https://site.test/trm">Top Risk Machines</a>', more)
+		self.assertIn("Top Risk Machines at Site &lt;A&gt;", html)
+		self.assertIn("<td>Machines<br><b>12</b></td><td>Critical<br><b>1</b></td>", html)
+		self.assertIn("Top 1 of 14 unattended High and Critical faults", html)
+		self.assertIn('<a href="https://site.test/trm">Open Top Risk Machines for Site &lt;A&gt;</a>', html)
+		none = alerts.shift_summary_html("Site A", summary, [], 0, "https://site.test", {}, "https://site.test/trm")
+		self.assertIn("No unattended High or Critical faults.", none)
+		self.assertIn("https://site.test/trm", none)
 
 
 class TicketCloserTests(unittest.TestCase):
