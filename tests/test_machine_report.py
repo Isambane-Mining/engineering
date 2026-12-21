@@ -137,6 +137,20 @@ class FaultTests(unittest.TestCase):
 		)
 		self.assertEqual(rows[0]["indicator"], "Harsh braking")
 
+	def test_harsh_braking_is_the_brake_test_not_a_fault(self):
+		events = [
+			fault("18032.31", "High", "2026-12-02 22:00:00"),
+			fault("18036.31", "High", "2026-12-02 22:00:00"),
+		]
+		rows, _hidden = report.fault_rows(events, report.IOT_FILTERS["All"])
+		by_code = {row["fault_code"]: row for row in rows}
+		# Still listed, but Unrated: no risk, no fault card, no ticket.
+		self.assertEqual(by_code["18032.31"]["severity"], "Unrated")
+		self.assertIn("daily brake test, not a fault", by_code["18032.31"]["detail"])
+		self.assertFalse(report.is_unattended(by_code["18032.31"]))
+		self.assertEqual(report.risk_level(rows), "High")
+		self.assertEqual(by_code["18036.31"]["severity"], "High")
+
 	def test_caps_rows_and_counts_hidden(self):
 		events = [fault(f"9{n}.1", "High", "2026-12-02 22:00:00") for n in range(13)]
 		rows, hidden = report.fault_rows(events, report.IOT_FILTERS["Medium and up"])

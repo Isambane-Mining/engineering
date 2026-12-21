@@ -59,6 +59,9 @@ OPERATOR_EVENT_CODES = {
 	"18036.31": "Park brake burnout",
 	"18043.31": "Turbo spin-down interrupted",
 }
+# Bell events that are routine, not faults: shown, but always Unrated, so they never count toward
+# the risk or get a ticket. Harsh braking comes in once a day on nearly every truck: the daily brake test.
+NOT_A_FAULT_CODES = {"18032.31": "daily brake test, not a fault"}
 PRODUCTION_CATEGORIES = {"ADT", "Dozer", "Excavator", "Loader", "RDT", "FEL"}
 # Hourly Production only records these shifts.
 HOURLY_SHIFTS = ("Day", "Night")
@@ -718,7 +721,7 @@ def fault_rows(events, threshold):
 			{"count": 0, "severity": "Unrated", "first": None, "last": None, "description": "", "source": ""},
 		)
 		group["count"] += 1
-		severity = normalize_bell_severity(event.get("severity"))
+		severity = "Unrated" if code in NOT_A_FAULT_CODES else normalize_bell_severity(event.get("severity"))
 		if SEVERITY_RANK[severity] > SEVERITY_RANK[group["severity"]]:
 			group["severity"] = severity
 		when = _datetime(event.get("occurred_at"))
@@ -740,6 +743,8 @@ def fault_rows(events, threshold):
 		parts = [" ".join(part for part in (group["source"], code) if part)]
 		if group["last"]:
 			parts.append(_("last {0}").format(group["last"].strftime("%d %b")))
+		if code in NOT_A_FAULT_CODES:
+			parts.append(_(NOT_A_FAULT_CODES[code]))
 		detail = " · ".join(parts)
 		row = _row(
 			SECTION_IOT,
