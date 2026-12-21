@@ -51,6 +51,11 @@ window.au_month_end_update_target_legend = function() {
 		`).prependTo(report.page.main);
 	}
 
+	if (target_filter === "Industry Formula") {
+		legend.text(__("Industry targets: Availability 85%, Utilisation (Use of Availability) 75%. Scheduled-Hours Utilisation is a diagnostic without target colours."));
+		return;
+	}
+
 	legend.html(`
 		<div style="
 			display:flex;
@@ -247,7 +252,7 @@ Loader`,
 				"Suppliers Assets",
 				"All Assets"
 			].join("\n"),
-			default: "Isambane & Excavo Assets",
+			default: "All Assets",
 			reqd: 1,
 			on_change: function() {
 				frappe.query_report.refresh();
@@ -259,7 +264,8 @@ Loader`,
 			fieldtype: "Select",
 			options: [
 				"100% A & U",
-				"85% A & U"
+				"85% A & U",
+				"Industry Formula"
 			].join("\n"),
 			default: "85% A & U",
 			reqd: 1,
@@ -285,13 +291,21 @@ Loader`,
 		}
 
 		const is_na_percentage = (
-			["avail_percent", "util_percent"].includes(column.fieldname)
+			["avail_percent", "util_percent", "use_of_availability_percent"].includes(column.fieldname)
 			&& (
 				data[column.fieldname] === null
 				|| data[column.fieldname] === undefined
 				|| data[column.fieldname] === ""
 			)
 		);
+
+		const target_filter =
+			frappe.query_report.get_filter_value("au_target_filter") ||
+			"85% A & U";
+		const industry = target_filter === "Industry Formula";
+		if (industry && column.fieldname === "util_percent") {
+			return is_na_percentage ? __("N/A") : value;
+		}
 
 		if (is_na_percentage) {
 			value = `
@@ -466,11 +480,9 @@ Loader`,
 
 
 
-		const percent_fields = [
-			"avail_percent",
-			"util_percent",
-			"emp_avail_percent"
-		];
+		const percent_fields = industry
+			? ["avail_percent", "use_of_availability_percent"]
+			: ["avail_percent", "util_percent", "emp_avail_percent"];
 
 		if (percent_fields.includes(column.fieldname)) {
 			if (is_na_percentage) {
@@ -484,12 +496,9 @@ Loader`,
 			let bg = "#fee2e2";
 			let color = "#991b1b";
 
-			const target_filter =
-				frappe.query_report.get_filter_value("au_target_filter") ||
-				"85% A & U";
-
-			const target =
-				target_filter === "85% A & U" ? 85 : 100;
+			const target = industry
+				? (column.fieldname === "use_of_availability_percent" ? 75 : 85)
+				: (target_filter === "85% A & U" ? 85 : 100);
 
 			const warning = target - 10;
 

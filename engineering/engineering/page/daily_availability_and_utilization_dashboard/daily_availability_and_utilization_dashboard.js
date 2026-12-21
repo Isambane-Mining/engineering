@@ -22,6 +22,10 @@ function format_dashboard_hours(value) {
 
 
 
+const DAILY_AU_DEFAULT_FORMULA = "Industry Formula";
+const DAILY_AU_DEFAULT_ASSET_OWNERSHIP = "All Assets";
+const DAILY_AU_DEFAULT_TAB = "au";
+
 frappe.pages["daily-availability-and-utilization-dashboard"].on_page_load = function(wrapper) {
     const page = frappe.ui.make_app_page({
         parent: wrapper,
@@ -42,7 +46,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
         this.tyre_details_method = "engineering.engineering.page.daily_availability_and_utilization_dashboard.daily_availability_and_utilization_dashboard.get_tyre_breakdown_details";
         this.loading = false;
         this.initializing = true;
-        this.active_dashboard_tab = "hours";
+        this.active_dashboard_tab = DAILY_AU_DEFAULT_TAB;
         this.last_site_storage_key = `daily_availability_and_utilization_dashboard_last_site:${frappe.session.user || "Guest"}`;
         this.make();
     }
@@ -252,7 +256,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                 "Suppliers Assets",
                 "All Assets"
             ].join("\n"),
-            default: "Isambane & Excavo Assets",
+            default: DAILY_AU_DEFAULT_ASSET_OWNERSHIP,
             reqd: 1,
             change: () => this.load_dashboard()
         });
@@ -266,7 +270,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                 "85% A & U",
                 "Industry Formula"
             ].join("\n"),
-            default: "85% A & U",
+            default: DAILY_AU_DEFAULT_FORMULA,
             reqd: 1,
             change: () => this.load_dashboard()
         });
@@ -341,10 +345,8 @@ class DailyAvailabilityAndUtilizationDashboardPage {
         await this.machine_scope.set_value(
             "Production + Swing/Spare Machines"
         );
-        await this.asset_ownership.set_value(
-            "Isambane & Excavo Assets"
-        );
-        await this.au_target_filter.set_value("85% A & U");
+        await this.asset_ownership.set_value(DAILY_AU_DEFAULT_ASSET_OWNERSHIP);
+        await this.au_target_filter.set_value(DAILY_AU_DEFAULT_FORMULA);
         await this.hours_display.set_value("Hours Average per Category");
         await this.hours_asset.set_value(null);
 
@@ -465,8 +467,8 @@ class DailyAvailabilityAndUtilizationDashboardPage {
             site: this.location.get_value(),
             summary_type: this.summary_type.get_value() || "Average Per Machine",
             machine_scope: this.machine_scope.get_value() || "Production + Swing/Spare Machines",
-            asset_ownership: this.asset_ownership.get_value() || "Isambane & Excavo Assets",
-            au_target_filter: this.au_target_filter.get_value() || "85% A & U",
+            asset_ownership: this.asset_ownership.get_value() || DAILY_AU_DEFAULT_ASSET_OWNERSHIP,
+            au_target_filter: this.au_target_filter.get_value() || DAILY_AU_DEFAULT_FORMULA,
             hours_display: this.hours_display.get_value() || "Hours Average per Category",
             hours_asset: this.hours_asset.get_value() || ""
         };
@@ -591,7 +593,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
 
                 this.bind_dashboard_actions();
                 this.body
-                    .find(".daily-dashboard-tab-button[data-tab=\"" + (this.active_dashboard_tab || "hours") + "\"]")
+                    .find(".daily-dashboard-tab-button[data-tab=\"" + (this.active_dashboard_tab || DAILY_AU_DEFAULT_TAB) + "\"]")
                     .trigger("click");
 
                 finish_request();
@@ -718,7 +720,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                 }
 
                 const dialog = new frappe.ui.Dialog({
-                    title: __(`${category} Tyre / Wheel Breakdowns`),
+                    title: __(`${category} Tyre-Related Breakdowns`),
                     size: "extra-large"
                 });
 
@@ -735,6 +737,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                         <td>${date_part(row.start)}</td>
                         <td><strong>${esc(row.fleet)}</strong></td>
                         <td style="white-space:normal;min-width:180px;">${esc(row.reason || "No reason captured")}</td>
+                        <td>${esc(row.failure_classification || "—")}</td>
                         <td>${time_part(row.start)}</td>
                         <td>${time_part(row.resolved)}</td>
                         <td style="text-align:right;font-weight:700;">${hours(row.standing_hours)}</td>
@@ -763,12 +766,13 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                         </div>
                         <div style="overflow:auto;max-height:55vh;border:1px solid #e2e8f0;border-radius:8px;">
                             <table class="table table-bordered tyre-breakdown-table"
-                                style="font-size:12px;margin-bottom:0;min-width:780px;">
+                                style="font-size:12px;margin-bottom:0;min-width:920px;">
                                 <thead style="background:#f1f5f9;">
                                     <tr>
                                         <th data-sort="start" style="cursor:pointer;">Date ↕</th>
                                         <th data-sort="fleet" style="cursor:pointer;">Fleet No ↕</th>
                                         <th>Breakdown Reason</th>
+                                        <th>Failure Classification</th>
                                         <th>Start Time</th>
                                         <th>Resolved Time</th>
                                         <th data-sort="standing_hours" style="cursor:pointer;">Standing Hours ↕</th>
@@ -776,7 +780,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    ${table_rows || `<tr><td colspan="7"
+                                    ${table_rows || `<tr><td colspan="8"
                                         style="text-align:center;padding:25px;color:#64748b;">
                                         No classified tyre-related breakdowns found
                                         for these filters.</td></tr>`}
@@ -1337,13 +1341,12 @@ class DailyAvailabilityAndUtilizationDashboardPage {
 
         values.summary_type = this.summary_type.get_value() || "Average Per Machine";
         values.machine_scope = this.machine_scope.get_value() || "Production + Swing/Spare Machines";
-        values.au_target_filter = this.au_target_filter.get_value() || "85% A & U";
         values.location = this.location.get_value();
         values.site = this.location.get_value();
 
         // PDF_SELECTED_TAB_V1
         // Send the currently selected dashboard tab to the PDF endpoint.
-        values.dashboard_tab = this.active_dashboard_tab || "hours";
+        values.dashboard_tab = this.active_dashboard_tab || DAILY_AU_DEFAULT_TAB;
         values.hours_display =
             this.hours_display.get_value() ||
             "Hours Average per Category";
