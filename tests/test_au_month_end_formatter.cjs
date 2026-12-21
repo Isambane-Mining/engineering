@@ -54,3 +54,36 @@ assert.match(render('util_percent', 80), /#dbeafe/);
 basis = '100% A & U';
 assert.match(render('util_percent', 80), /#fee2e2/);
 console.log('Industry target and N/A apply to Use of Availability; scheduled-hours diagnostic is not scored; legacy unchanged.');
+
+assert.equal(report.filters.find(field => field.fieldname === 'au_target_filter').default,
+    'Industry Formula', 'opening Month End directly must default to Industry Formula');
+assert.equal(report.filters.find(field => field.fieldname === 'location').reqd, 1,
+    'Industry Formula must wait for a Production Site');
+assert.equal(report.initial_depth, 0, 'only category totals visible on open');
+assert.equal(report.tree, true, 'use Frappe native tree navigation');
+assert.deepEqual(report.filters.find(field => field.fieldname === 'asset_category').options.split('\n').slice(0, 4),
+    ['All Equipment', 'ADT', 'Excavator', 'Dozer']);
+
+let legend = null;
+context.$ = markup => ({
+    prependTo() {
+        assert.match(markup, /au-target-colour-legend/);
+        legend = {
+            length: 1,
+            html: content => { legend.content = content; },
+            text: content => { legend.content = content; },
+            remove: () => { legend = null; },
+        };
+        return legend;
+    },
+});
+context.frappe.query_report.page = { main: { find: () => legend || { length: 0, remove() {} } } };
+basis = 'Industry Formula';
+context.au_month_end_update_target_legend();
+assert.equal(legend, null, 'Industry Formula must not render a target legend');
+basis = '85% A & U';
+context.au_month_end_update_target_legend();
+assert.match(legend.content, /Colour Legend \(85% A & U\)/);
+basis = 'Industry Formula';
+context.au_month_end_update_target_legend();
+assert.equal(legend, null, 'switching to Industry must remove the previous legend');
