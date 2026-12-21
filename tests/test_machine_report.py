@@ -523,6 +523,9 @@ class RiskLevelTests(unittest.TestCase):
 		self.assertEqual(report.risk_level(rows), "Critical")
 		rows[-1]["dismissed"] = {"by": "Test User", "on": "2026-12-11 08:00:00", "note": "Sensor"}
 		self.assertEqual(report.risk_level(rows), "Medium")
+		rows[-1].pop("dismissed")
+		rows[-1]["ticket_status"] = "Closed"
+		self.assertEqual(report.risk_level(rows), "Medium")
 
 
 class AccessTests(unittest.TestCase):

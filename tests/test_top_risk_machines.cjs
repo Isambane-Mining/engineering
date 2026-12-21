@@ -131,6 +131,8 @@ test("Settle and Put back are Frappe's small buttons only, escaped, with no inli
 		settled,
 		'<button type="button" class="btn btn-xs btn-default" data-put-back="MRS-00001" data-asset="TEST-&lt;DOZ&gt;-01" title="Settled 01 Dec by Test User">Put back</button>'
 	);
+	// Settled by its faults being handled: no record to put back, and nothing to settle.
+	assert.equal(format("status", { ...SETTLED, settlement: "" }), "Settled 01 Dec by Test User");
 	for (const html of [settled, format("status", RANKED), format("asset", RANKED), format("risk", RANKED)]) {
 		assert.doesNotMatch(html, /style=/);
 	}
@@ -140,6 +142,7 @@ test("settled rows leave Breakdowns and Breakdown Hrs empty", () => {
 	const { format } = loadReport();
 	assert.equal(format("breakdown_hours", SETTLED, undefined), "");
 	assert.equal(format("breakdowns", SETTLED, undefined), "");
+	assert.equal(format("breakdowns", { ...SETTLED, settlement: "" }, undefined), "");
 	assert.equal(format("breakdown_hours", { ...RANKED, breakdown_hours: 22 }), "22");
 });
 

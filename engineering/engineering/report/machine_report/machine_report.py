@@ -839,15 +839,15 @@ def attach_dismissals(rows, dismissals):
 	return rows
 
 
+def is_handled(row):
+	"""A fault dismissed, or with its ticket closed, since it last came in: it no longer counts."""
+	return bool(row.get("dismissed")) or row.get("ticket_status") == "Closed"
+
+
 def is_unattended(row):
-	"""A High or Critical fault code that isn't settled: not dismissed, and no ticket or its
+	"""A High or Critical fault code that isn't handled: not dismissed, and no ticket or its
 	ticket is still open."""
-	return (
-		bool(row.get("fault_code"))
-		and row.get("severity") in TICKET_SEVERITIES
-		and row.get("ticket_status") != "Closed"
-		and not row.get("dismissed")
-	)
+	return bool(row.get("fault_code")) and row.get("severity") in TICKET_SEVERITIES and not is_handled(row)
 
 
 def seen_since(rows):
@@ -1044,13 +1044,13 @@ def oil_rows(samples):
 
 
 def risk_level(rows):
-	"""Worst IoT or Condition finding; Shifts rows and dismissed faults don't count."""
+	"""Worst IoT or Condition finding; Shifts rows and handled faults don't count."""
 	ranked = [
 		row["severity"]
 		for row in rows
 		if row.get("section") in RISK_SECTIONS
 		and row["severity"] not in ("No data", "Unrated")
-		and not row.get("dismissed")
+		and not is_handled(row)
 	]
 	if not ranked:
 		return "No data"

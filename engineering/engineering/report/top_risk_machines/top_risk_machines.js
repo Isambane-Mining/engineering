@@ -178,7 +178,7 @@
 				return formatted;
 			}
 			// Settled rows have no figures: leave the cells empty, not 0.
-			if (data.settlement && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
+			if (data.risk === "Settled" && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
 				return "";
 			}
 			// A button, like the Machine Report's "Read from" links, opening its Machine Report.
@@ -199,7 +199,8 @@
 				if (data.settlement && frappe.model.can_write("Machine Risk Settlement")) {
 					return `<button type="button" class="btn btn-xs btn-default" data-put-back="${esc(data.settlement)}" data-asset="${esc(data.asset)}"${title}>${__("Put back")}</button>`;
 				}
-				if (!data.settlement && frappe.model.can_create("Machine Risk Settlement")) {
+				// Settled by its faults being handled: it comes back by itself when one comes in again.
+				if (data.risk !== "Settled" && frappe.model.can_create("Machine Risk Settlement")) {
 					return `<button type="button" class="btn btn-xs btn-default" data-settle="${esc(data.asset)}"${title}>${__("Settle")}</button>`;
 				}
 				return formatted;

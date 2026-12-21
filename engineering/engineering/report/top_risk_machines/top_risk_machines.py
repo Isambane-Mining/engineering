@@ -148,21 +148,22 @@ def rank_site(filters):
 	"""The site's ranked machines, each fault with its ticket and who has seen it. Also used by
 	the shift fault list (controllers/fault_tickets.py)."""
 	assets = site_machines(filters["site"])
-	settlements = latest_settlements([asset["name"] for asset in assets])
-	dismissals = report.get_dismissals([asset["name"] for asset in assets])
+	names = [asset["name"] for asset in assets]
+	settlements = latest_settlements(names)
 	for settlement in settlements.values():
 		settlement["settled_by_name"] = (
 			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
 		)
-	result = collect(
-		assets, settlements, filters, grader(fetch_site_data(assets, filters), filters, dismissals)
-	)
+	handled = {
+		"tickets": ticket_records(names),
+		"dismissals": report.get_dismissals(names),
+	}
+	handled["closers"] = report.get_ticket_closers([t for rows in handled["tickets"].values() for t in rows])
+	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters, handled))
 	with_faults = [machine for machine in result["machines"] if machine["faults"]]
-	tickets = ticket_records([machine["asset"] for machine in with_faults])
-	attach_machine_tickets(
-		with_faults, tickets, report.get_ticket_closers([t for rows in tickets.values() for t in rows])
-	)
-	# Dismissed faults are already left out; this dates faults that came back after a dismissal.
+	attach_machine_tickets(with_faults, handled["tickets"], handled["closers"])
+	dismissals = handled["dismissals"]
+	# Handled faults are already left out; this dates faults that came back after a dismissal.
 	for machine in with_faults:
 		report.attach_dismissals(machine["faults"], dismissals.get(machine["asset"], {}))
 	views = report.get_views(
@@ -211,10 +212,11 @@ def latest_settlements(assets):
 	return latest
 
 
-def grader(site_data, filters, dismissals=None):
+def grader(site_data, filters, handled=None):
 	"""grade_machine for collect(): the site's batch for the report period, else the Machine Report's
-	fetch. Dismissed faults ({asset: {fault code: dismissal}}) don't count."""
-	dismissals = dismissals or {}
+	fetch. Faults dismissed or with a closed ticket (handled: tickets, closers and dismissals by
+	asset) don't count."""
+	handled = handled or {}
 
 	def grade_machine(asset, from_date, to_date, iot_threshold, today):
 		machine_filters = {
@@ -228,7 +230,12 @@ def grader(site_data, filters, dismissals=None):
 			data = site_data[asset]
 		else:
 			data = report.fetch_machine_data(machine_filters)
-		rows = report.attach_dismissals(report.build_rows(data, machine_filters), dismissals.get(asset, {}))
+		rows = report.attach_tickets(
+			report.build_rows(data, machine_filters),
+			handled.get("tickets", {}).get(asset, []),
+			handled.get("closers"),
+		)
+		report.attach_dismissals(rows, handled.get("dismissals", {}).get(asset, {}))
 		return summarize(rows, data)
 
 	return grade_machine
@@ -555,8 +562,10 @@ def _latest_services(rows):
 
 def summarize(rows, data):
 	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows and
-	dismissed faults don't count."""
-	rows = [row for row in rows if not row.get("dismissed")]
+	handled faults (dismissed or ticket closed) don't count. handled: the latest of those, as a
+	settlement, that settles the machine when nothing High or Critical is left."""
+	handled = [row for row in rows if row.get("severity") in TICKET_SEVERITIES and report.is_handled(row)]
+	rows = [row for row in rows if not report.is_handled(row)]
 	summary = {
 		"critical": 0,
 		"high": 0,
@@ -609,9 +618,26 @@ def summarize(rows, data):
 			"breakdown_hours": round(sum(_float(r.get("breakdown_hours")) for r in breakdowns), 1),
 			"risk": report.risk_level(rows),
 			"has_iot": bool(data.get("faults") or data.get("bell_counters") or data.get("bell_hours")),
+			"handled": max(
+				(handled_as_settlement(row) for row in handled), default=None, key=lambda s: s["settled_on"]
+			),
 		}
 	)
 	return summary
+
+
+def handled_as_settlement(row):
+	dismissed = row.get("dismissed")
+	if dismissed:
+		on, by = dismissed["on"], dismissed["by"]
+	else:
+		on, by = row.get("ticket_closed_at") or "", row.get("ticket_closed_by") or ""
+	return {
+		"name": "",
+		"settled_on": on,
+		"settled_by_name": by,
+		"note": _("All High and Critical faults dismissed or ticket closed"),
+	}
 
 
 def rank_key(machine):
@@ -651,8 +677,9 @@ def collect(assets, settlements, filters, grade_machine):
 			summary = grade_machine(
 				name, start, filters["to_date"], filters["iot_threshold"], filters["today"]
 			)
-		if settlement and not (summary and summary["critical"] + summary["high"]):
-			settled.append({**asset, "settlement": settlement})
+		clear = not (summary and summary["critical"] + summary["high"])
+		if clear and (settlement or (summary and summary["handled"])):
+			settled.append({**asset, "settlement": settlement or summary["handled"]})
 			continue
 		ranked.append(
 			{
@@ -740,7 +767,9 @@ def build_rows(result, filters):
 					"risk": "Settled",
 					"iot": "",
 					"iot_level": "",
-					"status": _("Settled {0} by {1}").format(_day(settlement["settled_on"]), by),
+					"status": _("Settled {0} by {1}").format(_day(settlement["settled_on"]), by)
+					if by
+					else _("Settled {0}").format(_day(settlement["settled_on"])),
 					"report_url": machine_report_url(entry["name"], filters),
 					"settlement": settlement["name"],
 				}
