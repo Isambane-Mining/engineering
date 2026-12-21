@@ -13,6 +13,14 @@ class IsambaneOpencastMiningJobCard(Document):
 		for row in self.labour:
 			row.hours = shift_hours(row.start, row.finish)
 
+	def on_update(self):
+		# A fault ticket closes when its end time is filled in; the comment's author is who closed it.
+		from engineering.engineering.report.machine_report.machine_report import TICKET_CLOSED_COMMENT
+
+		before = self.get_doc_before_save()
+		if self.fault_code and self.end_time and not (before and before.end_time):
+			self.add_comment("Info", TICKET_CLOSED_COMMENT)
+
 
 def hours_between(start, end):
 	"""Hours from start to end, rounded to 2 decimals; 0 when either is missing or end isn't later."""

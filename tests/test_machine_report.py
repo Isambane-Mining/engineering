@@ -312,23 +312,6 @@ class TicketTests(unittest.TestCase):
 		row = self.fault_row()[0]
 		self.assertEqual((row["fault_code"], row["fault_last"]), ("100.1", "2026-12-06 22:00:00"))
 
-	def test_a_closed_msr_on_the_job_card_closes_the_ticket(self):
-		tickets = [{"name": "TEST-JC-1"}, {"name": "TEST-JC-2"}]
-		closes = [
-			{
-				"job_card_number": "TEST-JC-1",
-				"end_time": "2026-12-07 08:00:00",
-				"description_of_work_done": "Hose",
-			},
-			{"job_card_number": "TEST-JC-1", "end_time": None, "modified": "2026-12-08 09:00:00"},
-		]
-		first, second = report.apply_closes(tickets, closes)
-		# The newest close counts: an MSR without an end time closes when it was saved.
-		self.assertEqual((first["status"], str(first["end_time"])), ("Closed", "2026-12-08 09:00:00"))
-		self.assertEqual(
-			(second["status"], second["end_time"], second["description_of_work_done"]), ("Open", None, "")
-		)
-
 	def test_latest_open_ticket_is_attached(self):
 		tickets = [self.ticket("TEST-JC-2"), self.ticket("TEST-JC-1", "Closed", "2026-12-01 10:00:00")]
 		row = report.attach_tickets(self.fault_row(), tickets)[0]

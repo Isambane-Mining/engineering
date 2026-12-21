@@ -84,14 +84,23 @@ SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 # A fault ticket is a job card opened from a fault card, so it carries the fault code. It is
-# closed once a Mechanical Service Report on that job card is set to Closed.
+# closed once the job card has an end time.
 TICKET_DOCTYPE = "Isambane Opencast Mining Job Card"
-WORK_DOCTYPE = "Mechanical Service Report"
 TICKET_SEVERITIES = ("Critical", "High")
-TICKET_FIELDS = ["name", "asset", "fault_code", "priority", "artisan_fullname", "owner", "creation"]
+TICKET_FIELDS = [
+	"name",
+	"asset",
+	"fault_code",
+	"priority",
+	"artisan_fullname",
+	"end_time",
+	"description_of_work_done",
+	"owner",
+	"creation",
+]
 # Dismissing a fault card settles that one fault code: a Machine Risk Settlement with a fault code.
 DISMISSAL_DOCTYPE = "Machine Risk Settlement"
-# Timeline comment added when a ticket is closed (controllers/fault_tickets.py); its author is who closed it.
+# Timeline comment the job card adds when it is closed; its author is who closed it.
 TICKET_CLOSED_COMMENT = "Fault ticket closed"
 
 
@@ -376,7 +385,7 @@ def get_tickets(asset):
 
 
 def fetch_tickets(assets):
-	"""The machines' fault tickets, newest first, each marked closed by a closed MSR on it."""
+	"""The machines' fault tickets, newest first: Closed once the job card has an end time."""
 	if not assets:
 		return []
 	tickets = frappe.get_all(
@@ -386,19 +395,8 @@ def fetch_tickets(assets):
 		order_by="creation desc",
 		limit_page_length=0,
 	)
-	closes = []
-	if tickets:
-		closes = frappe.get_all(
-			WORK_DOCTYPE,
-			filters={"job_card_number": ["in", [ticket["name"] for ticket in tickets]], "status": "Closed"},
-			fields=["job_card_number", "end_time", "modified", "description_of_work_done"],
-			limit_page_length=0,
-		)
-	return name_ticket_openers(apply_closes(tickets, closes))
-
-
-def name_ticket_openers(tickets):
 	for ticket in tickets:
+		ticket["status"] = "Closed" if ticket["end_time"] else "Open"
 		ticket["opened_by"] = get_fullname(ticket["owner"])
 	return tickets
 
@@ -756,23 +754,6 @@ def fault_rows(events, threshold):
 		row["fault_last"] = group["last"].isoformat(sep=" ") if group["last"] else ""
 		rows.append(_ref(row, fault_code=code))
 	return rows, max(0, len(kept) - MAX_IOT_ROWS)
-
-
-def apply_closes(tickets, closes):
-	"""Each ticket's status from the closed MSRs on its job card: Closed at the newest one's end
-	time (or when it was saved), with the work it records; Open without one."""
-	newest = {}
-	for msr in closes:
-		when = _datetime(msr.get("end_time")) or _datetime(msr.get("modified"))
-		known = newest.get(msr["job_card_number"])
-		if known is None or (when and (known[0] is None or when > known[0])):
-			newest[msr["job_card_number"]] = (when, msr)
-	for ticket in tickets:
-		when, msr = newest.get(ticket["name"], (None, None))
-		ticket["status"] = "Closed" if msr else "Open"
-		ticket["end_time"] = when
-		ticket["description_of_work_done"] = (msr or {}).get("description_of_work_done") or ""
-	return tickets
 
 
 def attach_tickets(rows, tickets, closers=None):

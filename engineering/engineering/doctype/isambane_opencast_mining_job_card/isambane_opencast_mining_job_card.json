@@ -279,6 +279,7 @@
    "label": "Start Time"
   },
   {
+   "description": "Filling this in closes the fault ticket.",
    "fieldname": "end_time",
    "fieldtype": "Datetime",
    "label": "End Time"
@@ -337,7 +338,7 @@
    "link_fieldname": "job_card_number"
   }
  ],
- "modified": "2026-12-21 15:00:00.000000",
+ "modified": "2026-12-21 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Isambane Opencast Mining Job Card",
