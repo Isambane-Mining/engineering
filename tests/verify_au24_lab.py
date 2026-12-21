@@ -26,6 +26,8 @@ def verify_totals(rows):
         "availability_available",
         "use_of_availability_available",
         "utilisation_available",
+        "use_of_availability_working_hours",
+        "scheduled_utilisation_working_hours",
     )
 
     atoms = [
@@ -37,10 +39,13 @@ def verify_totals(rows):
     bottom = rows[-1]
     assert bottom.get("is_total_row"), "Bottom total row missing."
 
+    def shift_value(row, field):
+        return float(row["effective_working_hours" if field == "working_hours" else field] or 0)
+
     for field in fields:
         close(
             bottom[field],
-            sum(float(row[field] or 0) for row in atoms),
+            sum(shift_value(row, field) for row in atoms),
             field,
         )
 
@@ -51,12 +56,12 @@ def verify_totals(rows):
     )
     close(
         bottom["use_of_availability_percent"],
-        bottom["working_hours"] / bottom["use_of_availability_available"] if bottom["use_of_availability_available"] else None,
+        bottom["use_of_availability_working_hours"] / bottom["use_of_availability_available"] if bottom["use_of_availability_available"] else None,
         "bottom Use of Availability percentage",
     )
     close(
         bottom["utilisation_percent"],
-        bottom["working_hours"] / bottom["utilisation_available"] if bottom["utilisation_available"] else None,
+        bottom["scheduled_utilisation_working_hours"] / bottom["utilisation_available"] if bottom["utilisation_available"] else None,
         "bottom utilisation percentage",
     )
 
@@ -81,7 +86,7 @@ def verify_totals(rows):
         for field in fields:
             close(
                 parent[field],
-                sum(float(row[field] or 0) for row in descendants),
+                sum(shift_value(row, field) for row in descendants),
                 f"parent {indent} {field}",
             )
 

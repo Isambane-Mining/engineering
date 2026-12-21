@@ -146,7 +146,14 @@ test('idle spare utilisation shows exclusion tooltip without hiding availability
     assert.ok(format(null, 'utilisation_percent').includes('Idle spare machine-day'));
     assert.ok(format(0, 'utilisation_available').includes('Idle spare machine-day'));
     assert.ok(!format(.75, 'availability_percent').includes('Idle spare machine-day'));
-    assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'));
+    const night = { formula: 'Industry Formula', is_atomic: true, use_of_availability_excluded: true };
+    const formatNight = (value, fieldname) => settings.formatter(value, null, {fieldname}, night, String);
+    const excludedUse = formatNight(null, 'use_of_availability_percent');
+    assert.match(excludedUse, /Idle spare shift/);
+    assert.match(excludedUse, /—/);
+    assert.match(formatNight(0, 'use_of_availability_available'), /Idle spare shift/);
+    assert.doesNotMatch(formatNight(1, 'availability_percent'), /Idle spare shift/);
+    assert.ok(!format(0, 'use_of_availability_percent').includes('Idle spare machine-day'), 'older prepared values keep their original meaning');
 });
 
 
