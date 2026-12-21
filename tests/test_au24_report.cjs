@@ -28,14 +28,16 @@ function load() {
     return { state, settings: context.frappe.query_reports['Availability and Utilisation Engine (24)'] };
 }
 
-test('current filters, Isambane default, explicit Run Report, no summaries', () => {
+test('current filters, Industry and all-assets defaults, explicit Run Report, no summaries', () => {
     const { settings, state } = load();
     assert.deepEqual(Array.from(settings.filters, f => f.label), ['From Date', 'To Date', 'Site', 'Asset', 'Exclude Machines', 'Company', 'Asset Ownership', 'Machine Filter', 'Formula', 'Isambane Calculation Basis']);
     const excluded = settings.filters.find(f => f.fieldname === 'exclude_assets');
     assert.equal(excluded.fieldtype, 'MultiSelectList');
     assert.equal(excluded.options, 'Asset');
     assert.equal(excluded.default, undefined);
-    assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Isambane Formula');
+    assert.equal(settings.filters.find(f => f.fieldname === 'formula').default, 'Industry Formula');
+    assert.equal(settings.filters.find(f => f.fieldname === 'asset_ownership').default, 'All Assets');
+    assert.equal(settings.filters.find(f => f.fieldname === 'machine_scope').default, 'All Machines');
     const buttons = [];
     let runs = 0;
     const report = { get_filter_value: () => 'Isambane Formula', get_filter: () => null, page: { page_form: { find: () => ({ length: 0 }) }, main: { addClass() {} }, set_primary_action: (label, fn) => buttons.push({ label, fn }), add_inner_button: (label, fn) => buttons.push({ label, fn }) }, refresh: () => runs++ };

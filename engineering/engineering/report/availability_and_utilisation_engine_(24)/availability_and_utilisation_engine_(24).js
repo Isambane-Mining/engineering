@@ -679,7 +679,7 @@
             link_filter('exclude_assets', 'Exclude Machines', 'Asset'),
             link_filter('companies', 'Company', 'Company'),
             { fieldname: 'asset_ownership', label: __('Asset Ownership'), fieldtype: 'Select',
-                options: 'Isambane & Excavo Assets\nSupplier Assets\nAll Assets', default: 'Isambane & Excavo Assets' },
+                options: 'Isambane & Excavo Assets\nSupplier Assets\nAll Assets', default: 'All Assets' },
             { fieldname: 'machine_scope', label: __('Machine Filter'), fieldtype: 'Select',
                 options: 'All Machines\nProduction Machines\nSpare Machines',
                 default: 'All Machines',
@@ -687,7 +687,7 @@
                     if (!report._no_refresh) report.refresh(true);
                 } },
             { fieldname: 'formula', label: __('Formula'), fieldtype: 'Select',
-                options: 'Industry Formula\nIsambane Formula', default: 'Isambane Formula', reqd: 1,
+                options: 'Industry Formula\nIsambane Formula', default: 'Industry Formula', reqd: 1,
                 on_change(report) {
                     sync_formula(report);
                     if (!report._no_refresh) report.refresh(true);
