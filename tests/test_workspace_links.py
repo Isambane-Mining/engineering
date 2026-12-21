@@ -178,6 +178,7 @@ class TestWorkspaceLinks(unittest.TestCase):
 	def test_capture_points_are_labelled(self):
 		capture = {
 			"Mechanical Service Report",
+			"Isambane Opencast Mining Job Card",
 			"Component Replacement Report",
 			"Mechanical Daily Worksheet",
 			"Engineering Checklist Register",
