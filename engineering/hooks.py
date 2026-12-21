@@ -167,6 +167,14 @@ scheduler_events = {
         "15 3 * * *": [
             "engineering.controllers.sharepoint_monthly_frequency.run_current_month_frequency_sync"
         ],
+        # Prepared A&U Engine (24) per site for the Daily A&U Dashboard; the reports run on the long queue.
+        "0 2 * * *": [
+            "engineering.controllers.engine_24_nightly.prepare_engine_24_reports"
+        ],
+        # Unattended fault list per site at the start of each shift (Fault Alert Settings).
+        "5 * * * *": [
+            "engineering.controllers.fault_tickets.send_shift_fault_lists"
+        ],
     },
 }
 
@@ -180,5 +188,12 @@ doc_events = {
     "Asset Movement": {
         "on_submit": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
         "on_cancel": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
+    },
+    # Fault tickets: who closed a ticket, and the critical fault alert (Fault Alert Settings).
+    "Mechanical Service Report": {
+        "on_update": "engineering.controllers.fault_tickets.record_ticket_closer",
+    },
+    "Bell Equipment Fault Codes": {
+        "after_insert": "engineering.controllers.fault_tickets.queue_critical_alert",
     },
 }

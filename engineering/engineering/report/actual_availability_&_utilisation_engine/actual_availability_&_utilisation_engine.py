@@ -1535,7 +1535,7 @@ def get_assets(
     if from_date and to_date:
         assets = asset_site_history.split_by_site(
             assets,
-            asset_site_history.get_timelines(assets),
+            asset_site_history.get_timelines(assets, getdate(from_date), getdate(to_date)),
             locations,
             getdate(from_date),
             getdate(to_date),

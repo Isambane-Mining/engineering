@@ -27,7 +27,6 @@ Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
 """
 
-import html
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -70,22 +69,19 @@ DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
+# Fault codes that can get a fault ticket, and what the page needs of each.
+TICKET_SEVERITIES = report.TICKET_SEVERITIES
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_first", "fault_last")
 
 
 def execute(filters=None):
 	filters = clean_filters(filters)
 	report.check_access("Location", filters["site"])
-	assets = site_machines(filters["site"])
-	settlements = latest_settlements([asset["name"] for asset in assets])
-	for settlement in settlements.values():
-		settlement["settled_by_name"] = (
-			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
-		)
-	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
+	result = rank_site(filters)
 	return (
 		get_columns(),
 		build_rows(result, filters),
-		build_message(result, filters),
+		None,
 		None,
 		build_summary(result),
 	)
@@ -144,6 +140,30 @@ def put_back_machine(settlement):
 # ---------------------------------------------------------------------------
 
 
+def rank_site(filters):
+	"""The site's ranked machines, each fault with its ticket and who has seen it. Also used by
+	the shift fault list (controllers/fault_tickets.py)."""
+	assets = site_machines(filters["site"])
+	settlements = latest_settlements([asset["name"] for asset in assets])
+	for settlement in settlements.values():
+		settlement["settled_by_name"] = (
+			get_fullname(settlement["settled_by"]) if settlement["settled_by"] else ""
+		)
+	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters))
+	with_faults = [machine for machine in result["machines"] if machine["faults"]]
+	tickets = ticket_records([machine["asset"] for machine in with_faults])
+	attach_machine_tickets(
+		with_faults, tickets, report.get_ticket_closers([t for rows in tickets.values() for t in rows])
+	)
+	views = report.get_views(
+		[machine["asset"] for machine in with_faults],
+		report.seen_since([fault for machine in with_faults for fault in machine["faults"]]),
+	)
+	for machine in with_faults:
+		report.attach_seen(machine["faults"], views.get(machine["asset"], []))
+	return result
+
+
 def site_machines(site):
 	# Like the Machine Report, access comes from the report's roles, not Asset permissions:
 	# Fleet Manager can open both reports but has no read permission on Asset.
@@ -159,6 +179,20 @@ def site_machines(site):
 		order_by="name asc",
 		limit_page_length=0,
 	)
+
+
+def ticket_records(assets):
+	"""The machines' fault tickets (Machine Report's get_tickets for many machines), newest first."""
+	if not assets:
+		return {}
+	rows = frappe.get_all(
+		report.TICKET_DOCTYPE,
+		filters={"asset": ["in", assets], "description_of_breakdown": ["like", "[%"]},
+		fields=report.TICKET_FIELDS,
+		order_by="creation desc",
+		limit_page_length=0,
+	)
+	return _group(report.name_ticket_openers(rows))
 
 
 def latest_settlements(assets):
@@ -528,6 +562,12 @@ def summarize(rows, data):
 		"condition": 0,
 	}
 	findings, iot_faults = [], []
+	# Fault codes that can be ticketed, worst first as the Machine Report sorts them.
+	faults = [
+		{field: row.get(field) for field in FAULT_FIELDS}
+		for row in rows
+		if row.get("fault_code") and row.get("severity") in TICKET_SEVERITIES
+	]
 	for row in rows:
 		section = row.get("section")
 		if section not in report.RISK_SECTIONS:
@@ -555,6 +595,7 @@ def summarize(rows, data):
 	summary.update(
 		{
 			"findings": [finding["indicator"] for finding in findings[:MAX_FINDINGS]],
+			"faults": faults,
 			"more_findings": max(0, len(findings) - MAX_FINDINGS),
 			# Level of the highest IoT finding (Medium and up), shown in the IoT column.
 			"iot_level": max(iot_faults, key=report.SEVERITY_RANK.get) if iot_faults else "",
@@ -634,6 +675,12 @@ def collect(assets, settlements, filters, grade_machine):
 	}
 
 
+def attach_machine_tickets(machines, tickets_by_asset, closers=None):
+	for machine in machines:
+		report.attach_tickets(machine["faults"], tickets_by_asset.get(machine["asset"], []), closers)
+	return machines
+
+
 def machine_report_url(asset, filters):
 	query = {
 		"asset": asset,
@@ -670,6 +717,8 @@ def build_rows(result, filters):
 				"status": _("New finding since {0}").format(_day(m["since"])) if m["settlement"] else "",
 				"report_url": machine_report_url(m["asset"], filters),
 				"settlement": "",
+				# Not a column: the page's top fault tickets come from these.
+				"faults": m["faults"],
 			}
 		)
 	if filters["show_settled"]:
@@ -691,30 +740,6 @@ def build_rows(result, filters):
 				}
 			)
 	return rows
-
-
-def build_message(result, filters):
-	totals = result["totals"]
-	lines = [
-		_(
-			"Ranked by: 1. High IoT faults (Critical, then High), 2. other IoT faults, "
-			"then condition and breakdown hours. Shift checks don't count."
-		)
-	]
-	if filters["min_risk"]:
-		lines.append(
-			_(
-				"Showing machines the Machine Report rates High or Critical. Set Risk Level to All for every machine."
-			)
-		)
-	if totals["settled"] and not filters["show_settled"]:
-		if totals["settled"] == 1:
-			lines.append(_("1 settled machine is hidden. Tick Show Settled to see it."))
-		else:
-			lines.append(
-				_("{0} settled machines are hidden. Tick Show Settled to see them.").format(totals["settled"])
-			)
-	return "".join("<p>{0}</p>".format(html.escape(line)) for line in lines)
 
 
 def build_summary(result):

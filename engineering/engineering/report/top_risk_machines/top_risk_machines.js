@@ -41,6 +41,60 @@
 		});
 	}
 
+	// The fault cards and ticket form, shared with the Machine Report.
+	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
+	const TOP_FAULTS = 6;
+	const FAULT_RANK = { Critical: 2, High: 1 };
+
+	// The site's worst fault codes: Critical before High, then in the machines' ranking order.
+	function top_faults(report) {
+		const site = report.get_filter_value("site") || "";
+		return (report.data || [])
+			.flatMap((row, order) =>
+				(row.faults || []).map((fault) => ({
+					...fault,
+					asset: row.asset,
+					asset_category: row.category,
+					site,
+					order,
+				}))
+			)
+			.sort((a, b) => (FAULT_RANK[b.severity] || 0) - (FAULT_RANK[a.severity] || 0) || a.order - b.order)
+			.slice(0, TOP_FAULTS);
+	}
+
+	// The top fault cards, always shown on the page between the filters and the summary.
+	async function render_fault_panel(report) {
+		const panel = report.$report_message;
+		if (!panel) {
+			return;
+		}
+		if (!report.data) {
+			panel.empty().hide();
+			return;
+		}
+		await frappe.require(FAULT_TICKETS_JS);
+		panel
+			.html(
+				engineering.fault_tickets.panel(
+					__("Top {0} Fault Tickets", [TOP_FAULTS]),
+					report.get_filter_value("site") || "",
+					top_faults(report),
+					__("No High or Critical fault codes in this period."),
+					{ with_machine: true }
+				)
+			)
+			.show();
+	}
+
+	// All filters on one row on wide screens, two per row on narrow ones (Bootstrap grid classes
+	// in place of Frappe's col-md-2).
+	const lay_out_filters = (report) => {
+		for (const filter of report.filters || []) {
+			filter.$wrapper.removeClass("col-md-2").addClass("col-6 col-lg");
+		}
+	};
+
 	frappe.query_reports["Top Risk Machines"] = {
 		filters: [
 			{
@@ -93,6 +147,7 @@
 		],
 
 		onload(report) {
+			lay_out_filters(report);
 			$(report.page.wrapper)
 				.off("click.top_risk")
 				.on("click.top_risk", "[data-settle]", (event) => {
@@ -103,8 +158,16 @@
 					event.preventDefault();
 					const button = $(event.currentTarget);
 					put_back(report, button.attr("data-put-back"), button.attr("data-asset"));
+				})
+				.on("click.top_risk", "[data-fault]", (event) => {
+					const fault = top_faults(report)[Number($(event.currentTarget).attr("data-fault"))];
+					if (fault) {
+						engineering.fault_tickets.open(fault, () => report.refresh());
+					}
 				});
 		},
+
+		after_refresh: render_fault_panel,
 
 		formatter(value, row, column, data, default_formatter) {
 			const formatted = default_formatter(value, row, column, data);

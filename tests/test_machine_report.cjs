@@ -46,11 +46,15 @@ function loadReport() {
 				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
 		},
 	};
+	const context = vm.createContext({ frappe, __: (text) => text });
+	frappe.provide = (name) => (context[name] = context[name] || {});
+	frappe.require = async () => {};
+	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
 	const source = fs.readFileSync(
 		"engineering/engineering/report/machine_report/machine_report.js",
 		"utf8"
 	);
-	vm.runInNewContext(source, { frappe, __: (text) => text });
+	vm.runInContext(source, context);
 	const definition = frappe.query_reports["Machine Report"];
 	return { frappe, definition, filter: (name) => definition.filters.find((f) => f.fieldname === name) };
 }
@@ -147,4 +151,200 @@ test("Read from column links to the source records", () => {
 		definition.formatter("Bell Results", 0, column, { source: "Bell Results", source_url: "https://x.example" }, plain),
 		"Bell Results"
 	);
+});
+
+// A stand-in for frappe.ui.Dialog: keeps the fields and the two actions.
+function fakeDialog(dialogs) {
+	return class {
+		constructor(options) {
+			this.options = options;
+			this.field = Object.fromEntries(options.fields.map((df) => [df.fieldname, df]));
+			dialogs.push(this);
+		}
+		set_primary_action(label, action) {
+			this.primary = { label, action };
+		}
+		set_secondary_action_label(label) {
+			this.secondary_label = label;
+		}
+		set_secondary_action(action) {
+			this.secondary = action;
+		}
+		show() {
+			this.shown = true;
+		}
+		hide() {
+			this.shown = false;
+		}
+	};
+}
+
+// A stand-in for a jQuery element: keeps its html, shown state and click handlers.
+function fakeElement() {
+	return {
+		content: "",
+		shown: false,
+		handlers: [],
+		html(content) {
+			this.content = content;
+			return this;
+		},
+		empty() {
+			this.content = "";
+			return this;
+		},
+		show() {
+			this.shown = true;
+			return this;
+		},
+		hide() {
+			this.shown = false;
+			return this;
+		},
+		on(event, selector, handler) {
+			this.handlers.push(handler);
+		},
+	};
+}
+
+// A filter whose wrapper records its classes, like a jQuery element.
+function fakeFilter() {
+	const classes = new Set(["frappe-control", "col-md-2"]);
+	const $wrapper = {
+		removeClass: (name) => (name.split(" ").forEach((c) => classes.delete(c)), $wrapper),
+		addClass: (name) => (name.split(" ").forEach((c) => classes.add(c)), $wrapper),
+	};
+	return { $wrapper, classes };
+}
+
+const FAULTS = [
+	{
+		section: "IoT",
+		indicator: "Coolant <low>",
+		detail: "ECU 100.1",
+		severity: "Critical",
+		fault_code: "100.1",
+		fault_since: "2026-12-08 22:00:00",
+		seen_by: [],
+	},
+	{
+		section: "IoT",
+		indicator: "Harsh braking",
+		severity: "High",
+		fault_code: "18032.31",
+		ticket: "TEST-MSR-1",
+		ticket_status: "Open",
+		ticket_assigned_to: "Engineering Foreman",
+		ticket_opened_by: "Test Foreman",
+		ticket_opened_at: "2026-12-09 06:20:00",
+		fault_since: "2026-12-09 05:00:00",
+		seen_by: [{ by: "Test Supervisor", at: "2026-12-09 07:45:00" }],
+	},
+	{ section: "IoT", indicator: "Detorque", severity: "Medium", fault_code: "300.1" },
+	{ section: "Condition", indicator: "Breakdowns", severity: "High" },
+];
+
+// Runs the report once with FAULTS and returns a way to tap a fault card.
+async function runReport(data = FAULTS) {
+	const { frappe, definition } = loadReport();
+	const dialogs = [];
+	const calls = { new_doc: [], set_value: [], alerts: [], xcall: [] };
+	frappe.ui = { Dialog: fakeDialog(dialogs) };
+	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
+	frappe.datetime.str_to_user = (at) => at;
+	frappe.session = { user_fullname: "Test User" };
+	frappe.xcall = async (method, args) => calls.xcall.push({ method, args }) === 1;
+	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
+	frappe.db.set_value = async (doctype, name, values) => calls.set_value.push({ doctype, name, values });
+	frappe.show_alert = (alert) => calls.alerts.push(alert);
+	frappe.msgprint = (message) => calls.alerts.push(message);
+	const report = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT", site: "Test Site" });
+	report.data = structuredClone(data);
+	report.$report_message = fakeElement();
+	report.page = { wrapper: fakeElement() };
+	report.filters = [fakeFilter()];
+	definition.onload(report);
+	await definition.after_refresh(report);
+	const tap = (index) => {
+		report.page.wrapper.handlers[0]({ currentTarget: { dataset: { fault: String(index) } } });
+		return dialogs.at(-1);
+	};
+	return { report, calls, tap, panel: report.$report_message };
+}
+
+test("fault cards show on the page with only High and Critical fault codes, escaped", async () => {
+	const { panel, calls } = await runReport();
+	// Opening the machine logs one view, from the newest unattended fault, and the cards show it.
+	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall)), [
+		{
+			method: "engineering.engineering.report.machine_report.machine_report.log_seen",
+			args: { asset: "TEST-ADT-01", since: "2026-12-09 05:00:00" },
+		},
+	]);
+	assert.match(panel.content, /Seen by Test User</);
+	assert.match(panel.content, /Seen by Test Supervisor, Test User</);
+	assert.equal(panel.shown, true);
+	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
+	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div role="button" tabindex="0" class="border rounded p-3 h-100" data-fault="0">/);
+	assert.doesNotMatch(panel.content, /list-group/);
+	assert.match(panel.content, /Coolant &lt;low&gt;/);
+	assert.match(panel.content, /Harsh braking/);
+	assert.match(panel.content, /No ticket/);
+	assert.match(panel.content, /Ticket open/);
+	assert.doesNotMatch(panel.content, /Detorque|Breakdowns/);
+	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
+});
+
+test("tapping a fault without a ticket opens a new MSR with the fault filled in", async () => {
+	const { calls, tap } = await runReport();
+	const dialog = tap(0);
+	assert.equal(dialog.shown, true);
+	assert.equal(dialog.field.fault.default, "Coolant <low>");
+	assert.equal(dialog.field.action_taken.hidden, 1);
+	assert.equal(dialog.secondary, undefined);
+	assert.equal(dialog.primary.label, "Create Ticket");
+	dialog.primary.action({ assigned_to: "Engineering Plant Manager" });
+	const { doctype, values } = calls.new_doc[0];
+	assert.equal(doctype, "Mechanical Service Report");
+	assert.equal(values.asset, "TEST-ADT-01");
+	assert.equal(values.site, "Test Site");
+	assert.equal(values.service_breakdown, "Breakdown");
+	assert.equal(
+		values.description_of_breakdown,
+		"[100.1] Coolant <low>\nPriority: Critical\nAssigned to: Engineering Plant Manager"
+	);
+	assert.equal(dialog.shown, false);
+});
+
+test("an open ticket needs the action taken before it closes", async () => {
+	const { calls, tap, report } = await runReport();
+	const dialog = tap(1);
+	assert.equal(dialog.primary.label, "Close Ticket");
+	assert.equal(dialog.secondary_label, "Print");
+	assert.equal(dialog.field.assigned_to.default, "Engineering Foreman");
+	assert.equal(dialog.field.assigned_to.read_only, 1);
+	assert.match(dialog.field.history.options, /Opened by Test Foreman · 2026-12-09 06:20:00/);
+	assert.match(dialog.field.history.options, /Seen by Test Supervisor 2026-12-09 07:45:00, Test User 2026-12-10 09:00:00/);
+	await dialog.primary.action({ action_taken: "  " });
+	assert.equal(calls.set_value.length, 0);
+	await dialog.primary.action({ action_taken: "Checked the brakes" });
+	await settle();
+	assert.deepEqual(JSON.parse(JSON.stringify(calls.set_value[0])), {
+		doctype: "Mechanical Service Report",
+		name: "TEST-MSR-1",
+		values: { description_of_work_done: "Checked the brakes", end_time: "2026-12-10 09:00:00" },
+	});
+	assert.equal(report.refreshes, 1);
+});
+
+test("no fault panel before an asset is picked", async () => {
+	const { report, panel } = await runReport();
+	report.values.asset = "";
+	await loadReport().definition.after_refresh(report);
+	assert.equal(panel.shown, false);
+});
+
+test("filters sit on one row on wide screens and two per row on narrow ones", async () => {
+	const { report } = await runReport();
+	assert.deepEqual([...report.filters[0].classes].sort(), ["col-6", "col-lg", "frappe-control"]);
 });
