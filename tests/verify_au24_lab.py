@@ -126,7 +126,7 @@ def main():
         assert chart is None and summary is None and skip_total
 
         if formula == "Industry Formula":
-            assert len(columns) == 12, f"Expected 12 Industry columns, got {len(columns)}"
+            assert len(columns) == 14, f"Expected 14 Industry columns, got {len(columns)}"
 
             atoms, parent_checks = verify_totals(rows)
 
@@ -158,7 +158,7 @@ def main():
             }
 
         else:
-            assert len(columns) == 10, f"Expected 10 Isambane columns, got {len(columns)}"
+            assert len(columns) == 12, f"Expected 12 Isambane columns, got {len(columns)}"
             assert rows[-1].get("is_total_row")
             result = {
                 "formula": formula,

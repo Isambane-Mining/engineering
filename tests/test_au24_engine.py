@@ -211,6 +211,88 @@ class Engine24Tests(unittest.TestCase):
         self.assertEqual(tree[-1]['effective_working_hours'], 12)
         self.assertTrue(warnings)
 
+    def test_breakdown_columns_follow_the_calculation_shift_and_machine(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        day = date(2026, 12, 1)
+        asset = frappe._dict(name='DOC-01', asset_name='IS01', location='LAB', asset_category='ADT')
+        f = frappe._dict(from_date=day, to_date=day, formula='Industry Formula')
+        days = {('LAB', str(day)): dict(shift_system='2x12Hour', shift_day_hours=9, shift_night_hours=9)}
+
+        def pbm(site, machine, kind, start, end, reason, classification):
+            return frappe._dict(location=site, asset_name=machine, downtime_type=kind,
+                breakdown_start_datetime=datetime(2026, 12, 1, start),
+                resolved_datetime=datetime(2026, 12, 1, end) if end else None,
+                breakdown_reason=reason, failure_classification=classification)
+
+        records = [
+            pbm('LAB', 'IS01', 'Breakdown', 17, None, 'Hose burst', 'Hydraulic'),
+            pbm('LAB', 'DOC-01', 'Breakdown', 9, 11, 'Oil leak', 'Hydraulic'),
+            pbm('LAB', 'IS01', 'Breakdown', 8, 10, '', 'Electrical'),
+            pbm('LAB', 'IS01', 'Planned Maintenance', 11, 12, 'Servicing', 'Ignore class'),
+            pbm('OTHER', 'IS01', 'Breakdown', 10, 11, 'Wrong site', 'Ignore class'),
+            pbm('LAB', 'IS02', 'Breakdown', 10, 11, 'Wrong machine', 'Ignore class'),
+        ]
+        with patch.object(c, '_', side_effect=lambda text: text), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 2, 6)):
+            tree, _ = c.build_rows(f, [asset], days, {}, records,
+                                   {('LAB', 'Day', 'Weekday'): 10, ('LAB', 'Night', 'Weekday'): 12})
+            filtered = c.build_report_tree([r for r in tree if r.get('is_atomic') and r['shift'] == 'Day'])
+        rows = {r['asset']: r for r in tree if not r.get('is_total_row')}
+        self.assertEqual(rows['Day']['breakdown_reason'], 'Oil leak')
+        self.assertEqual(rows['Day']['breakdown_classification'], 'Electrical | Hydraulic')
+        self.assertEqual(rows['Night']['breakdown_reason'], 'Hose burst')
+        self.assertEqual(rows['Night']['breakdown_classification'], 'Hydraulic')
+        self.assertEqual(rows['IS01']['breakdown_reason'], 'Oil leak | Hose burst')
+        self.assertEqual(rows['IS01']['breakdown_classification'], 'Electrical | Hydraulic')
+        self.assertEqual(next(r for r in filtered if r['asset'] == 'IS01')['breakdown_reason'], 'Oil leak')
+        self.assertEqual(rows['Day']['breakdown_hours'], 3)
+        self.assertEqual(rows['Night']['breakdown_hours'], 12)
+        self.assertNotIn('breakdown_reason', tree[-1])
+
+    def test_isambane_breakdown_columns_use_a_permission_filtered_query_and_real_shift_overlap(self):
+        import frappe
+        c = importlib.import_module(MODULE)
+        day = date(2026, 12, 1)
+        filters = frappe._dict(from_date=day, to_date=day, formula='Isambane Formula',
+            isambane_basis='100% A & U', asset_ownership='All Assets', companies=[])
+        asset = frappe._dict(name='DOC1', asset_name='IS01', location='LAB', asset_category='ADT')
+        days = {('LAB', str(day)): dict(shift_system='3x8hour')}
+        old_rows = [dict(required_hours=8, work_hours=6, breakdown_hours=2,
+            pbm_total_downtime=2, planned_maintenance_hours=0, asset_category='ADT',
+            asset_name='IS01', location='LAB', shift_date=day, shift=shift, indent=3,
+            invalid_pre_use=shift == 'Afternoon')
+            for shift in ('Morning', 'Afternoon')]
+        records = [frappe._dict(location='LAB', asset_name='DOC1', downtime_type='Breakdown',
+            breakdown_start_datetime='2026-12-01 12:00:00', resolved_datetime='2026-12-01 14:00:00',
+            breakdown_reason='Starter failure', failure_classification='Electrical')]
+        with patch.object(c, '_', side_effect=lambda value: value), \
+                patch.object(c, 'now_datetime', return_value=datetime(2026, 12, 2)), \
+                patch.object(c, 'read_assets', return_value=([asset], days)), \
+                patch.object(c.sources, 'get_data', return_value=old_rows), \
+                patch.object(c.frappe, 'get_list', return_value=records) as query:
+            tree, warnings = c.build_isambane_rows(filters)
+        rows = {r['asset']: r for r in tree if r.get('is_atomic')}
+        self.assertEqual(rows['Morning']['breakdown_reason'], 'Starter failure')
+        self.assertEqual(rows['Morning']['breakdown_classification'], 'Electrical')
+        self.assertFalse(rows['Afternoon'].get('breakdown_reason'))
+        self.assertEqual(rows['Morning']['breakdown_hours'], 2)
+        query.assert_called_once()
+        self.assertEqual(query.call_args.args[0], 'Plant Breakdown or Maintenance')
+        self.assertEqual(query.call_args.kwargs['filters']['downtime_type'], 'Breakdown')
+        self.assertEqual(query.call_args.kwargs['filters']['location'], ['in', ['LAB']])
+        self.assertIn('failure_classification', query.call_args.kwargs['fields'])
+        self.assertEqual(tree[-1]['working_hours'], 6)
+        self.assertTrue(warnings)
+
+    def test_both_formula_column_sets_include_breakdown_descriptions(self):
+        c = importlib.import_module(MODULE)
+        with patch.object(c, '_', side_effect=lambda value: value):
+            for formula in c.FORMULAS:
+                columns = {col['fieldname']: col['label'] for col in c.get_columns(formula)}
+                self.assertEqual(columns['breakdown_reason'], 'Breakdown Reason')
+                self.assertEqual(columns['breakdown_classification'], 'Breakdown Classification')
+
     def test_industry_mpp_and_site_configured_hours(self):
         import frappe
         c = importlib.import_module(MODULE)

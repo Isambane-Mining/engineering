@@ -147,21 +147,29 @@ def read_assets(f):
     return assets, days
 
 
+def read_pbm(f, assets, include_maintenance=False):
+    # Use get_list so the details are subject to the viewer's PBM permissions.
+    start = datetime.combine(f.from_date, time(6))
+    end = datetime.combine(f.to_date + timedelta(days=1), time(6))
+    downtime_type = ['in', ['Breakdown', 'Planned Maintenance']] if include_maintenance else 'Breakdown'
+    return frappe.get_list('Plant Breakdown or Maintenance', filters={
+        'docstatus': ['<', 2], 'location': ['in', sorted({a.location for a in assets})],
+        'asset_name': ['in', sorted({a.asset_name for a in assets} | {a.name for a in assets})],
+        'exclude_from_au': 0, 'downtime_type': downtime_type,
+        'breakdown_start_datetime': ['<', end]},
+        or_filters=[['resolved_datetime', '>=', start], ['resolved_datetime', 'is', 'not set']],
+        fields=['asset_name', 'location', 'downtime_type', 'breakdown_start_datetime',
+                'resolved_datetime', 'breakdown_reason', 'failure_classification'],
+        limit_page_length=0)
+
+
 def read_sources(f):
     assets, days = read_assets(f)
     if not assets:
         return [], days, {}, [], {}
     sites = sorted({a.location for a in assets})
     preuse = read_preuse(f, sites, assets)
-    start = datetime.combine(f.from_date, time(6))
-    end = datetime.combine(f.to_date + timedelta(days=1), time(6))
-    pbm = frappe.get_list('Plant Breakdown or Maintenance', filters={
-        'docstatus': ['<', 2], 'location': ['in', sites],
-        'asset_name': ['in', sorted({a.asset_name for a in assets} | {a.name for a in assets})],
-        'exclude_from_au': 0, 'downtime_type': ['in', ['Breakdown', 'Planned Maintenance']],
-        'breakdown_start_datetime': ['<', end]},
-        or_filters=[['resolved_datetime', '>=', start], ['resolved_datetime', 'is', 'not set']],
-        fields=['asset_name', 'location', 'downtime_type', 'breakdown_start_datetime', 'resolved_datetime'], limit_page_length=0)
+    pbm = read_pbm(f, assets, include_maintenance=True)
     configurations = frappe.get_all(
         CONFIG, filters={"site": ["in", sites]},
         fields=["site", "shift", "day_type", "industry_calculation_hours"],
@@ -212,20 +220,50 @@ def industry_shift_hours(planning, site, day, shift, duration, configurations):
     return configured or duration
 
 
-def build_rows(f, assets, days, preuse, pbm, configurations=None):
-    """Industry calculations are performed independently per scheduled shift."""
-    configurations = configurations or {}
-    warnings = set()
+def index_pbm(pbm):
     downtime = defaultdict(list)
     clock = now_datetime()
-
     for row in pbm:
         start = get_datetime(row.breakdown_start_datetime)
         end = get_datetime(row.resolved_datetime) if row.resolved_datetime else clock
         if end > start:
             downtime[(row.location, str(row.asset_name).strip())].append(
-                (row.downtime_type, start, end)
+                (row.downtime_type, start, end, row)
             )
+    return downtime
+
+
+def asset_pbm(downtime, asset):
+    intervals = downtime.get((asset.location, asset.asset_name), [])
+    if asset.name != asset.asset_name:
+        intervals = intervals + downtime.get((asset.location, asset.name), [])
+    return intervals
+
+
+def breakdown_notes(intervals, start, end):
+    overlapping = sorted(
+        (first, str(row.get('breakdown_reason') or '').strip(),
+         str(row.get('failure_classification') or '').strip())
+        for kind, first, last, row in intervals
+        if kind == "Breakdown" and first < end and last > start
+    )
+    return list(dict.fromkeys((reason, classification) for _, reason, classification in overlapping
+                              if reason or classification))
+
+
+def show_breakdown_notes(atoms):
+    notes = [pair for atom in atoms for pair in atom.get('breakdown_notes', [])]
+    return {
+        'breakdown_reason': ' | '.join(dict.fromkeys(reason for reason, _ in notes if reason)),
+        'breakdown_classification': ' | '.join(dict.fromkeys(label for _, label in notes if label)),
+    }
+
+
+def build_rows(f, assets, days, preuse, pbm, configurations=None):
+    """Industry calculations are performed independently per scheduled shift."""
+    configurations = configurations or {}
+    warnings = set()
+    downtime = index_pbm(pbm)
 
     shift_work = defaultdict(float)
     observed_shifts = defaultdict(set)
@@ -250,9 +288,7 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
             planning = days.get((asset.location, str(day)))
 
             if planning is not None:
-                intervals = list(downtime[(asset.location, asset.asset_name)])
-                if asset.name != asset.asset_name:
-                    intervals.extend(downtime[(asset.location, asset.name)])
+                intervals = asset_pbm(downtime, asset)
 
                 system = planning.get("shift_system") or ""
                 canonical_system = {
@@ -294,12 +330,12 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
                             (max(first, start) - start).total_seconds() / 3600,
                             (min(last, end) - start).total_seconds() / 3600,
                         )
-                        for kind, first, last in intervals
+                        for kind, first, last, _ in intervals
                         if kind == "Breakdown" and first < end and last > start
                     )
                     maintenance = sum(
                         max(0, (min(last, end) - max(first, start)).total_seconds() / 3600)
-                        for kind, first, last in intervals
+                        for kind, first, last, _ in intervals
                         if kind == "Planned Maintenance"
                     )
 
@@ -317,6 +353,7 @@ def build_rows(f, assets, days, preuse, pbm, configurations=None):
                         shift_date=str(day),
                         shift=shift,
                         is_atomic=True,
+                        breakdown_notes=breakdown_notes(intervals, start, end),
                     )
 
                     if row.get("use_of_availability_inconsistent") or row.get("utilisation_inconsistent"):
@@ -355,15 +392,27 @@ def build_isambane_rows(f):
         free_hours=0, production_machines_only=0,
         au_calculation='Isambane A&U Calculation', au_percentage_basis=f.isambane_basis)
     engine_rows = sources.get_data(engine_filters)
-    allowed = {(a.location, a.asset_name) for a in assets}
+    allowed = {(a.location, a.asset_name): a for a in assets}
+    downtime = index_pbm(read_pbm(f, assets))
     atoms = []
     for row in engine_rows:
-        if row.get('indent') == 3 and (row.get('location'), row.get('asset_name')) in allowed:
-            atom = engine_values(row)
-            atom.update(site=row.get('location'), fleet_number=row.get('asset_name'),
-                        asset_type=row.get('asset_category'), shift_date=str(row.get('shift_date')),
-                        shift=row.get('shift'), is_atomic=True, engine_shift=dict(row))
-            atoms.append(atom)
+        if row.get('indent') != 3:
+            continue
+        site = row.get('location')
+        asset = allowed.get((site, row.get('asset_name')))
+        if not asset:
+            continue
+        day, shift = str(row.get('shift_date')), row.get('shift')
+        system = (days.get((site, day), {}).get('shift_system') or '').strip().lower()
+        notes = []
+        if (system, shift) in asset_site_history.SHIFT_STARTS:
+            start, end, _window_site = asset_site_history.shift_window(system, shift, getdate(day), site)
+            notes = breakdown_notes(asset_pbm(downtime, asset), start, end)
+        atom = engine_values(row)
+        atom.update(site=site, fleet_number=row.get('asset_name'),
+                    asset_type=row.get('asset_category'), shift_date=day,
+                    shift=shift, is_atomic=True, engine_shift=dict(row), breakdown_notes=notes)
+        atoms.append(atom)
     warnings = []
     if any(row['engine_shift'].get('invalid_pre_use') for row in atoms):
         warnings.append(_('Original Engine Pre-Use integrity exclusions apply; invalid shifts are excluded from its summaries.'))
@@ -460,6 +509,7 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
             row["asset"] = str(identity.get("shift_date"))
         elif indent == 2:
             row["asset"] = identity.get("fleet_number")
+            row.update(show_breakdown_notes(children))
             if industry:
                 row["shift_details"] = [
                     {"shift": child.get("shift")} for child in children
@@ -467,6 +517,7 @@ def build_report_tree(atoms, formula="Industry Formula", isambane_basis="100% A 
         else:
             row["asset"] = source.get("shift") or _("Shift not recorded")
             row["shift"] = source.get("shift")
+            row.update(show_breakdown_notes([atom]))
 
         result.append(row)
 
@@ -509,6 +560,10 @@ def get_columns(formula='Industry Formula'):
         specifications += [('Utilisation Available (h)', 'utilisation_available', 'Float', 185),
                            ('Utilisation (%)', 'utilisation_percent', 'Percent', 140)]
     columns = [dict(label=_(label), fieldname=key, fieldtype=kind, width=width, precision=2) for label, key, kind, width in specifications]
+    columns += [
+        dict(label=_('Breakdown Reason'), fieldname='breakdown_reason', fieldtype='Data', width=220),
+        dict(label=_('Breakdown Classification'), fieldname='breakdown_classification', fieldtype='Data', width=190),
+    ]
     if not industry:
         columns[2]['label'] = _('Required Hours (h)')
     return columns

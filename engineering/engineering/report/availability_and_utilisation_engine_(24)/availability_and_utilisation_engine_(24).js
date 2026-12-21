@@ -350,6 +350,7 @@
         const industry = columns.some(column => column.fieldname === 'use_of_availability_available');
         datatable.datatableWrapper.classList.toggle('au24-industry-columns', industry);
         const weights = columns.map(column => column.fieldname === 'asset' ? 240 : column.fieldname === 'asset_type' ? 125 :
+            column.fieldname === 'breakdown_reason' ? 225 : column.fieldname === 'breakdown_classification' ? 195 :
             column.fieldname === 'use_of_availability_available' || column.fieldname === 'utilisation_available' ? 190 : column.fieldtype === 'Percent' ? 150 : 140);
         const width = Math.max(industry ? 1500 : 1100, datatable.datatableWrapper.clientWidth) - weights.length - 2;
         const total = weights.reduce((sum, value) => sum + value, 0);
@@ -736,6 +737,10 @@
                     align: ['Int', 'Float', 'Percent', 'Currency'].includes(column.fieldtype) ? 'right' : 'left' })) };
         },
         formatter(value, row, column, data, default_formatter) {
+            if (['breakdown_reason', 'breakdown_classification'].includes(column.fieldname)) {
+                const text = escape(value || '');
+                return text ? `<span title="${text}">${text}</span>` : '';
+            }
             const shiftRow = data?.is_atomic === true;
             let rendered;
             if (value === null || value === undefined) {

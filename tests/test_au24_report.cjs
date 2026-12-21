@@ -175,3 +175,15 @@ test('only the two Industry utilisation columns are hidden, including on refresh
     assert.deepEqual(report.render_datatable(), isambane.map(column => column.fieldname));
     assert.equal(report.columns, isambane);
 });
+
+test('breakdown text displays safely with a hover title and leaves empty summaries blank', () => {
+    const { settings } = load();
+    for (const fieldname of ['breakdown_reason', 'breakdown_classification']) {
+        const value = '<strong>Hydraulic "line"</strong>';
+        const column = { fieldname };
+        const html = settings.formatter(value, null, column, { indent: 2 }, String);
+        assert.match(html, /title="&lt;strong&gt;Hydraulic &quot;line&quot;&lt;\/strong&gt;"/);
+        assert.ok(!html.includes('<strong>Hydraulic'));
+        assert.equal(settings.formatter(undefined, null, column, { indent: 0, is_total_row: true }, String), '');
+    }
+});
