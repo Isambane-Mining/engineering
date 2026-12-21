@@ -100,21 +100,18 @@ frappe.query_reports["Down Time"] = {
     },
 
     onload: function (report) {
-        hide_generate_button(report);
-        add_signoff_button(report);
         setup_mobile_downtime_view(report);
-        load_previous_day_avail_util_summary(report);
     },
 
-    refresh: function (report) {
+    after_refresh: function (report) {
+        // Frappe calls this with the selected filters and finished report data,
+        // including empty or prepared results that do not render a DataTable.
         hide_generate_button(report);
         add_signoff_button(report);
-        setup_mobile_downtime_view(report);
-        load_previous_day_avail_util_summary(report);
-    },
-
-    after_datatable_render: function (report) {
         render_downtime_cards(report);
+        // Frappe leaves its result wrapper hidden for empty/prepared results.
+        // Sign-Off has its own cards and verification state in that wrapper.
+        report.$report.toggle(report.__active_downtime_tab !== "saved");
         load_previous_day_avail_util_summary(report);
     }
 };
@@ -242,13 +239,14 @@ function add_signoff_button(report) {
 }
 
 function hide_generate_button(report) {
-    if (!report || !report.page) {
+    if (!report || !report.page || report.prepared_report) {
         return;
     }
 
     report.page.clear_primary_action();
 
     setTimeout(function () {
+        if (report.prepared_report) return;
         report.page.clear_primary_action();
 
         $(".btn-primary").each(function () {
@@ -259,6 +257,7 @@ function hide_generate_button(report) {
     }, 500);
 
     setTimeout(function () {
+        if (report.prepared_report) return;
         report.page.clear_primary_action();
 
         $(".btn-primary").each(function () {
@@ -281,10 +280,6 @@ function setup_mobile_downtime_view(report) {
     }
 
     add_mobile_downtime_styles();
-
-    frappe.after_ajax(function () {
-        render_downtime_cards(report);
-    });
 
     $(window).off("resize.mobile_downtime").on("resize.mobile_downtime", function () {
         const active = document.activeElement;
@@ -829,16 +824,10 @@ function format_downtime_duration(value) {
     return parts.join(" ");
 }
 
-function render_downtime_cards(report) {
-    const data =
-        frappe.query_report && frappe.query_report.data
-            ? frappe.query_report.data
-            : [];
-
-    $(".mobile-downtime-wrapper").remove();
-    $(".downtime-desktop-verify-wrapper").remove();
-
-    $(".dt-scrollable, .datatable, .frappe-datatable").hide();
+function render_downtime_cards(report, data = report.data || [], build_summary = true) {
+    const $report = report.$report;
+    $report.find(".mobile-downtime-wrapper, .downtime-desktop-verify-wrapper").remove();
+    $report.find(".dt-scrollable, .datatable, .frappe-datatable").hide();
 
     const total_records = data.length;
 
@@ -1006,12 +995,14 @@ function render_downtime_cards(report) {
         </div>
     `;
 
-    $(".report-wrapper").append(html);
+    $report.append(html);
 
-    render_downtime_summary_preview(data);
-    load_downtime_summary_readonly(report);
+    if (build_summary) {
+        render_downtime_summary_preview(data);
+        load_downtime_summary_readonly(report);
+    }
 
-    $(".mobile-downtime-comment-input")
+    $report.find(".mobile-downtime-comment-input")
         .off("input.mobile_comment")
         .on("input.mobile_comment", function () {
             const plant_no = $(this).data("plant-no");
@@ -1024,8 +1015,11 @@ function render_downtime_cards(report) {
 
 
 function load_previous_day_avail_util_summary(report) {
-    const report_date = frappe.query_report.get_filter_value("report_date");
-    const site = frappe.query_report.get_filter_value("site") || "";
+    const report_date = report.get_filter_value("report_date");
+    const site = report.get_filter_value("site") || "";
+    const request = (report._previous_day_au_request || 0) + 1;
+    report._previous_day_au_request = request;
+    $(".downtime-avail-util-wrapper").remove();
 
     if (!report_date) {
         return;
@@ -1038,6 +1032,9 @@ function load_previous_day_avail_util_summary(report) {
             site: site
         },
         callback: function (r) {
+            if (frappe.query_report !== report || report._previous_day_au_request !== request ||
+                report.get_filter_value("report_date") !== report_date ||
+                (report.get_filter_value("site") || "") !== site) return;
             render_previous_day_avail_util_summary(r.message || {});
         }
     });
@@ -3810,9 +3807,10 @@ function load_downtime_summary_readonly(report) {
     ]);
 
     function stillSelected() {
-        return frappe.query_report.get_filter_value("report_date") === date &&
-            frappe.query_report.get_filter_value("site") === site &&
-            (frappe.query_report.get_filter_value("shift") || "") === shift;
+        return frappe.query_report === report && report.report_name === "Down Time" &&
+            report.get_filter_value("report_date") === date &&
+            report.get_filter_value("site") === site &&
+            (report.get_filter_value("shift") || "") === shift;
     }
 
     function applyResult(result) {
@@ -3879,6 +3877,16 @@ function load_downtime_summary_readonly(report) {
 
         $(".downtime-signoff-action-button")
             .prop("disabled", true);
+
+        // The verification endpoint already returns the current rows behind
+        // these totals, even when Frappe has no generated report to display.
+        if (Array.isArray(result.all_records)) {
+            const category = report.get_filter_value("asset_category");
+            const rows = category
+                ? result.all_records.filter(row => row.asset_category === category)
+                : result.all_records;
+            render_downtime_cards(report, rows, false);
+        }
 
         setup_downtime_submission_ui(
             result, department, key
@@ -3954,8 +3962,9 @@ function load_downtime_summary_readonly(report) {
         false
     );
 
+    const pending = { pending: true };
     downtime_summary_cache.clear();
-    downtime_summary_cache.set(key, { pending: true });
+    downtime_summary_cache.set(key, pending);
 
     frappe.call({
         method:
@@ -3968,8 +3977,7 @@ function load_downtime_summary_readonly(report) {
             department: department
         },
         callback: function (response) {
-            const entry = downtime_summary_cache.get(key);
-            if (!entry || !entry.pending) return;
+            if (downtime_summary_cache.get(key) !== pending) return;
 
             if (!response.message) {
                 downtime_summary_cache.delete(key);
@@ -3989,8 +3997,7 @@ function load_downtime_summary_readonly(report) {
             applyResult(response.message);
         },
         error: function () {
-            const entry = downtime_summary_cache.get(key);
-            if (!entry || !entry.pending) return;
+            if (downtime_summary_cache.get(key) !== pending) return;
 
             downtime_summary_cache.delete(key);
 
