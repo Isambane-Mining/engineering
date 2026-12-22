@@ -646,6 +646,48 @@ class PutBackTests(unittest.TestCase):
 		self.assertEqual(saved, ["MRS-00002", "MRS-00001"])
 
 
+class FilterDefaultTests(unittest.TestCase):
+	def test_default_site_only_for_users_who_may_see_it(self):
+		for allowed, expected in ((True, "Test Site"), (False, None)):
+			permissions = types.SimpleNamespace(has_user_permission=lambda doc, allowed=allowed: allowed)
+			with (
+				self.subTest(allowed=allowed),
+				patch.object(stand_in, "permissions", permissions, create=True),
+				patch.object(stand_in, "get_doc", lambda doctype, name: name, create=True),
+				patch.object(stand_in.db, "get_single_value", lambda *args: "Test Site", create=True),
+			):
+				self.assertEqual(top.get_default_site(), expected)
+
+	def test_top_machine_is_the_first_ranked_one_within_the_filters(self):
+		ranked = {"machines": [{"asset": "TEST-DOZ-01"}, {"asset": "TEST-ADT-01"}, {"asset": "TEST-ADT-02"}]}
+		permitted = types.SimpleNamespace(is_permitted=lambda: True)
+
+		def get_all(doctype, filters, pluck):
+			if filters.get("asset_category") == "ADT":
+				return ["TEST-ADT-02", "TEST-ADT-01"]
+			return [] if filters.get("item_code") else ["TEST-ADT-01", "TEST-ADT-02", "TEST-DOZ-01"]
+
+		with (
+			patch.object(stand_in, "get_doc", lambda *args: permitted, create=True),
+			patch.object(stand_in, "get_all", get_all, create=True),
+			patch.object(report, "check_access") as check,
+			patch.object(top, "rank_site", return_value=ranked),
+		):
+			self.assertEqual(top.get_top_machine("Test Site"), "TEST-DOZ-01")
+			self.assertEqual(top.get_top_machine("Test Site", asset_category="ADT"), "TEST-ADT-01")
+			self.assertIsNone(top.get_top_machine("Test Site", item_code="Test Truck"))
+		check.assert_called_with("Location", "Test Site")
+
+	def test_top_machine_needs_the_machine_report_role(self):
+		refused = types.SimpleNamespace(is_permitted=lambda: None)
+		with (
+			patch.object(stand_in, "get_doc", lambda *args: refused, create=True),
+			patch.object(stand_in, "PermissionError", PermissionError, create=True),
+			self.assertRaises(FrappeError),
+		):
+			top.get_top_machine("Test Site")
+
+
 class FilterTests(unittest.TestCase):
 	def test_defaults(self):
 		result = top.clean_filters({"site": " Test Site "}, today=TODAY)

@@ -107,26 +107,37 @@ def get_columns():
 
 
 # ---------------------------------------------------------------------------
-# Settling
+# Filter defaults
 # ---------------------------------------------------------------------------
 
 
 @frappe.whitelist()
 def get_default_site():
-	"""The Site Dashboard's site, which not every Top Risk Machines user may read the settings for."""
-	return frappe.db.get_single_value("Site Dashboard Settings", "site")
+	"""The Site Dashboard's site, which not every Top Risk Machines user may read the settings for.
+	Nothing for a user limited to other sites, so the report opens empty instead of refusing."""
+	site = frappe.db.get_single_value("Site Dashboard Settings", "site")
+	if site and frappe.permissions.has_user_permission(frappe.get_doc("Location", site)):
+		return site
 
 
 @frappe.whitelist()
 def get_top_machine(site, from_date=None, to_date=None, asset_category=None, item_code=None):
 	"""The site's first-ranked machine for the period, the Machine Report's default for a site;
 	within the Machine Report's Category and Item Code when those are set."""
+	if not frappe.get_doc("Report", "Machine Report").is_permitted():
+		frappe.throw(_("You don't have access to the Machine Report."), frappe.PermissionError)
 	filters = clean_filters({"site": site, "from_date": from_date, "to_date": to_date, "risk_level": "All"})
+	report.check_access("Location", filters["site"])
 	narrowing = {
 		key: val for key, val in (("asset_category", asset_category), ("item_code", item_code)) if val
 	}
-	allowed = set(frappe.get_all("Asset", filters={"location": site, **narrowing}, pluck="name"))
+	allowed = set(frappe.get_all("Asset", filters={"location": filters["site"], **narrowing}, pluck="name"))
 	return next((m["asset"] for m in rank_site(filters)["machines"] if m["asset"] in allowed), None)
+
+
+# ---------------------------------------------------------------------------
+# Settling
+# ---------------------------------------------------------------------------
 
 
 @frappe.whitelist(methods=["POST"])
