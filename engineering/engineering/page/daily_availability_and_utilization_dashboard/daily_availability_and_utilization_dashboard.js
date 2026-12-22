@@ -334,6 +334,10 @@ class DailyAvailabilityAndUtilizationDashboardPage {
         this.page.add_inner_button(__("Download PDF"), () => {
             this.download_pdf();
         });
+
+        this.page.add_inner_button(__("Router Klipfontein Export"), () => {
+            this.download_summary_excel();
+        });
     }
 
     async set_defaults() {
@@ -1335,6 +1339,15 @@ class DailyAvailabilityAndUtilizationDashboardPage {
 
 
 
+
+    download_summary_excel() {
+        const values = this.get_values();
+        if (!this.validate(values)) return;
+        const {start_date, end_date, location, machine_scope, asset_ownership, au_target_filter} = values;
+        const query = $.param({start_date, end_date, location, machine_scope, asset_ownership, au_target_filter});
+        const method = this.method.replace(/get_dashboard_html$/, "download_summary_excel");
+        window.open("/api/method/" + method + "?" + query, "_blank");
+    }
 
     download_pdf() {
         const values = this.get_values();

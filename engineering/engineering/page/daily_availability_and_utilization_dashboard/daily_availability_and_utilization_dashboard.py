@@ -4215,6 +4215,38 @@ def get_dashboard_html(start_date=None, end_date=None, location=None, site=None,
     frappe.throw("Dashboard HTML was not returned by the page.")
 
 
+@frappe.whitelist()
+def download_summary_excel(start_date, end_date, location, machine_scope=None,
+                           asset_ownership=None, au_target_filter=None):
+    """Download dashboard metrics; chart targets are presentation constants only."""
+    from .summary_export import build_summary_xlsx
+
+    if not start_date or not end_date or not location:
+        frappe.throw(_("Select a site, start date and end date."))
+    if not frappe.has_permission("Plant Breakdown or Maintenance", "report"):
+        frappe.throw(_("Not permitted to run this report."), frappe.PermissionError)
+    industry_engine().permitted_sites([location])
+    start = getdate(start_date)
+    end = min(getdate(end_date), getdate(nowdate()))
+    if start > end:
+        frappe.throw(_("Start Date must be on or before End Date."))
+    scope = machine_scope or "Production + Swing/Spare Machines"
+    ownership = asset_ownership or ALL_ASSETS
+    basis = au_target_filter or INDUSTRY_FORMULA
+    if scope not in ("Production + Swing/Spare Machines", "Production Machines", "Swing/Spare Machines"):
+        frappe.throw(_("Invalid machine filter."))
+    if ownership not in (ALL_ASSETS, IN_HOUSE_ASSETS, SUPPLIER_ASSETS):
+        frappe.throw(_("Invalid asset ownership."))
+    if basis not in (INDUSTRY_FORMULA, "85% A & U", "100% A & U"):
+        frappe.throw(_("Invalid A&U formula."))
+    rows = fetch_grouped_data(location, start, end, scope, basis, ownership)
+    frappe.local.response.update(
+        filename=f"AU Summary - {start} to {end}.xlsx",
+        filecontent=build_summary_xlsx(rows, location, start, end, basis),
+        type="download",
+    )
+
+
 def get_engineering_css_for_pdf():
     try:
         css_path = frappe.get_app_path(
