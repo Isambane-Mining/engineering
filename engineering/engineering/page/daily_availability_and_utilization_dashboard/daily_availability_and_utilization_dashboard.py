@@ -1848,7 +1848,7 @@ def build_dashboard_html(
 
         metric_bands.append(f'''
         <div
-            class="isd-scope-banner-title"
+            class="isd-scope-banner-title isd-pdf-hide-average"
             style="
                 padding:8px 12px;
                 background:#dbeafe;
@@ -1862,7 +1862,7 @@ def build_dashboard_html(
             {ownership_label} - Production Machines
         </div>
 
-        <div class="isd-band" style="--site-colour:#4fa3dc;">
+        <div class="isd-band isd-pdf-hide-average" style="--site-colour:#4fa3dc;">
             <div class="isd-metrics">
                 {production_metric_cards}
             </div>
@@ -1880,7 +1880,7 @@ def build_dashboard_html(
 
         metric_bands.append(f'''
         <div
-            class="isd-scope-banner-title"
+            class="isd-scope-banner-title isd-pdf-hide-average"
             style="
                 padding:8px 12px;
                 background:#dcfce7;
@@ -1895,7 +1895,7 @@ def build_dashboard_html(
             {ownership_label} - Swing/Spare Machines
         </div>
 
-        <div class="isd-band" style="--site-colour:#55c878;">
+        <div class="isd-band isd-pdf-hide-average" style="--site-colour:#55c878;">
             <div class="isd-metrics">
                 {spare_metric_cards}
             </div>
@@ -2001,7 +2001,7 @@ def build_dashboard_html(
         Showing: {summary_type_safe} | {site_safe} | {start_date} to {end_date}. Averages and graphs are calculated by the {engine_label}.
     </div>
 
-    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:10px 12px;margin:8px 0;border:1px solid #d8dde2;border-radius:8px;background:#ffffff;font-size:12px;font-weight:700;">
+    <div class="isd-pdf-colour-legend" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:10px 12px;margin:8px 0;border:1px solid #d8dde2;border-radius:8px;background:#ffffff;font-size:12px;font-weight:700;">
         <strong>Colour Legend ({esc(au_target_filter)}):</strong>
 
         {industry_legend}
@@ -3752,6 +3752,18 @@ def download_dashboard_pdf(
         """
         safe_tab = "Hours_Based_Performance"
 
+    period_start = getdate(start_date)
+    period_end = min(getdate(end_date), getdate(nowdate()))
+    period = f"{period_start.day} {period_start:%b %Y} to {period_end.day} {period_end:%b %Y}"
+    print_title = "A&U Performance" if dashboard_tab == "au" else "Hours Based Performance"
+    formula_label = au_target_filter or "85% A & U"
+    if dashboard_tab == "hours" and formula_label == INDUSTRY_FORMULA:
+        formula_label = "85% A & U"
+    pdf_meta = " · ".join((
+        summary_type if dashboard_tab == "au" else hours_display,
+        machine_scope, asset_ownership or "Isambane & Excavo Assets", formula_label,
+        *((hours_asset,) if dashboard_tab == "hours" and hours_asset else ()),
+    ))
     full_html = f"""
     <!doctype html>
     <html>
@@ -3795,6 +3807,12 @@ def download_dashboard_pdf(
     </head>
     <body>
         <div class="eng-dashboard eng-dashboard--daily-availability">
+            <div class="daily-au-pdf-header">
+                <div class="daily-au-pdf-kicker">Daily A&amp;U Engine Dashboard</div>
+                <h1>{esc(print_title)}</h1>
+                <div class="daily-au-pdf-period">{esc(location)} &nbsp;·&nbsp; {esc(period)}</div>
+                <div class="daily-au-pdf-filters">{esc(pdf_meta)}</div>
+            </div>
             {html}
         </div>
     </body>
@@ -4215,6 +4233,38 @@ def get_dashboard_html(start_date=None, end_date=None, location=None, site=None,
     frappe.throw("Dashboard HTML was not returned by the page.")
 
 
+@frappe.whitelist()
+def download_summary_excel(start_date, end_date, location, machine_scope=None,
+                           asset_ownership=None, au_target_filter=None):
+    """Download dashboard metrics; chart targets are presentation constants only."""
+    from .summary_export import build_summary_xlsx
+
+    if not start_date or not end_date or not location:
+        frappe.throw(_("Select a site, start date and end date."))
+    if not frappe.has_permission("Plant Breakdown or Maintenance", "report"):
+        frappe.throw(_("Not permitted to run this report."), frappe.PermissionError)
+    industry_engine().permitted_sites([location])
+    start = getdate(start_date)
+    end = min(getdate(end_date), getdate(nowdate()))
+    if start > end:
+        frappe.throw(_("Start Date must be on or before End Date."))
+    scope = machine_scope or "Production + Swing/Spare Machines"
+    ownership = asset_ownership or ALL_ASSETS
+    basis = au_target_filter or INDUSTRY_FORMULA
+    if scope not in ("Production + Swing/Spare Machines", "Production Machines", "Swing/Spare Machines"):
+        frappe.throw(_("Invalid machine filter."))
+    if ownership not in (ALL_ASSETS, IN_HOUSE_ASSETS, SUPPLIER_ASSETS):
+        frappe.throw(_("Invalid asset ownership."))
+    if basis not in (INDUSTRY_FORMULA, "85% A & U", "100% A & U"):
+        frappe.throw(_("Invalid A&U formula."))
+    rows = fetch_grouped_data(location, start, end, scope, basis, ownership)
+    frappe.local.response.update(
+        filename=f"AU Summary - {start} to {end}.xlsx",
+        filecontent=build_summary_xlsx(rows, location, start, end, basis),
+        type="download",
+    )
+
+
 def get_engineering_css_for_pdf():
     try:
         css_path = frappe.get_app_path(
@@ -4271,111 +4321,81 @@ def get_daily_dashboard_pdf_override_css():
         border-bottom: 1px solid #e5e7eb !important;
     }
 
-    .isd-band {
-        padding: 8px !important;
-        background: var(--site-colour, #f7f7f7) !important;
-        border-top: 0 !important;
-        border-bottom: 1px solid #d8dde2 !important;
+    .isd-pdf-hide-average {
+        display: none !important;
     }
 
-    .isd-metrics {
+    .daily-au-pdf-header {
+        border-left: 4px solid #245374;
+        border-bottom: 1px solid #d8dde2;
+        background: #f4f7fa;
+        padding: 12px 16px;
+        margin: 0 0 14px;
+        page-break-inside: avoid;
+        page-break-after: avoid;
+        color: #172d43;
+    }
+
+    .daily-au-pdf-kicker {
+        font-size: 9px;
+        font-weight: bold;
+        letter-spacing: 0.7px;
+        text-transform: uppercase;
+    }
+
+    .daily-au-pdf-header h1 {
+        margin: 3px 0 5px;
+        font-size: 22px;
+        line-height: 1.15;
+        font-weight: bold;
+        color: #172d43;
+    }
+
+    .daily-au-pdf-period {
+        font-size: 12px;
+        font-weight: bold;
+    }
+
+    .daily-au-pdf-filters {
+        margin-top: 4px;
+        font-size: 10px;
+        line-height: 1.35;
+        color: #42566a;
+    }
+
+    .daily-dashboard-tab-panel[data-panel="au"] .isd-site-title {
+        display: none !important;
+    }
+
+    .isd-pdf-colour-legend {
         display: block !important;
-        width: 100% !important;
-        font-size: 0 !important;
-        line-height: 0 !important;
+        background: #f8fafc !important;
+        page-break-inside: avoid;
     }
 
-    .isd-metric {
+    .isd-pdf-colour-legend > span {
+        margin-left: 12px !important;
+    }
+
+    .daily-dashboard-tab-panel .daily-damage-kpi-row {
+        display: block !important;
+        margin: 8px 0 10px !important;
+        page-break-inside: avoid;
+        page-break-after: avoid;
+    }
+
+    .daily-dashboard-tab-panel .daily-damage-kpi-row > .frappe-card {
         display: inline-block !important;
         vertical-align: top !important;
-        width: 106px !important;
-        height: 86px !important;
-        min-height: 86px !important;
-        margin: 0 6px 6px 0 !important;
-        padding: 6px !important;
-        border: 1px solid #d8dde2 !important;
-        border-radius: 8px !important;
-        background: rgba(255, 255, 255, 0.82) !important;
-        box-shadow: none !important;
-        overflow: hidden !important;
+        width: 31.5% !important;
+        min-width: 0 !important;
+        min-height: 70px !important;
+        margin: 0 1% 3px 0 !important;
+        padding: 8px 10px !important;
     }
 
-    .isd-metric-title {
-        display: block !important;
-        width: 100% !important;
-        height: 24px !important;
-        min-height: 24px !important;
-        margin: 0 0 4px 0 !important;
-        padding: 0 !important;
-        text-align: center !important;
-        font-size: 8px !important;
-        font-weight: 900 !important;
-        line-height: 1.1 !important;
-        color: #000000 !important;
-        text-transform: uppercase !important;
-    }
-
-    .isd-pill-row {
-        display: block !important;
-        width: 100% !important;
-        height: 48px !important;
-        min-height: 48px !important;
-        text-align: center !important;
-        white-space: nowrap !important;
-        font-size: 0 !important;
-        line-height: 0 !important;
-    }
-
-    .isd-mbubble {
-        display: inline-block !important;
-        vertical-align: top !important;
-        width: 44px !important;
-        height: 44px !important;
-        min-height: 44px !important;
-        margin: 0 2px !important;
-        padding: 7px 2px 2px 2px !important;
-        border-radius: 999px !important;
-        text-align: center !important;
-        box-shadow: none !important;
-        color: #111827 !important;
-        line-height: 1 !important;
-    }
-
-    .isd-mbubble-green {
-        border: 2px solid #1e8e3e !important;
-        background: rgba(30, 142, 62, 0.16) !important;
-    }
-
-    .isd-mbubble-blue {
-        border: 2px solid #1d4ed8 !important;
-        background: #bfdbfe !important;
-    }
-
-    .isd-mbubble-red {
-        border: 2px solid #d93025 !important;
-        background: rgba(217, 48, 37, 0.15) !important;
-    }
-
-    .isd-mbubble-label {
-        display: block !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        font-size: 6px !important;
-        font-weight: 900 !important;
-        line-height: 1 !important;
-        text-transform: uppercase !important;
-        white-space: nowrap !important;
-        color: inherit !important;
-    }
-
-    .isd-mbubble-value {
-        display: block !important;
-        margin: 2px 0 0 0 !important;
-        padding: 0 !important;
-        font-size: 7px !important;
-        font-weight: 900 !important;
-        line-height: 1 !important;
-        color: inherit !important;
+    .daily-dashboard-tab-panel .daily-average-only-row > .frappe-card {
+        width: 48% !important;
     }
 
     .isd-contentrow {
@@ -4413,13 +4433,13 @@ def get_daily_dashboard_pdf_override_css():
     .isd-chart-section-title {
         display: block !important;
         width: 100% !important;
-        padding: 7px 8px !important;
-        font-size: 11px !important;
+        padding: 9px 12px !important;
+        font-size: 12px !important;
         font-weight: 900 !important;
         line-height: 1.2 !important;
-        text-align: center !important;
-        color: #111827 !important;
-        background: #ffffff !important;
+        text-align: left !important;
+        color: #172d43 !important;
+        background: #f4f7fa !important;
         border-bottom: 1px solid #e5e7eb !important;
         text-shadow: none !important;
         text-transform: uppercase !important;
