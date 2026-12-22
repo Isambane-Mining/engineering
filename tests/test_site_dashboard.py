@@ -245,7 +245,7 @@ class TopRiskTest(unittest.TestCase):
 
 		self.report.execute = fail
 		self.assertIsNone(dashboard.top_risk("Test Site"))
-		self.assertEqual(self.logged, ["Site dashboard: Top Risk Machines failed for Test Site"])
+		self.assertEqual(self.logged, ["Site dashboard: Site Condition Monitoring failed for Test Site"])
 		self.assertEqual(self.cleared, [True])
 		self.assertEqual(self.cache, {}, "a failure is not cached")
 

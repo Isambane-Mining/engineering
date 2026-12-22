@@ -18,7 +18,7 @@ DIESEL_CAP = "Diesel Cap Report"
 INCIDENT = "Incident Report"
 AU_REPORT = "Availability and Utilisation Engine (24)"
 BREAKDOWNS = "Plant Breakdown or Maintenance"
-TOP_RISK = "Top Risk Machines"
+TOP_RISK = "Site Condition Monitoring"
 RISK_CACHE_SECONDS = 15 * 60
 DOWN_YELLOW_HOURS = 24
 DOWN_RED_HOURS = 72
@@ -296,9 +296,9 @@ def down_rows(records, now):
 
 
 def risk_rows(rows, indicators):
-    """The Top Risk Machines rows (already graded and ordered) cut to what the board shows.
+    """The Site Condition Monitoring rows (already graded and ordered) cut to what the board shows.
 
-    indicators is the Machine Report's SUMMARY_INDICATOR (risk level -> colour).
+    indicators is Machine Condition Monitoring's SUMMARY_INDICATOR (risk level -> colour).
     """
     graded = [row for row in rows if row.get("risk") in ("Critical", "High")]
     return {
@@ -333,13 +333,13 @@ def machines_down(site):
 
 
 def top_risk(site):
-    """Top Risk Machines' own grading (Machine Report severities), cached per site for RISK_CACHE_SECONDS."""
+    """Site Condition Monitoring's own grading (Machine Condition Monitoring severities), cached per site for RISK_CACHE_SECONDS."""
     if not frappe.db.exists("Report", TOP_RISK) or not frappe.get_doc("Report", TOP_RISK).is_permitted():
         return None
     key = f"engineering:site_dashboard:top_risk:{site}"
     result = frappe.cache.get_value(key)
     if result is None:
-        module = import_module("engineering.engineering.report.top_risk_machines.top_risk_machines")
+        module = import_module("engineering.engineering.report.site_condition_monitoring.site_condition_monitoring")
         try:
             rows = module.execute({"site": site})[1]
         except frappe.PermissionError:

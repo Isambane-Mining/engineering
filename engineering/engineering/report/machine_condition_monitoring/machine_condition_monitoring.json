@@ -4,10 +4,10 @@
  "doctype": "Report",
  "is_standard": "Yes",
  "module": "Engineering",
- "name": "Top Risk Machines",
+ "name": "Machine Condition Monitoring",
  "prepared_report": 0,
  "ref_doctype": "Machine Risk Settlement",
- "report_name": "Top Risk Machines",
+ "report_name": "Machine Condition Monitoring",
  "report_type": "Script Report",
  "roles": [
   {
@@ -17,22 +17,10 @@
    "role": "Engineering Manager"
   },
   {
-   "role": "Engineering Area Manager"
-  },
-  {
-   "role": "Engineering Plant Manager"
-  },
-  {
-   "role": "Engineering Supervisor"
-  },
-  {
-   "role": "Engineering Foreman"
+   "role": "Fleet Manager"
   },
   {
    "role": "Engineering User"
-  },
-  {
-   "role": "Fleet Manager"
   }
  ]
 }

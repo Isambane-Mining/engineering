@@ -1,6 +1,6 @@
-"""Bench-free tests for the Top Risk Machines report rules.
+"""Bench-free tests for the Site Condition Monitoring report rules.
 
-Run from the app root: python -m unittest tests.test_top_risk_machines
+Run from the app root: python -m unittest tests.test_site_condition_monitoring
 A stand-in frappe module replaces the real one; all machines and rows are made up.
 """
 
@@ -44,24 +44,24 @@ def _load(name, relative):
 	return module
 
 
-report_package = types.ModuleType("engineering.engineering.report.machine_report")
+report_package = types.ModuleType("engineering.engineering.report.machine_condition_monitoring")
 modules = {
 	"frappe": stand_in,
 	"frappe.utils": stand_in_utils,
 	"engineering": types.ModuleType("engineering"),
 	"engineering.engineering": types.ModuleType("engineering.engineering"),
 	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
-	"engineering.engineering.report.machine_report": report_package,
+	"engineering.engineering.report.machine_condition_monitoring": report_package,
 }
 with patch.dict(sys.modules, modules):
 	report = _load(
-		"engineering.engineering.report.machine_report.machine_report",
-		"engineering/engineering/report/machine_report/machine_report.py",
+		"engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring",
+		"engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.py",
 	)
-	report_package.machine_report = report
+	report_package.machine_condition_monitoring = report
 	top = _load(
-		"top_risk_machines_under_test",
-		"engineering/engineering/report/top_risk_machines/top_risk_machines.py",
+		"site_condition_monitoring_under_test",
+		"engineering/engineering/report/site_condition_monitoring/site_condition_monitoring.py",
 	)
 
 TODAY = date(2026, 12, 11)
@@ -392,10 +392,10 @@ class SettledTests(unittest.TestCase):
 
 
 class LinkTests(unittest.TestCase):
-	def test_machine_report_link_keeps_the_period_and_iot_filter(self):
-		url = top.machine_report_url("TEST ADT/01", filters(iot_faults="High and up"))
+	def test_machine_link_keeps_the_period_and_iot_filter(self):
+		url = top.machine_url("TEST ADT/01", filters(iot_faults="High and up"))
 		parts = urlsplit(url)
-		self.assertEqual(parts.path, "/app/query-report/Machine%20Report")
+		self.assertEqual(parts.path, "/app/query-report/Machine%20Condition%20Monitoring")
 		self.assertEqual(
 			parse_qs(parts.query),
 			{
@@ -445,7 +445,7 @@ VALUES = {
 	"start_dt": datetime(2026, 11, 11),
 	"end_dt": datetime(2026, 12, 11, 23, 59, 59),
 }
-# Machine Report fetch -> Top Risk Machines batched fetch.
+# Machine Condition Monitoring fetch -> Site Condition Monitoring batched fetch.
 PAIRS = {
 	"_fetch_bell_hours": "_fetch_bell_hours",
 	"_fetch_pre_use": "_fetch_pre_use",
@@ -458,13 +458,14 @@ PAIRS = {
 	"_fetch_breakdowns": "_fetch_breakdowns",
 	"_fetch_last_service": "_fetch_last_service",
 	"_fetch_oil_samples": "_fetch_oil_samples",
+	"_fetch_deviations": "_fetch_deviations",
 }
 
 
 class BatchedQueryTests(unittest.TestCase):
-	"""The batched queries must stay the Machine Report's, with IN instead of = for the asset."""
+	"""The batched queries must stay Machine Condition Monitoring's, with IN instead of = for the asset."""
 
-	def test_every_machine_report_fetch_has_a_batched_copy(self):
+	def test_every_machine_condition_monitoring_fetch_has_a_batched_copy(self):
 		fetches = {name for name in vars(report) if name.startswith("_fetch_")}
 		self.assertEqual(fetches, set(PAIRS))
 		data, _ = capture_sql(
@@ -547,7 +548,7 @@ class SiteDataTests(unittest.TestCase):
 			{"name": "D1", "item_name": ""},
 		]
 		site, queries = capture_sql(lambda: top.fetch_site_data(assets, filters()), self.rows_for)
-		self.assertEqual(len(queries), 11)
+		self.assertEqual(len(queries), 12)
 		self.assertTrue(all("%(assets)s" in query for query in queries if "Burn Rate" not in query))
 		key = (date(2026, 12, 1), "Day")
 		self.assertEqual(site["A1"]["productive_slots"], {key: {3}})
@@ -567,7 +568,7 @@ class SiteDataTests(unittest.TestCase):
 		for key in ("pre_use", "diesel", "productive_slots", "lost_hours", "burn_rate"):
 			self.assertIsNone(site["A1"][key], key)
 
-	def test_settled_machines_checked_again_use_the_machine_report_fetch(self):
+	def test_settled_machines_checked_again_use_the_machine_condition_monitoring_fetch(self):
 		site = {"A1": {"asset": "A1", "breakdowns": [{"downtime_type": "Breakdown", "breakdown_hours": 2}]}}
 		grade = top.grader(site, filters())
 		calls = []
@@ -582,13 +583,31 @@ class SiteDataTests(unittest.TestCase):
 			grade("A1", date(2026, 12, 2), date(2026, 12, 11), 2, TODAY)
 			self.assertEqual(calls[0]["from_date"], date(2026, 12, 2))
 
+	def test_settling_a_machine_holds_for_its_oil_results_until_a_new_one(self):
+		def ranked(received):
+			sample = {"name": 7, "component": "ENGINE", "sampledate": "2026-11-20", "status": 4}
+			data = {"asset": "A1", "oil_samples": [{**sample, "actiontext": "Drain.", "creation": received}]}
+			settlements = {"A1": settlement("2026-12-02 09:00:00")}
+			with patch.object(report, "fetch_machine_data", return_value=data):
+				grade = top.grader({"A1": data}, filters(), {"settlements": settlements})
+				return top.collect([asset("A1")], settlements, filters(), grade)
+
+		held = ranked("2026-11-27 08:00:00")
+		self.assertEqual((held["machines"], len(held["settled"])), ([], 1))
+		back = ranked("2026-12-03 08:00:00")["machines"]
+		self.assertEqual([fault["fault_code"] for fault in back[0]["faults"]], ["OIL ENGINE"])
+		self.assertIn("Drain.", back[0]["faults"][0]["ticket_text"])
+
 
 class AccessTests(unittest.TestCase):
 	def test_every_engineering_role_can_open_it(self):
 		import json
 
 		settings = json.loads(
-			(ROOT / "engineering/engineering/report/top_risk_machines/top_risk_machines.json").read_text()
+			(
+				ROOT
+				/ "engineering/engineering/report/site_condition_monitoring/site_condition_monitoring.json"
+			).read_text()
 		)
 		self.assertEqual(
 			{row["role"] for row in settings["roles"]},
@@ -644,6 +663,48 @@ class PutBackTests(unittest.TestCase):
 			self.assertEqual(top.put_back_machine("MRS-00002"), "MRS-00002")
 		check.assert_called_once_with("Asset", "TEST-ADT-01")
 		self.assertEqual(saved, ["MRS-00002", "MRS-00001"])
+
+
+class FilterDefaultTests(unittest.TestCase):
+	def test_default_site_only_for_users_who_may_see_it(self):
+		for allowed, expected in ((True, "Test Site"), (False, None)):
+			permissions = types.SimpleNamespace(has_user_permission=lambda doc, allowed=allowed: allowed)
+			with (
+				self.subTest(allowed=allowed),
+				patch.object(stand_in, "permissions", permissions, create=True),
+				patch.object(stand_in, "get_doc", lambda doctype, name: name, create=True),
+				patch.object(stand_in.db, "get_single_value", lambda *args: "Test Site", create=True),
+			):
+				self.assertEqual(top.get_default_site(), expected)
+
+	def test_top_machine_is_the_first_ranked_one_within_the_filters(self):
+		ranked = {"machines": [{"asset": "TEST-DOZ-01"}, {"asset": "TEST-ADT-01"}, {"asset": "TEST-ADT-02"}]}
+		permitted = types.SimpleNamespace(is_permitted=lambda: True)
+
+		def get_all(doctype, filters, pluck):
+			if filters.get("asset_category") == "ADT":
+				return ["TEST-ADT-02", "TEST-ADT-01"]
+			return [] if filters.get("item_code") else ["TEST-ADT-01", "TEST-ADT-02", "TEST-DOZ-01"]
+
+		with (
+			patch.object(stand_in, "get_doc", lambda *args: permitted, create=True),
+			patch.object(stand_in, "get_all", get_all, create=True),
+			patch.object(report, "check_access") as check,
+			patch.object(top, "rank_site", return_value=ranked),
+		):
+			self.assertEqual(top.get_top_machine("Test Site"), "TEST-DOZ-01")
+			self.assertEqual(top.get_top_machine("Test Site", asset_category="ADT"), "TEST-ADT-01")
+			self.assertIsNone(top.get_top_machine("Test Site", item_code="Test Truck"))
+		check.assert_called_with("Location", "Test Site")
+
+	def test_top_machine_needs_the_machine_condition_monitoring_role(self):
+		refused = types.SimpleNamespace(is_permitted=lambda: None)
+		with (
+			patch.object(stand_in, "get_doc", lambda *args: refused, create=True),
+			patch.object(stand_in, "PermissionError", PermissionError, create=True),
+			self.assertRaises(FrappeError),
+		):
+			top.get_top_machine("Test Site")
 
 
 class FilterTests(unittest.TestCase):

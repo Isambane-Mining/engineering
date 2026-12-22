@@ -1,12 +1,14 @@
 // Copyright (c) 2026, Isambane Mining and contributors
 // For license information, please see license.txt
 
-// Fault cards, shared by Machine Report and Top Risk Machines. Each High or Critical fault code
+// Fault cards, shared by Machine Condition Monitoring and Site Condition Monitoring. Each High or Critical fault code
 // gets a card with two actions:
 // - Dismiss: settles that fault code (a Machine Risk Settlement with a note); it leaves the cards
 //   until it comes in again. Open tickets can be dismissed too.
 // - Open ticket: a new Mechanical Service Report with the machine, site and fault filled in; it
 //   closes the ticket once it is Closed (has an end time).
+// A bad oil result and an open Pre-Use deviation are faults too, with fault_code "OIL <component>"
+// or "DEV <deviation>" and a ticket_text for the MSR's description.
 // A fault has asset, asset_category, site, fault_code, indicator, detail and severity; with a
 // ticket also ticket, ticket_status and ticket_opened_by/_at; when dismissed, dismissed. An
 // unattended fault (High or Critical, not dismissed, not closed) also has seen_by: [{by, at}].
@@ -15,7 +17,8 @@ frappe.provide("engineering");
 engineering.fault_tickets = (() => {
 	const DOCTYPE = "Mechanical Service Report";
 	const SETTLEMENT = "Machine Risk Settlement";
-	const DISMISS_METHOD = "engineering.engineering.report.machine_report.machine_report.dismiss_fault";
+	const RECIPIENTS = "Risk Alert Recipients";
+	const DISMISS_METHOD = "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.dismiss_fault";
 	// Only these severities get a card.
 	const SEVERITIES = ["Critical", "High"];
 	const SEVERITY_PILLS = { Critical: "red", High: "red" };
@@ -23,6 +26,8 @@ engineering.fault_tickets = (() => {
 	// The MSR's Breakdown / Maintenance group for a fault, from words in its name; the first match
 	// wins, so harsh braking is operator behaviour, not brakes. Anything else is Other.
 	const FAULT_GROUPS = [
+		["Oil Sample Feedback", /^oil: /i],
+		["Pre-Use Inspection", /^deviation: /i],
 		["Operator Behaviour", /harsh|over ?speed|abuse/i],
 		["Brakes", /brake/i],
 		["Cooling System", /coolant|overheat|radiator/i],
@@ -31,6 +36,7 @@ engineering.fault_tickets = (() => {
 		["Hydraulics", /hydraulic/i],
 		["Electrical", /battery|voltage|alternator|electric/i],
 	];
+	const is_oil = (fault) => String(fault.fault_code || "").startsWith("OIL ");
 	const fault_group = (fault) =>
 		(FAULT_GROUPS.find(([, words]) => words.test(fault.indicator || "")) || ["Other"])[0];
 
@@ -87,14 +93,26 @@ engineering.fault_tickets = (() => {
 		return parts.length ? `<div class="mt-2">${parts.join("")}</div>` : "";
 	}
 
+	// The first card, in Frappe's info colour so it doesn't read as a fault: a link to who gets
+	// the fault alerts, for those who may open that page.
+	function recipients_card() {
+		if (!frappe.model.can_read(RECIPIENTS)) {
+			return "";
+		}
+		return `<div class="col-12 col-lg-6 mb-2">
+			<div class="alert alert-info h-100 mb-0">
+				<b>${esc(__(RECIPIENTS))}</b>
+				<div class="small mt-2">${esc(__("Who gets the shift summary and the Critical fault alerts for each site."))}</div>
+				<div class="mt-2"><a class="btn btn-xs btn-default" href="/app/risk-alert-recipients">${esc(__("Edit recipients"))}</a></div>
+			</div>
+		</div>`;
+	}
+
 	// One card per fault, in Frappe's themed border and radius: name and severity, details and
 	// ticket status, who saw it, then the actions. Two per row on wide screens, one on narrow
-	// ones (Bootstrap grid). with_machine puts the asset before the fault.
+	// ones (Bootstrap grid), after the recipients card. with_machine puts the asset before the fault.
 	function cards(faults, empty_text, { with_machine = false } = {}) {
-		if (!faults.length) {
-			return `<p class="text-muted">${esc(empty_text)}</p>`;
-		}
-		const items = faults
+		const fault_cards = faults
 			.map((fault, index) => {
 				const name = with_machine ? `${esc(fault.asset)} · ${esc(fault.indicator)}` : esc(fault.indicator);
 				return `<div class="col-12 col-lg-6 mb-2">
@@ -114,7 +132,9 @@ engineering.fault_tickets = (() => {
 				</div>`;
 			})
 			.join("");
-		return `<div class="row">${items}</div>`;
+		const items = recipients_card() + fault_cards;
+		const empty = faults.length ? "" : `<p class="text-muted">${esc(empty_text)}</p>`;
+		return `${items ? `<div class="row">${items}</div>` : ""}${empty}`;
 	}
 
 	// The cards under a bold title, for a report's message area.
@@ -135,11 +155,11 @@ engineering.fault_tickets = (() => {
 			site: fault.site || "",
 			service_date: frappe.datetime.get_today(),
 			asset: fault.asset,
-			service_breakdown: "Breakdown",
+			service_breakdown: is_oil(fault) ? "Inspection" : "Breakdown",
 			breakdown_reason: fault_group(fault),
-			description_of_breakdown: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
-				.filter(Boolean)
-				.join("\n"),
+			description_of_breakdown:
+				fault.ticket_text ||
+				[`[${fault.fault_code}] ${fault.indicator}`, fault.detail].filter(Boolean).join("\n"),
 		});
 	}
 

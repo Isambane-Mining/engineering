@@ -327,7 +327,7 @@
 
     function topRisk(risk) {
         const glyph = ["triangle-alert", "amber"];
-        if (!risk) return panel("Top risk machines", empty("Top Risk Machines is unavailable."), { glyph });
+        if (!risk) return panel("Top risk machines", empty("Site Condition Monitoring is unavailable."), { glyph });
         if (!risk.machines.length) return panel("Top risk machines", empty("No machines at high or critical risk."), { glyph });
         const items = risk.machines.map(({ machine, category, risk: level, findings }) => rankRow(machine, category,
             `<span class="eng-line-row__measure">${frappe.ui.badge.html({ label: __(level), theme: riskTheme[level] || "gray" })}</span>`,

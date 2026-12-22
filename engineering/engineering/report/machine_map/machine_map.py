@@ -17,7 +17,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_system_timezone, nowdate
 
-from engineering.engineering.report.machine_report import machine_report as report
+from engineering.engineering.report.machine_condition_monitoring import machine_condition_monitoring as report
 
 DEFAULT_RANGE_DAYS = 7
 MAX_RANGE_DAYS = 31
@@ -122,7 +122,7 @@ def get_columns():
 
 
 def site_machines(filters):
-	# Like the Machine Report, access comes from the report's roles, not Asset permissions.
+	# Like Machine Condition Monitoring, access comes from the report's roles, not Asset permissions.
 	conditions = {"docstatus": 1, "location": filters["site"]}
 	if filters["asset"]:
 		conditions["name"] = filters["asset"]

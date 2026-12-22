@@ -1,27 +1,27 @@
 # Copyright (c) 2026, Isambane Mining and contributors
 # For license information, please see license.txt
-"""Top Risk Machines: every machine at a site, ranked by its Machine Report findings.
+"""Site Condition Monitoring: every machine at a site, ranked by its Machine Condition Monitoring findings.
 
-Each machine is graded with the Machine Report's own rules, so a
+Each machine is graded with Machine Condition Monitoring's own rules, so a
 severity here always matches that report. Only IoT and Condition findings count
-(the Machine Report's RISK_SECTIONS); Shifts checks are left out. Machines rank in
+(Machine Condition Monitoring's RISK_SECTIONS); Shifts checks are left out. Machines rank in
 this order:
 1. High-severity IoT faults (Critical, then High),
 2. other IoT faults (Medium),
-then condition findings (breakdowns, oil), other Medium findings and
+then condition findings (breakdowns, oil, open Pre-Use deviations), other Medium findings and
 breakdown hours. Machines without IoT data are ranked on the same steps. By
-default only machines the Machine Report rates High or Critical are shown;
+default only machines Machine Condition Monitoring rates High or Critical are shown;
 Risk Level "All" lists every machine, the rest at the bottom.
 
 A settled machine is hidden until it gets a new Critical or High finding from
 the day after it was settled.
 
 The report runs live, with no background job or cache. It reads the whole site
-in one query per source (fetch_site_data): each query is the Machine Report's
-own, with `= %(asset)s` changed to `IN %(assets)s`, and the Machine Report's
-rules then run on each machine's share. tests/test_top_risk_machines.py checks
-the queries still match the Machine Report's. Only settled machines being
-checked again from their settled date use the Machine Report's own fetch.
+in one query per source (fetch_site_data): each query is Machine Condition Monitoring's
+own, with `= %(asset)s` changed to `IN %(assets)s`, and Machine Condition Monitoring's
+rules then run on each machine's share. tests/test_site_condition_monitoring.py checks
+the queries still match Machine Condition Monitoring's. Only settled machines being
+checked again from their settled date use Machine Condition Monitoring's own fetch.
 
 Everything below "Rules" works on plain dicts without database calls, so the
 tests run without a bench.
@@ -35,10 +35,10 @@ import frappe
 from frappe import _
 from frappe.utils import get_fullname, nowdate
 
-from engineering.engineering.report.machine_report import machine_report as report
+from engineering.engineering.report.machine_condition_monitoring import machine_condition_monitoring as report
 
 SETTLEMENT = "Machine Risk Settlement"
-# Same categories as the Machine Report's Asset filter.
+# Same categories as Machine Condition Monitoring's Asset filter.
 PLANT_CATEGORIES = (
 	"ADT",
 	"Compressors",
@@ -63,15 +63,15 @@ PLANT_CATEGORIES = (
 )
 SHOW_TOP = {"All": None, "10": 10, "20": 20, "50": 50}
 DEFAULT_SHOW_TOP = "All"
-# "Risk Level" filter: lowest Machine Report risk level shown.
+# "Risk Level" filter: lowest Machine Condition Monitoring risk level shown.
 RISK_LEVELS = {"High and up": 3, "All": 0}
 DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
-# Fault codes that can get a fault ticket, and what the page needs of each.
+# Fault codes, oil results and deviations that can get a fault ticket, and what the page needs of each.
 TICKET_SEVERITIES = report.TICKET_SEVERITIES
-FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_first", "fault_last")
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "ticket_text", "severity", "fault_first", "fault_last")
 
 
 def execute(filters=None):
@@ -104,6 +104,35 @@ def get_columns():
 		{"fieldname": "iot", "label": _("IoT"), "fieldtype": "Data", "width": 100},
 		{"fieldname": "status", "label": _("Settle"), "fieldtype": "Data", "width": 100},
 	]
+
+
+# ---------------------------------------------------------------------------
+# Filter defaults
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def get_default_site():
+	"""The Site Dashboard's site, which not every Site Condition Monitoring user may read the settings for.
+	Nothing for a user limited to other sites, so the report opens empty instead of refusing."""
+	site = frappe.db.get_single_value("Site Dashboard Settings", "site")
+	if site and frappe.permissions.has_user_permission(frappe.get_doc("Location", site)):
+		return site
+
+
+@frappe.whitelist()
+def get_top_machine(site, from_date=None, to_date=None, asset_category=None, item_code=None):
+	"""The site's first-ranked machine for the period, Machine Condition Monitoring's default for a site;
+	within Machine Condition Monitoring's Category and Item Code when those are set."""
+	if not frappe.get_doc("Report", "Machine Condition Monitoring").is_permitted():
+		frappe.throw(_("You don't have access to Machine Condition Monitoring."), frappe.PermissionError)
+	filters = clean_filters({"site": site, "from_date": from_date, "to_date": to_date, "risk_level": "All"})
+	report.check_access("Location", filters["site"])
+	narrowing = {
+		key: val for key, val in (("asset_category", asset_category), ("item_code", item_code)) if val
+	}
+	allowed = set(frappe.get_all("Asset", filters={"location": filters["site"], **narrowing}, pluck="name"))
+	return next((m["asset"] for m in rank_site(filters)["machines"] if m["asset"] in allowed), None)
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +186,7 @@ def rank_site(filters):
 	handled = {
 		"tickets": ticket_records(names),
 		"dismissals": report.get_dismissals(names),
+		"settlements": settlements,
 	}
 	handled["closers"] = report.get_ticket_closers([t for rows in handled["tickets"].values() for t in rows])
 	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters, handled))
@@ -176,7 +206,7 @@ def rank_site(filters):
 
 
 def site_machines(site):
-	# Like the Machine Report, access comes from the report's roles, not Asset permissions:
+	# Like Machine Condition Monitoring, access comes from the report's roles, not Asset permissions:
 	# Fleet Manager can open both reports but has no read permission on Asset.
 	return frappe.get_all(
 		"Asset",
@@ -193,7 +223,7 @@ def site_machines(site):
 
 
 def ticket_records(assets):
-	"""{asset: the machine's fault tickets, newest first} (Machine Report's fetch_tickets)."""
+	"""{asset: the machine's fault tickets, newest first} (Machine Condition Monitoring's fetch_tickets)."""
 	return _group(report.fetch_tickets(assets))
 
 
@@ -213,9 +243,9 @@ def latest_settlements(assets):
 
 
 def grader(site_data, filters, handled=None):
-	"""grade_machine for collect(): the site's batch for the report period, else the Machine Report's
-	fetch. Faults dismissed or with a closed ticket (handled: tickets, closers and dismissals by
-	asset) don't count."""
+	"""grade_machine for collect(): the site's batch for the report period, else Machine Condition Monitoring's
+	fetch. Faults that are old, dismissed or have a closed ticket (handled: tickets, closers,
+	dismissals and machine settlements by asset) don't count."""
 	handled = handled or {}
 
 	def grade_machine(asset, from_date, to_date, iot_threshold, today):
@@ -236,13 +266,20 @@ def grader(site_data, filters, handled=None):
 			handled.get("closers"),
 		)
 		report.attach_dismissals(rows, handled.get("dismissals", {}).get(asset, {}))
+		settlement = handled.get("settlements", {}).get(asset)
+		if settlement:
+			undated = [
+				row for row in rows if row["source"] in report.UNDATED_SOURCES and row.get("fault_code")
+			]
+			report.attach_dismissals(undated, {row["fault_code"]: settlement for row in undated})
+		report.drop_old_faults(rows, to_date, today)
 		return summarize(rows, data)
 
 	return grade_machine
 
 
 def fetch_site_data(assets, filters):
-	"""The Machine Report's fetch_machine_data for every machine at once, keyed by asset."""
+	"""Machine Condition Monitoring's fetch_machine_data for every machine at once, keyed by asset."""
 	if not assets:
 		return {}
 	values = {
@@ -252,7 +289,7 @@ def fetch_site_data(assets, filters):
 		"start_dt": datetime.combine(filters["from_date"], datetime.min.time()),
 		"end_dt": datetime.combine(filters["to_date"], datetime.max.time()),
 	}
-	# None when the is_production table isn't installed, as in the Machine Report.
+	# None when the is_production table isn't installed, as in Machine Condition Monitoring.
 	pre_use = _group_or_none(_fetch_pre_use(values))
 	diesel = _group_or_none(_fetch_diesel(values))
 	lost_hours = _group_or_none(_fetch_lost_hours(values))
@@ -264,6 +301,7 @@ def fetch_site_data(assets, filters):
 	breakdowns = _group(_fetch_breakdowns(values), "asset_name")
 	services = _latest_services(_fetch_last_service(values))
 	oil = _group(_fetch_oil_samples(values))
+	deviations = _group(_fetch_deviations(values), "fleet_number")
 	site_data = {}
 	for asset in assets:
 		name = asset["name"]
@@ -284,11 +322,12 @@ def fetch_site_data(assets, filters):
 			"breakdowns": breakdowns.get(name, []),
 			"last_service": services.get(name),
 			"oil_samples": oil.get(name, []),
+			"deviations": deviations.get(name, []),
 		}
 	return site_data
 
 
-# Each query below is the Machine Report's fetch of the same name, for many machines.
+# Each query below is Machine Condition Monitoring's fetch of the same name, for many machines.
 
 
 def _fetch_bell_hours(values):
@@ -462,12 +501,24 @@ def _fetch_last_service(values):
 def _fetch_oil_samples(values):
 	return report._sql(
 		"""
-        SELECT asset, name, component, sampledate, status, actiontext
+        SELECT asset, name, component, sampledate, status, actiontext, creation
         FROM `tabWearCheck Results`
         WHERE asset IN %(assets)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
         ORDER BY sampledate DESC
         """,
 		{**values, "oil_start": values["end"] - timedelta(days=report.OIL_LOOKBACK_DAYS)},
+	)
+
+
+def _fetch_deviations(values):
+	return report._sql(
+		"""
+        SELECT fleet_number, name, report_datetime, deviation_details, operating_status, creation
+        FROM `tabPre Use Deviation`
+        WHERE fleet_number IN %(assets)s AND action_status = 'Open' AND report_datetime <= %(end_dt)s
+        ORDER BY report_datetime DESC
+        """,
+		values,
 	)
 
 
@@ -523,7 +574,7 @@ def _group_or_none(rows):
 
 
 def slots_by_asset(rows, assets):
-	"""Productive hour slots per machine and (date, shift), as the Machine Report keeps them."""
+	"""Productive hour slots per machine and (date, shift), as Machine Condition Monitoring keeps them."""
 	wanted = set(assets)
 	slots = {}
 	for row in rows:
@@ -561,9 +612,10 @@ def _latest_services(rows):
 
 
 def summarize(rows, data):
-	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows and
-	handled faults (dismissed or ticket closed) don't count. handled: the latest of those, as a
+	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows, old
+	faults and handled ones (dismissed or ticket closed) don't count. handled: the latest of those, as a
 	settlement, that settles the machine when nothing High or Critical is left."""
+	rows = [row for row in rows if not row.get("old")]
 	handled = [row for row in rows if row.get("severity") in TICKET_SEVERITIES and report.is_handled(row)]
 	rows = [row for row in rows if not report.is_handled(row)]
 	summary = {
@@ -577,7 +629,7 @@ def summarize(rows, data):
 		"condition": 0,
 	}
 	findings, iot_faults = [], []
-	# Fault codes that can be ticketed, worst first as the Machine Report sorts them.
+	# Fault codes that can be ticketed, worst first as Machine Condition Monitoring sorts them.
 	faults = [
 		{field: row.get(field) for field in FAULT_FIELDS}
 		for row in rows
@@ -714,14 +766,14 @@ def attach_machine_tickets(machines, tickets_by_asset, closers=None):
 	return machines
 
 
-def machine_report_url(asset, filters):
+def machine_url(asset, filters):
 	query = {
 		"asset": asset,
 		"from_date": filters["from_date"].isoformat(),
 		"to_date": filters["to_date"].isoformat(),
 		"iot_faults": filters["iot_faults"],
 	}
-	return "/app/query-report/{0}?{1}".format(quote("Machine Report"), urlencode(query))
+	return "/app/query-report/{0}?{1}".format(quote("Machine Condition Monitoring"), urlencode(query))
 
 
 def iot_text(machine):
@@ -748,7 +800,7 @@ def build_rows(result, filters):
 				"iot": iot_text(m),
 				"iot_level": m["iot_level"],
 				"status": _("New finding since {0}").format(_day(m["since"])) if m["settlement"] else "",
-				"report_url": machine_report_url(m["asset"], filters),
+				"report_url": machine_url(m["asset"], filters),
 				"settlement": "",
 				# Not a column: the page's top fault tickets come from these.
 				"faults": m["faults"],
@@ -770,7 +822,7 @@ def build_rows(result, filters):
 					"status": _("Settled {0} by {1}").format(_day(settlement["settled_on"]), by)
 					if by
 					else _("Settled {0}").format(_day(settlement["settled_on"])),
-					"report_url": machine_report_url(entry["name"], filters),
+					"report_url": machine_url(entry["name"], filters),
 					"settlement": settlement["name"],
 				}
 			)

@@ -1,8 +1,9 @@
 # Copyright (c) 2026, Isambane Mining and contributors
 # For license information, please see license.txt
-"""Machine Report: one machine's shifts, IoT faults and condition over a date range.
+"""Machine Condition Monitoring: one machine's shifts, IoT faults and condition over a date range.
 
-Engineering data (Bell fault codes and hours, breakdowns, WearCheck) always loads.
+Engineering data (Bell fault codes and hours, breakdowns, WearCheck, open Pre-Use
+deviations) always loads.
 The shift rows read is_production tables (Pre-Use, diesel, hourly production,
 lost hours) and are left out when a table isn't installed. Shift queries start
 from the small parent tables filtered by date, then reach the large child
@@ -81,15 +82,33 @@ THRESHOLDS = {
 }
 MAX_IOT_ROWS = 10
 OIL_LOOKBACK_DAYS = 365
+# A flagged oil result is ticketed and dismissed like a fault code: this prefix and the component.
+OIL_CODE = "OIL {0}"
+# So is an open Pre-Use deviation: this prefix and the deviation.
+DEVIATION_CODE = "DEV {0}"
+# How bad an open deviation is, from the Operating Status chosen on it; Low for the others (Working).
+DEVIATION_SEVERITY = {
+	"Don't operate machine": "Critical",
+	"Repair within 24 hours": "High",
+	"Go But 48 Hours": "High",
+	"Repair within 1 week": "Medium",
+	"Go But Plan ASP (WEEK)": "Medium",
+	"Pending Incident report": "Medium",
+	"Parts Order": "Medium",
+}
+# Findings read whatever the report's dates are, so settling a machine has to dismiss them.
+UNDATED_SOURCES = ("WearCheck Results", "Pre Use Deviation")
 SECTION_SHIFT = "Shifts"
 SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 # A fault ticket is a Mechanical Service Report opened from a fault card, so it carries the fault
-# code. It is closed once the MSR is Closed (it has an end time).
+# code (OIL_CODE or DEVIATION_CODE for those). It is closed once the MSR is Closed (it has an end time).
 TICKET_DOCTYPE = "Mechanical Service Report"
 TICKET_SEVERITIES = ("Critical", "High")
+# A fault that last came in longer ago than this gets no ticket and doesn't count toward the risk.
+FAULT_MAX_AGE_DAYS = 90
 TICKET_FIELDS = [
 	"name",
 	"asset",
@@ -115,6 +134,7 @@ def execute(filters=None):
 	tickets = get_tickets(filters["asset"])
 	rows = attach_tickets(build_rows(data, filters), tickets, get_ticket_closers(tickets))
 	attach_dismissals(rows, get_dismissals([filters["asset"]]).get(filters["asset"], {}))
+	drop_old_faults(rows, filters["to_date"], filters["today"])
 	attach_seen(rows, get_views([filters["asset"]], seen_since(rows)).get(filters["asset"], []))
 	return get_columns(), rows, None, None, build_summary(rows, data, filters)
 
@@ -124,7 +144,7 @@ def log_seen(asset, since):
 	"""Record that the user opened a machine with unattended High or Critical faults: one View
 	Log on the Asset, unless the user already has one since the newest of those faults appeared.
 	The report itself runs read-only, so the page calls this after it loads."""
-	if not frappe.get_doc("Report", "Machine Report").is_permitted():
+	if not frappe.get_doc("Report", "Machine Condition Monitoring").is_permitted():
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	check_access("Asset", asset)
 	seen = {
@@ -228,6 +248,7 @@ def fetch_machine_data(filters):
 		"breakdowns": _fetch_breakdowns(values),
 		"last_service": _fetch_last_service(values),
 		"oil_samples": _fetch_oil_samples(values),
+		"deviations": _fetch_deviations(values),
 	}
 
 
@@ -384,7 +405,7 @@ def _fetch_faults(values):
 
 def get_tickets(asset):
 	"""Fault tickets of the machine, newest first. Not part of fetch_machine_data: they don't
-	count toward the risk level, so Top Risk Machines doesn't need them."""
+	count toward the risk level, so Site Condition Monitoring doesn't need them."""
 	return fetch_tickets([asset])
 
 
@@ -493,12 +514,24 @@ def _fetch_last_service(values):
 def _fetch_oil_samples(values):
 	return _sql(
 		"""
-        SELECT name, component, sampledate, status, actiontext
+        SELECT name, component, sampledate, status, actiontext, creation
         FROM `tabWearCheck Results`
         WHERE asset = %(asset)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
         ORDER BY sampledate DESC
         """,
 		{**values, "oil_start": values["end"] - timedelta(days=OIL_LOOKBACK_DAYS)},
+	)
+
+
+def _fetch_deviations(values):
+	return _sql(
+		"""
+        SELECT name, report_datetime, deviation_details, operating_status, creation
+        FROM `tabPre Use Deviation`
+        WHERE fleet_number = %(asset)s AND action_status = 'Open' AND report_datetime <= %(end_dt)s
+        ORDER BY report_datetime DESC
+        """,
+		values,
 	)
 
 
@@ -529,6 +562,7 @@ def build_rows(data, filters):
 	rows += breakdown_rows(data.get("breakdowns") or [], data.get("last_service"))
 	rows += status_rows(data.get("pre_use"), data.get("breakdowns") or [])
 	rows += oil_rows(data.get("oil_samples") or [])
+	rows += deviation_rows(data.get("deviations") or [])
 	return attach_links(rows, data.get("asset"), filters["from_date"], filters["to_date"])
 
 
@@ -826,6 +860,22 @@ def attach_dismissals(rows, dismissals):
 	return rows
 
 
+def drop_old_faults(rows, to_date, today):
+	"""Faults over FAULT_MAX_AGE_DAYS old at the end of the report's period are marked old: they don't
+	count toward the risk. Those that old today lose their fault code: no card and not unattended.
+	One with an open ticket stays as it is until the ticket is closed."""
+	for row in rows:
+		last = _date(row.get("fault_last"))
+		if not last or row.get("ticket_status") == "Open":
+			continue
+		if (to_date - last).days > FAULT_MAX_AGE_DAYS:
+			row["old"] = True
+		if (today - last).days > FAULT_MAX_AGE_DAYS:
+			row.pop("fault_code", None)
+			row.pop("fault_since", None)
+	return rows
+
+
 def is_handled(row):
 	"""A fault dismissed, or with its ticket closed, since it last came in: it no longer counts."""
 	return bool(row.get("dismissed")) or row.get("ticket_status") == "Closed"
@@ -983,6 +1033,9 @@ def status_rows(pre_use_rows, records):
 
 
 def oil_rows(samples):
+	"""The latest sample of each component that isn't normal, as a fault that can be ticketed. It
+	came in when WearCheck's result did, days after the sample was taken: a bad result that arrives
+	after a dismissal or a closed ticket is a new one, whatever its sample date."""
 	source = "WearCheck Results"
 	if not samples:
 		return [
@@ -1011,14 +1064,25 @@ def oil_rows(samples):
 		if severity == "OK":
 			continue
 		when = _date(sample.get("sampledate"))
+		taken = when.strftime("%d %b %Y") if when else "?"
 		row = _row(
 			SECTION_CONDITION,
 			_("Oil: {0}").format(component.title()),
 			_("Status {0}").format(status),
-			when.strftime("%d %b %Y") if when else "",
-			_shorten(sample.get("actiontext"), 90),
+			"",
+			_("taken {0} · {1}").format(taken, _shorten(sample.get("actiontext"), 90)),
 			severity,
 			source,
+		)
+		received = _datetime(sample.get("creation")) or _datetime(sample.get("sampledate"))
+		row["fault_code"] = OIL_CODE.format(component)
+		row["fault_first"] = row["fault_last"] = received.isoformat(sep=" ") if received else ""
+		row["ticket_text"] = _("{0}\nSample {1} of {2}, status {3}: {4}").format(
+			row["indicator"],
+			sample.get("name") or "?",
+			taken,
+			status,
+			_shorten(sample.get("actiontext"), 1000),
 		)
 		flagged.append(_ref(row, name=sample.get("name")))
 	if flagged:
@@ -1030,14 +1094,48 @@ def oil_rows(samples):
 	]
 
 
+def deviation_rows(deviations):
+	"""One row per open Pre-Use deviation. Closing the deviation itself also takes it off."""
+	source = "Pre Use Deviation"
+	if not deviations:
+		return [
+			_row(SECTION_CONDITION, _("Pre-Use deviations"), "0", "", _("None open"), "OK", source),
+		]
+	rows = []
+	for deviation in deviations:
+		details = _shorten(deviation.get("deviation_details"), 1000).lstrip("- ")
+		status = deviation.get("operating_status") or ""
+		when = _datetime(deviation.get("report_datetime"))
+		reported = when.strftime("%d %b %Y") if when else "?"
+		row = _row(
+			SECTION_CONDITION,
+			_("Deviation: {0}").format(_shorten(details, 50)),
+			status or "—",
+			"",
+			_("reported {0} · {1}").format(reported, status or _("no operating status")),
+			DEVIATION_SEVERITY.get(status, "Low"),
+			source,
+		)
+		received = _datetime(deviation.get("creation")) or when
+		row["fault_code"] = DEVIATION_CODE.format(deviation.get("name"))
+		row["fault_first"] = row["fault_last"] = received.isoformat(sep=" ") if received else ""
+		row["ticket_text"] = _("Pre-Use deviation reported {0} ({1}): {2}").format(
+			reported, status or _("no operating status"), details
+		)
+		rows.append(_ref(row, name=deviation.get("name")))
+	rows.sort(key=lambda row: -SEVERITY_RANK[row["severity"]])
+	return rows
+
+
 def risk_level(rows):
-	"""Worst IoT or Condition finding; Shifts rows and handled faults don't count."""
+	"""Worst IoT or Condition finding; Shifts rows and handled or old faults don't count."""
 	ranked = [
 		row["severity"]
 		for row in rows
 		if row.get("section") in RISK_SECTIONS
 		and row["severity"] not in ("No data", "Unrated")
 		and not is_handled(row)
+		and not row.get("old")
 	]
 	if not ranked:
 		return "No data"
@@ -1118,6 +1216,7 @@ SOURCE_LISTS = {
 		{},
 	),
 	"WearCheck Results": ("WearCheck Results", "asset", "sampledate", {}),
+	"Pre Use Deviation": ("Pre Use Deviation", "fleet_number", "report_datetime", {"action_status": "Open"}),
 	"Pre-use Assets, Hourly Production": ("Hourly Production", None, "prod_date", {}),
 	"Daily Diesel Entries, OEM Diesel Burn Rate": ("Daily Diesel Sheet", None, "daily_sheet_date", {}),
 	"Pre-use Assets, Daily Diesel Entries": ("Daily Diesel Sheet", None, "daily_sheet_date", {}),

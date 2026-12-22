@@ -1,4 +1,4 @@
-// Bench-free test for the Machine Report form script: node --test tests/test_machine_report.cjs
+// Bench-free test for the Machine Condition Monitoring report script: node --test tests/test_machine_condition_monitoring.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const ASSETS = {
 	"TEST-ADT-01": { location: "Test Site", asset_category: "ADT", item_code: "Test Truck" },
 	"TEST-DOZ-01": { location: "Duplicate Assets", asset_category: "Dozer", item_code: "Test Dozer" },
+	"TEST-TOP-01": { location: "Other Site", asset_category: "ADT", item_code: "Test Truck" },
 };
 
 // A stand-in for frappe.query_report: holds filter values, records refreshes and,
@@ -41,6 +42,12 @@ function loadReport() {
 			add_days: (day, days) => (day === "2026-12-10" && days === -30 ? "2026-11-10" : "?"),
 		},
 		db: { get_value: async (doctype, name) => ({ message: ASSETS[name] || {} }) },
+		// Site Condition Monitoring's answers: the Site Dashboard's site and each site's top machine.
+		xcall: async (method, args) => {
+			frappe.xcalls.push(method.split(".").pop());
+			return method.endsWith("get_default_site") ? "Test Site" : `TOP OF ${args.site}`;
+		},
+		xcalls: [],
 		utils: {
 			escape_html: (text) =>
 				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
@@ -51,11 +58,11 @@ function loadReport() {
 	frappe.require = async () => {};
 	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
 	const source = fs.readFileSync(
-		"engineering/engineering/report/machine_report/machine_report.js",
+		"engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.js",
 		"utf8"
 	);
 	vm.runInContext(source, context);
-	const definition = frappe.query_reports["Machine Report"];
+	const definition = frappe.query_reports["Machine Condition Monitoring"];
 	return {
 		frappe,
 		definition,
@@ -102,13 +109,34 @@ test("narrowing filters never run the report and clear a mismatched asset", asyn
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", site: "Other Site" });
 	await filter("site").on_change(report);
 	await settle();
-	assert.equal(report.values.asset, "");
-	assert.equal(report.refreshes, 1); // only from clearing the asset
+	// The asset of another site is cleared and the new site's top machine is opened.
+	assert.equal(report.values.asset, "TOP OF Other Site");
+	assert.equal(report.refreshes, 2);
 
 	const kept = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT" });
 	await filter("asset_category").on_change(kept);
 	assert.equal(kept.values.asset, "TEST-ADT-01");
 	assert.equal(kept.refreshes, 0);
+});
+
+test("opens on the Site Dashboard's site and its top machine, unless a link gave a machine", async () => {
+	const { frappe, definition } = loadReport();
+	const report = fakeReport(definition, {});
+	report.filters = [];
+	report.page = { wrapper: { on() {} } };
+	definition.onload(report);
+	for (let i = 0; i < 4; i += 1) await settle();
+	assert.deepEqual(frappe.xcalls, ["get_default_site", "get_top_machine"]);
+	assert.equal(report.values.site, "Test Site");
+	assert.equal(report.values.asset, "TOP OF Test Site");
+
+	frappe.xcalls.length = 0;
+	const linked = fakeReport(definition, { asset: "TEST-ADT-01" });
+	linked.filters = [];
+	linked.page = { wrapper: { on() {} } };
+	definition.onload(linked);
+	await settle();
+	assert.deepEqual(frappe.xcalls, []);
 });
 
 test("picking an asset fills empty filters and runs once", async () => {
@@ -146,6 +174,8 @@ test("severity column becomes an escaped indicator pill", () => {
 	const pill = definition.formatter("x", 0, column, dismissed, plain);
 	assert.ok(pill.startsWith('<span class="indicator-pill gray" title="Test User: &lt;i&gt;'));
 	assert.ok(pill.endsWith(">Dismissed</span>"));
+	const old = definition.formatter("x", 0, column, { severity: "Critical", old: true }, plain);
+	assert.match(old, /^<span class="indicator-pill gray" title="Over 3 months old[^"]*">Critical<\/span>$/);
 });
 
 test("Read from column links to the source records", () => {
@@ -240,7 +270,7 @@ async function runReport(data = FAULTS, { allowed = true } = {}) {
 	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
 	frappe.datetime.str_to_user = (at) => at;
 	frappe.session = { user_fullname: "Test User" };
-	frappe.model = { can_create: () => allowed };
+	frappe.model = { can_create: () => allowed, can_read: () => allowed };
 	frappe.xcall = async (method, args) => calls.xcall.push({ method, args }) === 1;
 	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
 	frappe.prompt = (fields, callback, title, label) => calls.prompts.push({ fields, callback, title, label });
@@ -263,7 +293,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	// Opening the machine logs one view, from the newest unattended fault, and the cards show it.
 	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall)), [
 		{
-			method: "engineering.engineering.report.machine_report.machine_report.log_seen",
+			method: "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.log_seen",
 			args: { asset: "TEST-ADT-01", since: "2026-12-09 05:00:00" },
 		},
 	]);
@@ -271,7 +301,10 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /Seen by Test Supervisor, Test User</);
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
-	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div class="border rounded p-3 h-100">/);
+	// The recipients card comes first, in the info colour, then the fault cards.
+	assert.match(panel.content, /<div class="row"><div class="col-12 col-lg-6 mb-2">\s*<div class="alert alert-info h-100 mb-0">\s*<b>Risk Alert Recipients<\/b>/);
+	assert.match(panel.content, /href="\/app\/risk-alert-recipients">Edit recipients</);
+	assert.match(panel.content, /<div class="col-12 col-lg-6 mb-2">\s*<div class="border rounded p-3 h-100">/);
 	assert.doesNotMatch(panel.content, /list-group|role="button"|style=/);
 	assert.match(panel.content, /Coolant &lt;low&gt;/);
 	assert.match(panel.content, /Harsh braking/);
@@ -284,7 +317,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /data-fault-action="view" data-fault="1">View ticket</);
 	// Dismissed faults, Medium ones and other sections get no card.
 	assert.doesNotMatch(panel.content, /Engine overspeed|Detorque|Breakdowns/);
-	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
+	assert.match((await runReport([])).panel.content, /No High or Critical faults to ticket/);
 });
 
 test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {
@@ -302,6 +335,27 @@ test("Open ticket opens a new MSR with the machine, site and fault filled in", a
 		breakdown_reason: "Cooling System",
 		description_of_breakdown: "[100.1] Coolant <low>\nECU 100.1",
 	});
+});
+
+test("a bad oil result gets a card, Critical first, and opens an inspection with the lab's advice", async () => {
+	const oil = { section: "Condition", indicator: "Oil: Engine", severity: "Critical", fault_code: "OIL ENGINE",
+		detail: "taken 01 Nov 2026 · Drain", ticket_text: "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain and flush." };
+	const high = { ...FAULTS[0], severity: "High" };
+	const { calls, press, panel } = await runReport([high, oil]);
+	assert.ok(panel.content.indexOf("Oil: Engine") < panel.content.indexOf("Coolant"));
+	press(0, "open");
+	const { values } = calls.new_doc[0];
+	assert.equal(values.fault_code, "OIL ENGINE");
+	assert.equal(values.service_breakdown, "Inspection");
+	assert.equal(values.breakdown_reason, "Oil Sample Feedback");
+	assert.equal(values.description_of_breakdown, "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain and flush.");
+
+	const deviation = { ...oil, indicator: "Deviation: Hooter", fault_code: "DEV Test-1", ticket_text: "Hooter not working" };
+	const opened = await runReport([deviation]);
+	opened.press(0, "open");
+	assert.equal(opened.calls.new_doc[0].values.service_breakdown, "Breakdown");
+	assert.equal(opened.calls.new_doc[0].values.breakdown_reason, "Pre-Use Inspection");
+	assert.equal(opened.calls.new_doc[0].values.description_of_breakdown, "Hooter not working");
 });
 
 test("a fault opens its MSR under the system group its name points to", () => {
@@ -334,7 +388,7 @@ test("Dismiss asks why, saves the dismissal and refreshes, also with an open tic
 	assert.equal(prompt.label, "Dismiss");
 	await prompt.callback({ note: "Sensor fault" });
 	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall.at(-1))), {
-		method: "engineering.engineering.report.machine_report.machine_report.dismiss_fault",
+		method: "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.dismiss_fault",
 		args: { asset: "TEST-ADT-01", fault_code: "18032.31", note: "Sensor fault" },
 	});
 	assert.equal(report.refreshes, 1);
@@ -344,7 +398,7 @@ test("Dismiss asks why, saves the dismissal and refreshes, also with an open tic
 
 test("no card buttons without permission", async () => {
 	const { panel } = await runReport(FAULTS, { allowed: false });
-	assert.doesNotMatch(panel.content, /data-fault-action="(dismiss|open)"/);
+	assert.doesNotMatch(panel.content, /data-fault-action="(dismiss|open)"|Risk Alert Recipients/);
 	assert.match(panel.content, /data-fault-action="view"/);
 });
 

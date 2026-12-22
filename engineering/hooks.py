@@ -171,7 +171,7 @@ scheduler_events = {
         "0 2 * * *": [
             "engineering.controllers.engine_24_nightly.prepare_engine_24_reports"
         ],
-        # Top Risk Machines summary per site at the start of each shift (Risk Notification Recipients).
+        # Site Condition Monitoring summary per site at the start of each shift (Risk Alert Recipients).
         "5 * * * *": [
             "engineering.controllers.fault_tickets.send_shift_fault_lists"
         ],
@@ -189,7 +189,7 @@ doc_events = {
         "on_submit": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
         "on_cancel": "engineering.engineering.doctype.vehicle_licence.vehicle_licence.sync_location_from_asset_movement",
     },
-    # Fault tickets: who closed a ticket, and the critical fault alert (Risk Notification Recipients).
+    # Fault tickets: who closed a ticket, and the critical fault alert (Risk Alert Recipients).
     "Mechanical Service Report": {
         "on_update": "engineering.controllers.fault_tickets.record_ticket_closer",
     },

@@ -33,15 +33,15 @@ stand_in_utils.get_system_timezone = lambda: "Africa/Johannesburg"
 stand_in.utils = stand_in_utils
 
 ROOT = Path(__file__).resolve().parents[1]
-report_package = types.ModuleType("engineering.engineering.report.machine_report")
-report_package.machine_report = types.ModuleType("machine_report")
+report_package = types.ModuleType("engineering.engineering.report.machine_condition_monitoring")
+report_package.machine_condition_monitoring = types.ModuleType("machine_condition_monitoring")
 modules = {
 	"frappe": stand_in,
 	"frappe.utils": stand_in_utils,
 	"engineering": types.ModuleType("engineering"),
 	"engineering.engineering": types.ModuleType("engineering.engineering"),
 	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
-	"engineering.engineering.report.machine_report": report_package,
+	"engineering.engineering.report.machine_condition_monitoring": report_package,
 }
 with patch.dict(sys.modules, modules):
 	spec = importlib.util.spec_from_file_location(

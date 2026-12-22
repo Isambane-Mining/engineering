@@ -39,8 +39,10 @@
 		OK: "green",
 	};
 
-	// The fault cards and ticket form, shared with Top Risk Machines.
+	// The fault cards and ticket form, shared with Site Condition Monitoring.
 	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
+	// The Site Dashboard's site and a site's top risk machine come from Site Condition Monitoring.
+	const TOP_RISK = "engineering.engineering.report.site_condition_monitoring.site_condition_monitoring";
 
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
 
@@ -52,11 +54,12 @@
 		return (response && response.message) || {};
 	}
 
-	// Clear the asset when it no longer matches Site, Category or Item Code.
+	// Clear the asset when it no longer matches Site, Category or Item Code. Returns whether it
+	// did: the filter itself only empties a moment later.
 	async function clear_mismatched_asset(report) {
 		const asset = value(report, "asset");
 		if (!asset) {
-			return;
+			return false;
 		}
 		const details = await asset_details(asset);
 		const mismatch = Object.entries(NARROWING).some(
@@ -65,6 +68,27 @@
 		);
 		if (mismatch) {
 			report.set_filter_value("asset", "");
+		}
+		return mismatch;
+	}
+
+	// Clear an asset of another site, then open the site's top risk machine within Category and
+	// Item Code.
+	async function on_site_change(report) {
+		const cleared = await clear_mismatched_asset(report);
+		const site = value(report, "site");
+		if (!site || (value(report, "asset") && !cleared)) {
+			return;
+		}
+		const asset = await frappe.xcall(`${TOP_RISK}.get_top_machine`, {
+			site,
+			from_date: value(report, "from_date"),
+			to_date: value(report, "to_date"),
+			asset_category: value(report, "asset_category"),
+			item_code: value(report, "item_code"),
+		});
+		if (asset && value(report, "site") === site && !value(report, "asset")) {
+			report.set_filter_value("asset", asset);
 		}
 	}
 
@@ -99,8 +123,8 @@
 		return filters;
 	}
 
-	// The report's fault codes that get a card (High and Critical, not dismissed), worst first
-	// (the server already sorts them), with the machine they belong to.
+	// The report's fault codes, oil results and deviations that get a card (High and Critical, not
+	// dismissed), Critical first, with the machine they belong to.
 	function ticket_faults(report) {
 		const machine = {
 			asset: value(report, "asset"),
@@ -109,7 +133,8 @@
 		};
 		return engineering.fault_tickets
 			.card_faults((report.data || []).filter((row) => row.fault_code))
-			.map((row) => ({ ...row, ...machine }));
+			.map((row) => ({ ...row, ...machine }))
+			.sort((a, b) => (b.severity === "Critical") - (a.severity === "Critical"));
 	}
 
 	// The fault cards, always shown on the page between the filters and the summary.
@@ -131,7 +156,7 @@
 					__("Fault Tickets"),
 					machine.filter(Boolean).join(" · "),
 					ticket_faults(report),
-					__("No High or Critical fault codes in this period.")
+					__("No High or Critical faults to ticket.")
 				)
 			)
 			.show();
@@ -156,7 +181,7 @@
 			return false;
 		}
 		const logged = await frappe.xcall(
-			"engineering.engineering.report.machine_report.machine_report.log_seen",
+			"engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.log_seen",
 			{ asset, since }
 		);
 		if (logged) {
@@ -176,7 +201,7 @@
 		}
 	};
 
-	frappe.query_reports["Machine Report"] = {
+	frappe.query_reports["Machine Condition Monitoring"] = {
 		filters: [
 			{
 				fieldname: "site",
@@ -184,7 +209,7 @@
 				fieldtype: "Link",
 				options: "Location",
 				get_query: () => ({ filters: { name: ["not in", HIDDEN_LOCATIONS] } }),
-				on_change: clear_mismatched_asset,
+				on_change: on_site_change,
 			},
 			{
 				fieldname: "asset_category",
@@ -240,6 +265,14 @@
 
 		onload(report) {
 			lay_out_filters(report);
+			// Start on the Site Dashboard's site (and so its top machine) unless a link picked one.
+			if (!value(report, "site") && !value(report, "asset")) {
+				frappe.xcall(`${TOP_RISK}.get_default_site`).then((site) => {
+					if (site && !value(report, "site") && !value(report, "asset")) {
+						report.set_filter_value("site", site);
+					}
+				});
+			}
 			report.page.wrapper.on("click", "[data-fault-action]", (event) => {
 				const button = event.currentTarget;
 				const fault = ticket_faults(report)[Number(button.dataset.fault)];
@@ -272,9 +305,10 @@
 				const why = [data.dismissed.by, data.dismissed.note].filter(Boolean).join(": ");
 				return `<span class="indicator-pill gray" title="${escape(why)}">${escape(__("Dismissed"))}</span>`;
 			}
-			const colour = PILLS[data.severity] || "gray";
+			const colour = data.old ? "gray" : PILLS[data.severity] || "gray";
+			const old = data.old ? ` title="${__("Over 3 months old: doesn't count toward the risk level")}"` : "";
 			const label = frappe.utils.escape_html(String(data.severity));
-			return `<span class="indicator-pill ${colour}">${label}</span>`;
+			return `<span class="indicator-pill ${colour}"${old}>${label}</span>`;
 		},
 	};
 })();

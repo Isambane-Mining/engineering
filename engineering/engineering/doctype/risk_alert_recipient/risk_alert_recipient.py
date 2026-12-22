@@ -5,5 +5,5 @@
 from frappe.model.document import Document
 
 
-class RiskNotificationRecipient(Document):
+class RiskAlertRecipient(Document):
 	pass

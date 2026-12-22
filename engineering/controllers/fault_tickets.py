@@ -1,11 +1,12 @@
 """Fault tickets outside the reports: who closed a ticket, and the fault messages.
 
-Messages go to the recipients in Risk Notification Recipients, per site. Email only for now:
+Messages go to the recipients in Risk Alert Recipients, per site. Email only for now:
 WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stays off).
-- The shift summary, at the start of each shift: Top Risk Machines' summary and its top
+- The shift summary, at the start of each shift: Site Condition Monitoring's summary and its top
   unattended High and Critical faults (no ticket, or an open one), with who has seen them.
 - A critical alert as soon as a Critical fault code comes in unattended, once until it
-  is settled.
+  is settled. Not for oil results or Pre-Use deviations, which have their own emails
+  (controllers/notifications.py, api/deviation_email.py).
 Each email is a Communication on the site's Location or the machine's Asset, so it shows
 on that record's timeline and the critical alert can tell it was sent already.
 
@@ -20,11 +21,11 @@ from frappe.core.doctype.communication.email import make
 from frappe.utils import get_url, now_datetime
 
 from engineering.controllers.asset_site_history import SHIFT_STARTS, _system
-from engineering.engineering.report.machine_report import machine_report as report
-from engineering.engineering.report.top_risk_machines import top_risk_machines as risk
+from engineering.engineering.report.machine_condition_monitoring import machine_condition_monitoring as report
+from engineering.engineering.report.site_condition_monitoring import site_condition_monitoring as risk
 
-SETTINGS = "Risk Notification Recipients"
-# The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
+SETTINGS = "Risk Alert Recipients"
+# The shift list shows the top faults only; the rest are a link away in Site Condition Monitoring.
 SHIFT_LIST_SIZE = 10
 
 
@@ -57,7 +58,7 @@ def queue_critical_alert(doc, method=None):
 
 def send_critical_alert(asset, fault_code):
 	site = frappe.db.get_value("Asset", asset, "location")
-	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site, "critical_alerts")
+	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site)
 	if not recipients:
 		return
 	filters = report.clean_filters({"asset": asset})
@@ -90,7 +91,7 @@ def send_critical_alert(asset, fault_code):
 		return
 	report.attach_seen([fault], report.get_views([asset], fault["fault_since"]).get(asset, []))
 	machine = {"asset": asset, "label": frappe.db.get_value("Asset", asset, "asset_name") or asset}
-	link = get_url(risk.machine_report_url(asset, {**filters, "iot_faults": report.DEFAULT_IOT_FILTER}))
+	link = get_url(risk.machine_url(asset, {**filters, "iot_faults": report.DEFAULT_IOT_FILTER}))
 	make(
 		doctype="Asset",
 		name=asset,
@@ -104,12 +105,12 @@ def send_critical_alert(asset, fault_code):
 
 
 def send_shift_fault_lists():
-	"""Hourly at :05: the Top Risk Machines summary for each site whose shift started this hour."""
+	"""Hourly at :05: the Site Condition Monitoring summary for each site whose shift started this hour."""
 	settings = frappe.get_single(SETTINGS)
 	if not settings.send_email:
 		return
 	hour = now_datetime().hour
-	for site in sorted({row.location for row in settings.recipients if row.shift_summary}):
+	for site in sorted({row.site for row in settings.recipients}):
 		shift_system = frappe.db.get_value(
 			"Monthly Production Planning",
 			{"location": site},
@@ -117,29 +118,28 @@ def send_shift_fault_lists():
 			order_by="prod_month_end_date desc",
 		)
 		if hour in shift_start_hours(shift_system):
-			send_shift_fault_list(site, pick_emails(settings.recipients, site, "shift_summary"))
+			send_shift_fault_list(site, pick_emails(settings.recipients, site))
 
 
 def send_shift_fault_list(site, recipients):
-	"""Top Risk Machines' summary and its top unattended faults, sent every shift, also when there are none."""
+	"""Site Condition Monitoring's summary and its top unattended faults, sent every shift, also
+	when there are none."""
 	if not recipients:
 		return
 	filters = risk.clean_filters({"site": site})
 	result = risk.rank_site(filters)
 	items = unattended_faults(result["machines"])
 	shown = items[:SHIFT_LIST_SIZE]
-	links = {
-		machine["asset"]: get_url(risk.machine_report_url(machine["asset"], filters)) for machine, _ in shown
-	}
+	links = {machine["asset"]: get_url(risk.machine_url(machine["asset"], filters)) for machine, _ in shown}
 	top_risk = get_url(
-		"/app/query-report/{0}?{1}".format(quote("Top Risk Machines"), urlencode({"site": site}))
+		"/app/query-report/{0}?{1}".format(quote("Site Condition Monitoring"), urlencode({"site": site}))
 	)
 	totals = result["totals"]
 	make(
 		doctype="Location",
 		name=site,
-		subject=f"Top Risk Machines at {site}: {totals['critical']} critical and {totals['high']} high machines, "
-		f"{len(items)} unattended faults",
+		subject=f"Site Condition Monitoring at {site}: {totals['critical']} critical and "
+		f"{totals['high']} high machines, {len(items)} unattended faults",
 		content=shift_summary_html(
 			site, risk.build_summary(result), shown, len(items), get_url(), links, top_risk
 		),
@@ -153,9 +153,9 @@ def send_shift_fault_list(site, recipients):
 # ---------------------------------------------------------------------------
 
 
-def pick_emails(rows, site, kind):
-	"""Emails of the site's rows that get this kind of message ("shift_summary" or "critical_alerts")."""
-	return sorted({row.email for row in rows if row.location == site and row.get(kind) and row.email})
+def pick_emails(rows, site):
+	"""Emails of the site's rows: each gets the shift summary and the Critical alerts."""
+	return sorted({row.email for row in rows if row.site == site and row.email})
 
 
 def shift_start_hours(shift_system):
@@ -175,8 +175,8 @@ def unattended_faults(machines):
 
 
 def shift_summary_html(site, summary, items, total, base_url, machine_links, top_risk_url):
-	"""The shift email: Top Risk Machines' summary cards as one table row, the top unattended faults (of total),
-	and a link to the report."""
+	"""The shift email: Site Condition Monitoring's summary cards as one table row, the top unattended
+	faults (of total), and a link to the report."""
 	cards = "".join(
 		f"<td>{escape(str(card['label']))}<br><b>{escape(str(card['value']))}</b></td>" for card in summary
 	)
@@ -188,9 +188,9 @@ def shift_summary_html(site, summary, items, total, base_url, machine_links, top
 		else "<p>No unattended High or Critical faults.</p>"
 	)
 	return (
-		f"<p><b>Top Risk Machines at {escape(site)}</b></p>"
+		f"<p><b>Site Condition Monitoring at {escape(site)}</b></p>"
 		f'<table border="1" cellpadding="6"><tr>{cards}</tr></table>{faults}'
-		f'<p><a href="{escape(top_risk_url)}">Open Top Risk Machines for {escape(site)}</a></p>'
+		f'<p><a href="{escape(top_risk_url)}">Open Site Condition Monitoring for {escape(site)}</a></p>'
 	)
 
 
