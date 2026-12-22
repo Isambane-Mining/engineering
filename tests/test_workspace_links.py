@@ -148,6 +148,23 @@ class TestWorkspaceLinks(unittest.TestCase):
 		self.assertTrue(shown)
 		self.assertEqual(reports & shown, set())
 
+	def test_availability_and_utilisation_set(self):
+		# the Production and Engineering workspaces both carry this set; change it in both apps
+		doc = load("engineering")
+		targets = {e.get("link_to") for e in doc["links"]} | {s["link_to"] for s in doc["shortcuts"]}
+		wanted = {
+			"daily-availability-and-utilization-dashboard",
+			"weekly-availability-",
+			"Availability and Utilisation Month End Report",
+			"Availability and Utilisation Engine",
+			"Availability and Utilisation Engine (24)",
+			"Availability and utilization Asset timeline",
+			"Availability & Utilisation- Monthly",
+			"Total Worked Hours vs Production Hours",
+			"Avail and Util summary",
+		}
+		self.assertEqual(wanted - targets, set())
+
 	def test_fleet_card_links_longest_label_first(self):
 		# Engineering's card links are ordered by use instead
 		for label, (_count, links) in cards(load("fleet_management")).items():
