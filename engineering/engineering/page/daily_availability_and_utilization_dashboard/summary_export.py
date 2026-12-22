@@ -151,8 +151,14 @@ def _add_chart(graphs, sheet, title, header, last, slot):
             series.marker.graphicalProperties.line.solidFill = colour
     bars.y_axis.numFmt = "0%"
     bars.y_axis.scaling.min = 0
-    bars.y_axis.tickLblPos = "nextTo"
+    # Excel needs an explicit bottom category axis and visible left value axis.
+    bars.x_axis.axPos = "b"
+    bars.x_axis.delete = False
     bars.x_axis.tickLblPos = "low"
+    bars.y_axis.axPos = "l"
+    bars.y_axis.delete = False
+    bars.y_axis.tickLblPos = "low"
+    bars.y_axis.majorTickMark = "out"
     points = [sheet.cell(row, col).value for row in range(header + 1, last + 1) for col in (4, 5)]
     peak = max((point for point in points if point is not None), default=1)
     # Use the reference's percentage scale without clipping valid utilisation values.
@@ -173,6 +179,7 @@ def _add_chart(graphs, sheet, title, header, last, slot):
     bars.graphical_properties = GraphicalProperties(solidFill="FFFFFF")
     bars.graphical_properties.line.solidFill = "B2B2B2"
     bars.width, bars.height = 30, 14.8
+    lines.x_axis = bars.x_axis
     lines.y_axis = bars.y_axis
     bars += lines
     if slot:

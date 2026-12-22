@@ -2,6 +2,7 @@ import unittest
 from io import BytesIO
 from unittest.mock import patch
 from zipfile import ZipFile
+from xml.etree import ElementTree as ET
 
 import frappe
 from openpyxl import load_workbook
@@ -46,7 +47,18 @@ class DailyAUSummaryExportTests(unittest.TestCase):
             self.assertIn('1–2 December 2026'.encode(), charts[0])
             self.assertIn(b'<dLbls>', charts[0])
             self.assertIn(b'Working Hours', z.read('xl/worksheets/sheet2.xml'))
+            ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
             for chart in charts:
+                root = ET.fromstring(chart)
+                plot = root.find(".//c:plotArea", ns)
+                self.assertEqual(len(plot.findall("c:valAx", ns)), 1)
+                category, percent = plot.find("c:catAx", ns), plot.find("c:valAx", ns)
+                self.assertEqual(category.find("c:axPos", ns).get("val"), "b")
+                self.assertEqual(percent.find("c:axPos", ns).get("val"), "l")
+                self.assertEqual(percent.find("c:delete", ns).get("val"), "0")
+                self.assertEqual(percent.find("c:tickLblPos", ns).get("val"), "low")
+                self.assertEqual(percent.find("c:numFmt", ns).get("formatCode"), "0%")
+                self.assertEqual(percent.find("c:majorUnit", ns).get("val"), "0.1")
                 self.assertIn(b'<strRef>', chart)
                 for color in (b'FBB88E', b'7F7F7F', b'B2B2B2', b'FFFF00'):
                     self.assertIn(color, chart)
