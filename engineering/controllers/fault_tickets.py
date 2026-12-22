@@ -1,6 +1,6 @@
 """Fault tickets outside the reports: who closed a ticket, and the fault messages.
 
-Messages go to the recipients in Risk Notification Recipients, per site. Email only for now:
+Messages go to the recipients in Risk Alert Recipients, per site. Email only for now:
 WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stays off).
 - The shift summary, at the start of each shift: Top Risk Machines' summary and its top
   unattended High and Critical faults (no ticket, or an open one), with who has seen them.
@@ -23,7 +23,7 @@ from engineering.controllers.asset_site_history import SHIFT_STARTS, _system
 from engineering.engineering.report.machine_report import machine_report as report
 from engineering.engineering.report.top_risk_machines import top_risk_machines as risk
 
-SETTINGS = "Risk Notification Recipients"
+SETTINGS = "Risk Alert Recipients"
 # The shift list shows the top faults only; the rest are a link away in Top Risk Machines.
 SHIFT_LIST_SIZE = 10
 
@@ -57,7 +57,7 @@ def queue_critical_alert(doc, method=None):
 
 def send_critical_alert(asset, fault_code):
 	site = frappe.db.get_value("Asset", asset, "location")
-	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site, "critical_alerts")
+	recipients = pick_emails(frappe.get_single(SETTINGS).recipients, site)
 	if not recipients:
 		return
 	filters = report.clean_filters({"asset": asset})
@@ -109,7 +109,7 @@ def send_shift_fault_lists():
 	if not settings.send_email:
 		return
 	hour = now_datetime().hour
-	for site in sorted({row.location for row in settings.recipients if row.shift_summary}):
+	for site in sorted({row.site for row in settings.recipients}):
 		shift_system = frappe.db.get_value(
 			"Monthly Production Planning",
 			{"location": site},
@@ -117,7 +117,7 @@ def send_shift_fault_lists():
 			order_by="prod_month_end_date desc",
 		)
 		if hour in shift_start_hours(shift_system):
-			send_shift_fault_list(site, pick_emails(settings.recipients, site, "shift_summary"))
+			send_shift_fault_list(site, pick_emails(settings.recipients, site))
 
 
 def send_shift_fault_list(site, recipients):
@@ -153,9 +153,9 @@ def send_shift_fault_list(site, recipients):
 # ---------------------------------------------------------------------------
 
 
-def pick_emails(rows, site, kind):
-	"""Emails of the site's rows that get this kind of message ("shift_summary" or "critical_alerts")."""
-	return sorted({row.email for row in rows if row.location == site and row.get(kind) and row.email})
+def pick_emails(rows, site):
+	"""Emails of the site's rows: each gets the shift summary and the Critical alerts."""
+	return sorted({row.email for row in rows if row.site == site and row.email})
 
 
 def shift_start_hours(shift_system):

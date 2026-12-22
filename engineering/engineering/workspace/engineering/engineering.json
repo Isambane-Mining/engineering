@@ -645,9 +645,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Risk Notification Recipients",
+   "label": "Risk Alert Recipients",
    "link_count": 0,
-   "link_to": "Risk Notification Recipients",
+   "link_to": "Risk Alert Recipients",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"

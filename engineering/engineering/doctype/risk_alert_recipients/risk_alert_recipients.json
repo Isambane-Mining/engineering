@@ -11,7 +11,7 @@
  "fields": [
   {
    "default": "0",
-   "description": "The Top Risk Machines summary at the start of each shift and Critical faults as they come in, to the recipients below.",
+   "description": "The Top Risk Machines summary at the start of each shift and Critical faults as they come in, to everyone in the table.",
    "fieldname": "send_email",
    "fieldtype": "Check",
    "label": "Send Emails"
@@ -27,15 +27,15 @@
    "fieldname": "recipients",
    "fieldtype": "Table",
    "label": "Recipients",
-   "options": "Risk Notification Recipient"
+   "options": "Risk Alert Recipient"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
- "name": "Risk Notification Recipients",
+ "name": "Risk Alert Recipients",
  "owner": "Administrator",
  "permissions": [
   {

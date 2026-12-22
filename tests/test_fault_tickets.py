@@ -60,21 +60,14 @@ def fault(code, severity, ticket=None, status=None, **extra):
 
 
 class RecipientTests(unittest.TestCase):
-	def test_only_the_sites_rows_with_an_email_for_that_message(self):
+	def test_only_the_sites_rows_with_an_email(self):
 		rows = [
-			Row(location="Site A", email="a@example.com", shift_summary=1, critical_alerts=0),
-			Row(
-				location="Site A",
-				email="",
-				whatsapp_number="+27 82 000 0000",
-				shift_summary=1,
-				critical_alerts=1,
-			),
-			Row(location="Site A", email="c@example.com", shift_summary=0, critical_alerts=1),
-			Row(location="Site B", email="d@example.com", shift_summary=1, critical_alerts=1),
+			Row(site="Site A", email="b@example.com"),
+			Row(site="Site A", email="", whatsapp_number="+27 82 000 0000"),
+			Row(site="Site A", email="a@example.com"),
+			Row(site="Site B", email="d@example.com"),
 		]
-		self.assertEqual(alerts.pick_emails(rows, "Site A", "shift_summary"), ["a@example.com"])
-		self.assertEqual(alerts.pick_emails(rows, "Site A", "critical_alerts"), ["c@example.com"])
+		self.assertEqual(alerts.pick_emails(rows, "Site A"), ["a@example.com", "b@example.com"])
 
 	def test_shift_start_hours(self):
 		self.assertEqual(alerts.shift_start_hours("2x12Hour"), [6, 18])
