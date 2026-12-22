@@ -315,7 +315,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /data-fault-action="view" data-fault="1">View ticket</);
 	// Dismissed faults, Medium ones and other sections get no card.
 	assert.doesNotMatch(panel.content, /Engine overspeed|Detorque|Breakdowns/);
-	assert.match((await runReport([])).panel.content, /No High or Critical faults or oil results/);
+	assert.match((await runReport([])).panel.content, /No High or Critical faults or oil results to ticket/);
 });
 
 test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {

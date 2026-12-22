@@ -92,6 +92,8 @@ RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 # code (OIL_CODE for an oil result). It is closed once the MSR is Closed (it has an end time).
 TICKET_DOCTYPE = "Mechanical Service Report"
 TICKET_SEVERITIES = ("Critical", "High")
+# A fault that last came in longer ago than this can't be ticketed any more.
+TICKET_MAX_AGE_DAYS = 90
 TICKET_FIELDS = [
 	"name",
 	"asset",
@@ -117,6 +119,7 @@ def execute(filters=None):
 	tickets = get_tickets(filters["asset"])
 	rows = attach_tickets(build_rows(data, filters), tickets, get_ticket_closers(tickets))
 	attach_dismissals(rows, get_dismissals([filters["asset"]]).get(filters["asset"], {}))
+	drop_old_faults(rows, filters["today"])
 	attach_seen(rows, get_views([filters["asset"]], seen_since(rows)).get(filters["asset"], []))
 	return get_columns(), rows, None, None, build_summary(rows, data, filters)
 
@@ -825,6 +828,17 @@ def attach_dismissals(rows, dismissals):
 			"on": _iso(settled),
 			"note": found.get("note") or "",
 		}
+	return rows
+
+
+def drop_old_faults(rows, today):
+	"""Take the fault code off faults too old to ticket: no card and not unattended, but they still
+	count toward the risk. One with an open ticket keeps its card until the ticket is closed."""
+	for row in rows:
+		last = _date(row.get("fault_last"))
+		if last and (today - last).days > TICKET_MAX_AGE_DAYS and row.get("ticket_status") != "Open":
+			row.pop("fault_code", None)
+			row.pop("fault_since", None)
 	return rows
 
 

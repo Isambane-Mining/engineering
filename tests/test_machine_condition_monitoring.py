@@ -431,6 +431,19 @@ class TicketTests(unittest.TestCase):
 			],
 		)
 
+	def test_faults_older_than_three_months_lose_their_card_but_still_count(self):
+		def fault_row(last, **extra):
+			row = {"section": report.SECTION_IOT, "severity": "High", "fault_code": "1.1", "fault_last": last}
+			return report.drop_old_faults([{**row, **extra}], date(2026, 12, 22))[0]
+
+		self.assertTrue(report.is_unattended(fault_row("2026-09-23 23:00:00")))
+		old = fault_row("2026-09-22 08:00:00")
+		self.assertFalse(report.is_unattended(old))
+		self.assertEqual(report.risk_level([old]), "High")
+		self.assertTrue(report.is_unattended(fault_row("2026-09-22 08:00:00", ticket_status="Open")))
+		# Dismissed or closed ones stay handled.
+		self.assertTrue(report.is_handled(fault_row("2026-09-22 08:00:00", ticket_status="Closed")))
+
 	def test_tickets_for_other_codes_are_ignored(self):
 		other = self.ticket("TEST-MSR-3", code="200.5")
 		self.assertNotIn("ticket", report.attach_tickets(self.fault_row(), [other])[0])

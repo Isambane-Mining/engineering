@@ -156,7 +156,7 @@
 					__("Fault Tickets"),
 					machine.filter(Boolean).join(" · "),
 					ticket_faults(report),
-					__("No High or Critical faults or oil results.")
+					__("No High or Critical faults or oil results to ticket.")
 				)
 			)
 			.show();

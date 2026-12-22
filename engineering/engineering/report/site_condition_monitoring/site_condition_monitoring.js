@@ -83,7 +83,7 @@
 					__("Top {0} Fault Tickets", [TOP_FAULTS]),
 					report.get_filter_value("site") || "",
 					top_faults(report),
-					__("No High or Critical faults or oil results."),
+					__("No High or Critical faults or oil results to ticket."),
 					{ with_machine: true }
 				)
 			)

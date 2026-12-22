@@ -272,6 +272,7 @@ def grader(site_data, filters, handled=None):
 			# machine has to dismiss the ones that were in by then.
 			oil = [row for row in rows if row["source"] == "WearCheck Results" and row.get("fault_code")]
 			report.attach_dismissals(oil, {row["fault_code"]: settlement for row in oil})
+		report.drop_old_faults(rows, today)
 		return summarize(rows, data)
 
 	return grade_machine
