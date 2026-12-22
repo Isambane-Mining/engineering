@@ -70,12 +70,7 @@ class GlobalReportMatrixTests(unittest.TestCase):
                 kwargs['now'] = owner.now
                 super().__init__(*args, **kwargs)
 
-        settings = frappe._dict(
-            machine_mappings=[frappe._dict(asset='IS1', model='B40E')]
-        )
-        settings.check_permission = lambda permission: None
-
-        patches = [patch.object(frappe, 'get_doc', return_value=settings),
+        patches = [patch.object(frappe, 'get_doc', side_effect=AssertionError('Do not read shared API settings')),
                    patch.object(frappe, 'get_meta', side_effect=self.meta),
                    patch.object(frappe, 'has_permission', return_value=True),
                    patch.object(frappe, 'get_list', side_effect=self.get_list),
@@ -124,9 +119,39 @@ class GlobalReportMatrixTests(unittest.TestCase):
         return [frappe._dict({field: row.get(field) for field in fields}) for row in rows]
 
     def get_all(self, doctype, **kwargs):
+        if doctype == 'Bell Machine Mapping':
+            self.assertEqual(set(kwargs['fields']), {'asset', 'model'})
+            filters = kwargs['filters']
+            self.assertEqual((filters['parent'], filters['parenttype'], filters['parentfield']),
+                             ('API Bell Settings', 'API Bell Settings', 'machine_mappings'))
+            self.queries.append((doctype, copy.deepcopy(kwargs)))
+            return [frappe._dict(asset=asset, model=model) for asset, model in
+                    [('IS1', 'B40E')] if asset in filters['asset'][1]]
         self.assertEqual(doctype, 'Bell Operating Hours Schedule')
         fields = kwargs['fields']
         return [frappe._dict({field: row.get(field) for field in fields}) for row in self.schedule_rows]
+
+    def test_bell_fleet_opens_without_shared_settings_permission(self):
+        visible = [a for a in self.assets if a['location'] == 'Mine']
+        original_get_list = self.get_list
+
+        def site_scoped_list(doctype, **kwargs):
+            results = original_get_list(doctype, **kwargs)
+            if doctype == 'Asset':
+                return [r for r in results if r['name'] in {a['name'] for a in visible}]
+            return results
+
+        with patch.object(frappe, 'get_doc', side_effect=frappe.PermissionError(
+            'No permission for API Bell Settings'
+        )), patch.object(frappe, 'get_list', side_effect=site_scoped_list), patch.object(
+            frappe, 'has_permission', side_effect=lambda dt, *a, **kw: dt != 'API Bell Settings'
+        ):
+            result = self.report(dataset='fleet')
+            self.assertEqual([(r['fleet_number'], r['site'], r['mapping_status']) for r in result['rows']],
+                             [('IS1', 'Mine', 'Mapped')])
+            mapping_queries = [query for dt, query in self.queries if dt == 'Bell Machine Mapping']
+            self.assertEqual(mapping_queries[0]['filters']['asset'], ['in', ['IS1']])
+            self.assertEqual(self.report(dataset='fleet', site='Other')['rows'], [])
 
     def report(self, oem='BELL', dataset='hours', **filters):
         return engine.get_dataset(oem, dataset, filters=filters)

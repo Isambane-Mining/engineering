@@ -301,15 +301,10 @@ def _bell_fleet_inventory(report, selected):
     """One row per readable Bell asset."""
     import re
 
-    settings = frappe.get_doc("API Bell Settings")
-    settings.check_permission("read")
+    if not frappe.has_permission("Asset", "read"):
+        return []
     if not {"item_code", "location"}.issubset(_permitted_fields("Asset")):
         frappe.throw("Asset Item Code and Location access is required.", frappe.PermissionError)
-
-    mappings = {}
-    for mapping in settings.get("machine_mappings") or []:
-        if mapping.get("asset"):
-            mappings.setdefault(mapping.asset, mapping)
 
     asset_filters = {}
     if selected.get("site"):
@@ -319,6 +314,27 @@ def _bell_fleet_inventory(report, selected):
         fields=["name", "item_code", "location"],
         order_by="name asc", limit_page_length=0,
     )
+    if not assets:
+        return []
+
+    # The report exposes only mapping status/model for readable Assets. Do not
+    # read the shared settings document (it contains other sites and credentials).
+    mapping_rows = frappe.get_all(
+        "Bell Machine Mapping",
+        filters={
+            "parent": "API Bell Settings",
+            "parenttype": "API Bell Settings",
+            "parentfield": "machine_mappings",
+            "asset": ["in", [asset.name for asset in assets]],
+        },
+        fields=["asset", "model"],
+        order_by="idx asc",
+        limit_page_length=0,
+    )
+    mappings = {}
+    for mapping in mapping_rows:
+        mappings.setdefault(mapping.asset, mapping)
+
     reporting = {
         row.get("asset") for row in report.populations.get("fleet", [])
         if row.get("_measurement") and row["_measurement"] <= report.now
