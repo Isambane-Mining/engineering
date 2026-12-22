@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.utils import get_datetime
+from frappe.utils import get_datetime, now_datetime
 
 
 class PlantBreakdownorMaintenance(Document):
@@ -65,6 +66,9 @@ class PlantBreakdownorMaintenance(Document):
     # --- PBOM SIGNATURE ROLE PERMISSION END ---
 
     def validate(self):
+        if self.resolved_datetime and get_datetime(self.resolved_datetime) > now_datetime():
+            frappe.throw(_("Datetime back in production cannot be in the future."))
+
         if self.downtime_type == "Breakdown" and not self.failure_classification:
             frappe.throw(
                 "Failure Classification is required when Downtime Type is Breakdown."
