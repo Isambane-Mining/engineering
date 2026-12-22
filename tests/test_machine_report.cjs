@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const ASSETS = {
 	"TEST-ADT-01": { location: "Test Site", asset_category: "ADT", item_code: "Test Truck" },
 	"TEST-DOZ-01": { location: "Duplicate Assets", asset_category: "Dozer", item_code: "Test Dozer" },
+	"TEST-TOP-01": { location: "Other Site", asset_category: "ADT", item_code: "Test Truck" },
 };
 
 // A stand-in for frappe.query_report: holds filter values, records refreshes and,
@@ -41,6 +42,12 @@ function loadReport() {
 			add_days: (day, days) => (day === "2026-12-10" && days === -30 ? "2026-11-10" : "?"),
 		},
 		db: { get_value: async (doctype, name) => ({ message: ASSETS[name] || {} }) },
+		// Top Risk Machines' answers: the Site Dashboard's site and each site's top machine.
+		xcall: async (method, args) => {
+			frappe.xcalls.push(method.split(".").pop());
+			return method.endsWith("get_default_site") ? "Test Site" : `TOP OF ${args.site}`;
+		},
+		xcalls: [],
 		utils: {
 			escape_html: (text) =>
 				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
@@ -102,13 +109,34 @@ test("narrowing filters never run the report and clear a mismatched asset", asyn
 	const report = fakeReport(definition, { asset: "TEST-ADT-01", site: "Other Site" });
 	await filter("site").on_change(report);
 	await settle();
-	assert.equal(report.values.asset, "");
-	assert.equal(report.refreshes, 1); // only from clearing the asset
+	// The asset of another site is cleared and the new site's top machine is opened.
+	assert.equal(report.values.asset, "TOP OF Other Site");
+	assert.equal(report.refreshes, 2);
 
 	const kept = fakeReport(definition, { asset: "TEST-ADT-01", asset_category: "ADT" });
 	await filter("asset_category").on_change(kept);
 	assert.equal(kept.values.asset, "TEST-ADT-01");
 	assert.equal(kept.refreshes, 0);
+});
+
+test("opens on the Site Dashboard's site and its top machine, unless a link gave a machine", async () => {
+	const { frappe, definition } = loadReport();
+	const report = fakeReport(definition, {});
+	report.filters = [];
+	report.page = { wrapper: { on() {} } };
+	definition.onload(report);
+	for (let i = 0; i < 4; i += 1) await settle();
+	assert.deepEqual(frappe.xcalls, ["get_default_site", "get_top_machine"]);
+	assert.equal(report.values.site, "Test Site");
+	assert.equal(report.values.asset, "TOP OF Test Site");
+
+	frappe.xcalls.length = 0;
+	const linked = fakeReport(definition, { asset: "TEST-ADT-01" });
+	linked.filters = [];
+	linked.page = { wrapper: { on() {} } };
+	definition.onload(linked);
+	await settle();
+	assert.deepEqual(frappe.xcalls, []);
 });
 
 test("picking an asset fills empty filters and runs once", async () => {
@@ -240,7 +268,7 @@ async function runReport(data = FAULTS, { allowed = true } = {}) {
 	frappe.datetime.now_datetime = () => "2026-12-10 09:00:00";
 	frappe.datetime.str_to_user = (at) => at;
 	frappe.session = { user_fullname: "Test User" };
-	frappe.model = { can_create: () => allowed };
+	frappe.model = { can_create: () => allowed, can_read: () => allowed };
 	frappe.xcall = async (method, args) => calls.xcall.push({ method, args }) === 1;
 	frappe.new_doc = (doctype, values) => calls.new_doc.push({ doctype, values });
 	frappe.prompt = (fields, callback, title, label) => calls.prompts.push({ fields, callback, title, label });
@@ -271,7 +299,10 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /Seen by Test Supervisor, Test User</);
 	assert.equal(panel.shown, true);
 	assert.match(panel.content, /Fault Tickets<\/b> · TEST-ADT-01 · ADT · Test Site/);
-	assert.match(panel.content, /<div class="row">\s*<div class="col-12 col-lg-6 mb-2">\s*<div class="border rounded p-3 h-100">/);
+	// The recipients card comes first, in the info colour, then the fault cards.
+	assert.match(panel.content, /<div class="row"><div class="col-12 col-lg-6 mb-2">\s*<div class="alert alert-info h-100 mb-0">\s*<b>Risk Alert Recipients<\/b>/);
+	assert.match(panel.content, /href="\/app\/risk-alert-recipients">Edit recipients</);
+	assert.match(panel.content, /<div class="col-12 col-lg-6 mb-2">\s*<div class="border rounded p-3 h-100">/);
 	assert.doesNotMatch(panel.content, /list-group|role="button"|style=/);
 	assert.match(panel.content, /Coolant &lt;low&gt;/);
 	assert.match(panel.content, /Harsh braking/);
@@ -344,7 +375,7 @@ test("Dismiss asks why, saves the dismissal and refreshes, also with an open tic
 
 test("no card buttons without permission", async () => {
 	const { panel } = await runReport(FAULTS, { allowed: false });
-	assert.doesNotMatch(panel.content, /data-fault-action="(dismiss|open)"/);
+	assert.doesNotMatch(panel.content, /data-fault-action="(dismiss|open)"|Risk Alert Recipients/);
 	assert.match(panel.content, /data-fault-action="view"/);
 });
 

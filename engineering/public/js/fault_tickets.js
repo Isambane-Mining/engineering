@@ -15,6 +15,7 @@ frappe.provide("engineering");
 engineering.fault_tickets = (() => {
 	const DOCTYPE = "Mechanical Service Report";
 	const SETTLEMENT = "Machine Risk Settlement";
+	const RECIPIENTS = "Risk Alert Recipients";
 	const DISMISS_METHOD = "engineering.engineering.report.machine_report.machine_report.dismiss_fault";
 	// Only these severities get a card.
 	const SEVERITIES = ["Critical", "High"];
@@ -87,14 +88,26 @@ engineering.fault_tickets = (() => {
 		return parts.length ? `<div class="mt-2">${parts.join("")}</div>` : "";
 	}
 
+	// The first card, in Frappe's info colour so it doesn't read as a fault: a link to who gets
+	// the fault alerts, for those who may open that page.
+	function recipients_card() {
+		if (!frappe.model.can_read(RECIPIENTS)) {
+			return "";
+		}
+		return `<div class="col-12 col-lg-6 mb-2">
+			<div class="alert alert-info h-100 mb-0">
+				<b>${esc(__(RECIPIENTS))}</b>
+				<div class="small mt-2">${esc(__("Who gets the shift summary and the Critical fault alerts for each site."))}</div>
+				<div class="mt-2"><a class="btn btn-xs btn-default" href="/app/risk-alert-recipients">${esc(__("Edit recipients"))}</a></div>
+			</div>
+		</div>`;
+	}
+
 	// One card per fault, in Frappe's themed border and radius: name and severity, details and
 	// ticket status, who saw it, then the actions. Two per row on wide screens, one on narrow
-	// ones (Bootstrap grid). with_machine puts the asset before the fault.
+	// ones (Bootstrap grid), after the recipients card. with_machine puts the asset before the fault.
 	function cards(faults, empty_text, { with_machine = false } = {}) {
-		if (!faults.length) {
-			return `<p class="text-muted">${esc(empty_text)}</p>`;
-		}
-		const items = faults
+		const fault_cards = faults
 			.map((fault, index) => {
 				const name = with_machine ? `${esc(fault.asset)} · ${esc(fault.indicator)}` : esc(fault.indicator);
 				return `<div class="col-12 col-lg-6 mb-2">
@@ -114,7 +127,9 @@ engineering.fault_tickets = (() => {
 				</div>`;
 			})
 			.join("");
-		return `<div class="row">${items}</div>`;
+		const items = recipients_card() + fault_cards;
+		const empty = faults.length ? "" : `<p class="text-muted">${esc(empty_text)}</p>`;
+		return `${items ? `<div class="row">${items}</div>` : ""}${empty}`;
 	}
 
 	// The cards under a bold title, for a report's message area.

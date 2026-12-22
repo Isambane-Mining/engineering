@@ -43,7 +43,8 @@
 
 	// The fault cards and ticket form, shared with the Machine Report.
 	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
-	const TOP_FAULTS = 6;
+	// Five, so with the recipients card the panel stays three rows of two.
+	const TOP_FAULTS = 5;
 	const FAULT_RANK = { Critical: 2, High: 1 };
 
 	// The site's worst fault codes that get a card: Critical before High, then in the machines'

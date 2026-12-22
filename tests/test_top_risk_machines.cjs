@@ -37,7 +37,7 @@ function loadReport({ canSettle = true } = {}) {
 			escape_html: (text) =>
 				String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
 		},
-		model: { can_create: () => canSettle, can_write: () => canSettle },
+		model: { can_create: () => canSettle, can_write: () => canSettle, can_read: () => canSettle },
 		call: async (options) => {
 			calls.push({ method: options.method.split(".").pop(), args: options.args });
 			return { message: "MRS-00003" };
@@ -292,12 +292,13 @@ async function topRiskPage() {
 	return { ...loaded, report };
 }
 
-test("top 6 fault tickets: Critical first, then in ranking order, with the machine", async () => {
+test("top 5 fault tickets after the recipients card: Critical first, then in ranking order", async () => {
 	const { definition, report } = await topRiskPage();
 	await definition.after_refresh(report);
 	const panel = report.$report_message;
 	assert.equal(panel.shown, true);
-	assert.match(panel.content, /Top 6 Fault Tickets<\/b> · Test Site/);
+	assert.match(panel.content, /Top 5 Fault Tickets<\/b> · Test Site/);
+	assert.match(panel.content, /<div class="row"><div class="col-12 col-lg-6 mb-2">\s*<div class="alert alert-info/);
 	const names = [...panel.content.matchAll(/<b class="mr-2">([^<]*)<\/b>/g)].map((m) => m[1]);
 	assert.deepEqual(names, [
 		"TEST-ADT-01 · Coolant &lt;low&gt;",
@@ -305,7 +306,6 @@ test("top 6 fault tickets: Critical first, then in ranking order, with the machi
 		"TEST-ADT-01 · Harsh braking",
 		"TEST-ADT-02 · Park brake",
 		"TEST-ADT-02 · Turbo",
-		"TEST-ADT-02 · Idle",
 	]);
 	assert.match(panel.content, /Ticket open/);
 });
