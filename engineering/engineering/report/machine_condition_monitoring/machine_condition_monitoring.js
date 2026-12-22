@@ -123,8 +123,8 @@
 		return filters;
 	}
 
-	// The report's fault codes and oil results that get a card (High and Critical, not dismissed),
-	// Critical first, with the machine they belong to.
+	// The report's fault codes, oil results and deviations that get a card (High and Critical, not
+	// dismissed), Critical first, with the machine they belong to.
 	function ticket_faults(report) {
 		const machine = {
 			asset: value(report, "asset"),
@@ -156,7 +156,7 @@
 					__("Fault Tickets"),
 					machine.filter(Boolean).join(" · "),
 					ticket_faults(report),
-					__("No High or Critical faults or oil results to ticket.")
+					__("No High or Critical faults to ticket.")
 				)
 			)
 			.show();
@@ -305,9 +305,10 @@
 				const why = [data.dismissed.by, data.dismissed.note].filter(Boolean).join(": ");
 				return `<span class="indicator-pill gray" title="${escape(why)}">${escape(__("Dismissed"))}</span>`;
 			}
-			const colour = PILLS[data.severity] || "gray";
+			const colour = data.old ? "gray" : PILLS[data.severity] || "gray";
+			const old = data.old ? ` title="${__("Over 3 months old: doesn't count toward the risk level")}"` : "";
 			const label = frappe.utils.escape_html(String(data.severity));
-			return `<span class="indicator-pill ${colour}">${label}</span>`;
+			return `<span class="indicator-pill ${colour}"${old}>${label}</span>`;
 		},
 	};
 })();

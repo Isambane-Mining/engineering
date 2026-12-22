@@ -8,7 +8,7 @@ severity here always matches that report. Only IoT and Condition findings count
 this order:
 1. High-severity IoT faults (Critical, then High),
 2. other IoT faults (Medium),
-then condition findings (breakdowns, oil), other Medium findings and
+then condition findings (breakdowns, oil, open Pre-Use deviations), other Medium findings and
 breakdown hours. Machines without IoT data are ranked on the same steps. By
 default only machines Machine Condition Monitoring rates High or Critical are shown;
 Risk Level "All" lists every machine, the rest at the bottom.
@@ -69,9 +69,9 @@ DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
-# Fault codes and oil results that can get a fault ticket, and what the page needs of each.
+# Fault codes, oil results and deviations that can get a fault ticket, and what the page needs of each.
 TICKET_SEVERITIES = report.TICKET_SEVERITIES
-FAULT_FIELDS = ("fault_code", "indicator", "detail", "advice", "severity", "fault_first", "fault_last")
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "ticket_text", "severity", "fault_first", "fault_last")
 
 
 def execute(filters=None):
@@ -244,8 +244,8 @@ def latest_settlements(assets):
 
 def grader(site_data, filters, handled=None):
 	"""grade_machine for collect(): the site's batch for the report period, else Machine Condition Monitoring's
-	fetch. Faults dismissed or with a closed ticket (handled: tickets, closers, dismissals and
-	machine settlements by asset) don't count."""
+	fetch. Faults that are old, dismissed or have a closed ticket (handled: tickets, closers,
+	dismissals and machine settlements by asset) don't count."""
 	handled = handled or {}
 
 	def grade_machine(asset, from_date, to_date, iot_threshold, today):
@@ -268,11 +268,11 @@ def grader(site_data, filters, handled=None):
 		report.attach_dismissals(rows, handled.get("dismissals", {}).get(asset, {}))
 		settlement = handled.get("settlements", {}).get(asset)
 		if settlement:
-			# The report looks back a year for oil results whatever its dates, so settling the
-			# machine has to dismiss the ones that were in by then.
-			oil = [row for row in rows if row["source"] == "WearCheck Results" and row.get("fault_code")]
-			report.attach_dismissals(oil, {row["fault_code"]: settlement for row in oil})
-		report.drop_old_faults(rows, today)
+			undated = [
+				row for row in rows if row["source"] in report.UNDATED_SOURCES and row.get("fault_code")
+			]
+			report.attach_dismissals(undated, {row["fault_code"]: settlement for row in undated})
+		report.drop_old_faults(rows, to_date, today)
 		return summarize(rows, data)
 
 	return grade_machine
@@ -301,6 +301,7 @@ def fetch_site_data(assets, filters):
 	breakdowns = _group(_fetch_breakdowns(values), "asset_name")
 	services = _latest_services(_fetch_last_service(values))
 	oil = _group(_fetch_oil_samples(values))
+	deviations = _group(_fetch_deviations(values), "fleet_number")
 	site_data = {}
 	for asset in assets:
 		name = asset["name"]
@@ -321,6 +322,7 @@ def fetch_site_data(assets, filters):
 			"breakdowns": breakdowns.get(name, []),
 			"last_service": services.get(name),
 			"oil_samples": oil.get(name, []),
+			"deviations": deviations.get(name, []),
 		}
 	return site_data
 
@@ -508,6 +510,18 @@ def _fetch_oil_samples(values):
 	)
 
 
+def _fetch_deviations(values):
+	return report._sql(
+		"""
+        SELECT fleet_number, name, report_datetime, deviation_details, operating_status, creation
+        FROM `tabPre Use Deviation`
+        WHERE fleet_number IN %(assets)s AND action_status = 'Open' AND report_datetime <= %(end_dt)s
+        ORDER BY report_datetime DESC
+        """,
+		values,
+	)
+
+
 # ---------------------------------------------------------------------------
 # Rules (no database calls below this line)
 # ---------------------------------------------------------------------------
@@ -598,9 +612,10 @@ def _latest_services(rows):
 
 
 def summarize(rows, data):
-	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows and
-	handled faults (dismissed or ticket closed) don't count. handled: the latest of those, as a
+	"""Counts of a machine's IoT and Condition findings by severity and section; Shifts rows, old
+	faults and handled ones (dismissed or ticket closed) don't count. handled: the latest of those, as a
 	settlement, that settles the machine when nothing High or Critical is left."""
+	rows = [row for row in rows if not row.get("old")]
 	handled = [row for row in rows if row.get("severity") in TICKET_SEVERITIES and report.is_handled(row)]
 	rows = [row for row in rows if not report.is_handled(row)]
 	summary = {

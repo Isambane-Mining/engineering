@@ -5,7 +5,8 @@ WhatsApp numbers get nothing until frappe_whatsapp is set up (Send WhatsApp stay
 - The shift summary, at the start of each shift: Site Condition Monitoring's summary and its top
   unattended High and Critical faults (no ticket, or an open one), with who has seen them.
 - A critical alert as soon as a Critical fault code comes in unattended, once until it
-  is settled. Not for oil results: WearCheck Results emails its own alert (controllers/notifications.py).
+  is settled. Not for oil results or Pre-Use deviations, which have their own emails
+  (controllers/notifications.py, api/deviation_email.py).
 Each email is a Communication on the site's Location or the machine's Asset, so it shows
 on that record's timeline and the critical alert can tell it was sent already.
 

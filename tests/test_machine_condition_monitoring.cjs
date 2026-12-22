@@ -174,6 +174,8 @@ test("severity column becomes an escaped indicator pill", () => {
 	const pill = definition.formatter("x", 0, column, dismissed, plain);
 	assert.ok(pill.startsWith('<span class="indicator-pill gray" title="Test User: &lt;i&gt;'));
 	assert.ok(pill.endsWith(">Dismissed</span>"));
+	const old = definition.formatter("x", 0, column, { severity: "Critical", old: true }, plain);
+	assert.match(old, /^<span class="indicator-pill gray" title="Over 3 months old[^"]*">Critical<\/span>$/);
 });
 
 test("Read from column links to the source records", () => {
@@ -315,7 +317,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /data-fault-action="view" data-fault="1">View ticket</);
 	// Dismissed faults, Medium ones and other sections get no card.
 	assert.doesNotMatch(panel.content, /Engine overspeed|Detorque|Breakdowns/);
-	assert.match((await runReport([])).panel.content, /No High or Critical faults or oil results to ticket/);
+	assert.match((await runReport([])).panel.content, /No High or Critical faults to ticket/);
 });
 
 test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {
@@ -337,7 +339,7 @@ test("Open ticket opens a new MSR with the machine, site and fault filled in", a
 
 test("a bad oil result gets a card, Critical first, and opens an inspection with the lab's advice", async () => {
 	const oil = { section: "Condition", indicator: "Oil: Engine", severity: "Critical", fault_code: "OIL ENGINE",
-		detail: "taken 01 Nov 2026 · Drain", advice: "Sample 7 of 01 Nov 2026, status 4: Drain and flush." };
+		detail: "taken 01 Nov 2026 · Drain", ticket_text: "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain and flush." };
 	const high = { ...FAULTS[0], severity: "High" };
 	const { calls, press, panel } = await runReport([high, oil]);
 	assert.ok(panel.content.indexOf("Oil: Engine") < panel.content.indexOf("Coolant"));
@@ -347,6 +349,13 @@ test("a bad oil result gets a card, Critical first, and opens an inspection with
 	assert.equal(values.service_breakdown, "Inspection");
 	assert.equal(values.breakdown_reason, "Oil Sample Feedback");
 	assert.equal(values.description_of_breakdown, "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain and flush.");
+
+	const deviation = { ...oil, indicator: "Deviation: Hooter", fault_code: "DEV Test-1", ticket_text: "Hooter not working" };
+	const opened = await runReport([deviation]);
+	opened.press(0, "open");
+	assert.equal(opened.calls.new_doc[0].values.service_breakdown, "Breakdown");
+	assert.equal(opened.calls.new_doc[0].values.breakdown_reason, "Pre-Use Inspection");
+	assert.equal(opened.calls.new_doc[0].values.description_of_breakdown, "Hooter not working");
 });
 
 test("a fault opens its MSR under the system group its name points to", () => {

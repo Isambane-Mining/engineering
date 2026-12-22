@@ -308,7 +308,9 @@ class OilAndIdleTests(unittest.TestCase):
 
 		new = oil("2026-11-08 10:00:00")
 		self.assertEqual(new["fault_code"], "OIL ENGINE")
-		self.assertEqual(new["advice"], "Sample 7 of 01 Nov 2026, status 4: Drain. Resample.")
+		self.assertEqual(
+			new["ticket_text"], "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain. Resample."
+		)
 		self.assertTrue(report.is_unattended(new))
 		self.assertEqual(report.risk_level([new]), "Critical")
 		# An open ticket stays with the component when its next result comes in.
@@ -319,6 +321,41 @@ class OilAndIdleTests(unittest.TestCase):
 		# Taken before the ticket closed or the dismissal, but the result only came in afterwards.
 		self.assertTrue(report.is_unattended(oil("2026-11-08 10:00:00", ticket=closed)))
 		self.assertTrue(report.is_unattended(oil("2026-11-08 10:00:00", dismissed="2026-11-05 10:00:00")))
+
+	def test_open_deviations_are_faults_graded_by_operating_status(self):
+		def deviation(name, status):
+			return {
+				"name": name,
+				"report_datetime": "2026-12-01 07:00:00",
+				"creation": "2026-12-02 09:00:00",
+				"deviation_details": "-Hooter not working\n-Strobe light",
+				"operating_status": status,
+			}
+
+		rows = report.deviation_rows(
+			[
+				deviation("T-1", "Working"),
+				deviation("T-2", "Go But 48 Hours"),
+				deviation("T-3", "Don't operate machine"),
+			]
+		)
+		self.assertEqual(
+			[(row["fault_code"], row["severity"]) for row in rows],
+			[("DEV T-3", "Critical"), ("DEV T-2", "High"), ("DEV T-1", "Low")],
+		)
+		self.assertEqual(rows[0]["indicator"], "Deviation: Hooter not working -Strobe light")
+		self.assertEqual(rows[0]["fault_last"], "2026-12-02 09:00:00")
+		self.assertIn("(Don't operate machine): Hooter not working", rows[0]["ticket_text"])
+		self.assertEqual(report.deviation_rows([])[0]["severity"], "OK")
+
+	def test_every_operating_status_that_needs_a_repair_is_graded(self):
+		path = SOURCE.parents[2] / "doctype/pre_use_deviation/pre_use_deviation.json"
+		field = next(
+			f for f in json.loads(path.read_text())["fields"] if f["fieldname"] == "operating_status"
+		)
+		options = set(field["options"].split("\n"))
+		self.assertEqual(options - set(report.DEVIATION_SEVERITY), {"Working", "Off Site"})
+		self.assertLessEqual(set(report.DEVIATION_SEVERITY), options)
 
 	def test_all_normal_is_one_row(self):
 		rows = report.oil_rows([{"component": "ENGINE", "sampledate": "2026-11-01", "status": 0}])
@@ -431,16 +468,20 @@ class TicketTests(unittest.TestCase):
 			],
 		)
 
-	def test_faults_older_than_three_months_lose_their_card_but_still_count(self):
-		def fault_row(last, **extra):
+	def test_faults_older_than_three_months_get_no_card_and_dont_count(self):
+		def fault_row(last, to_date=date(2026, 12, 22), **extra):
 			row = {"section": report.SECTION_IOT, "severity": "High", "fault_code": "1.1", "fault_last": last}
-			return report.drop_old_faults([{**row, **extra}], date(2026, 12, 22))[0]
+			return report.drop_old_faults([{**row, **extra}], to_date, date(2026, 12, 22))[0]
 
 		self.assertTrue(report.is_unattended(fault_row("2026-09-23 23:00:00")))
 		old = fault_row("2026-09-22 08:00:00")
 		self.assertFalse(report.is_unattended(old))
-		self.assertEqual(report.risk_level([old]), "High")
-		self.assertTrue(report.is_unattended(fault_row("2026-09-22 08:00:00", ticket_status="Open")))
+		self.assertEqual(report.risk_level([old]), "No data")
+		# In a report of that time it still counted; it just can't be ticketed today.
+		then = fault_row("2026-09-22 08:00:00", to_date=date(2026, 9, 30))
+		self.assertEqual((report.risk_level([then]), report.is_unattended(then)), ("High", False))
+		ticketed = fault_row("2026-09-22 08:00:00", ticket_status="Open")
+		self.assertEqual((report.risk_level([ticketed]), report.is_unattended(ticketed)), ("High", True))
 		# Dismissed or closed ones stay handled.
 		self.assertTrue(report.is_handled(fault_row("2026-09-22 08:00:00", ticket_status="Closed")))
 

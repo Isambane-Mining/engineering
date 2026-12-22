@@ -458,6 +458,7 @@ PAIRS = {
 	"_fetch_breakdowns": "_fetch_breakdowns",
 	"_fetch_last_service": "_fetch_last_service",
 	"_fetch_oil_samples": "_fetch_oil_samples",
+	"_fetch_deviations": "_fetch_deviations",
 }
 
 
@@ -547,7 +548,7 @@ class SiteDataTests(unittest.TestCase):
 			{"name": "D1", "item_name": ""},
 		]
 		site, queries = capture_sql(lambda: top.fetch_site_data(assets, filters()), self.rows_for)
-		self.assertEqual(len(queries), 11)
+		self.assertEqual(len(queries), 12)
 		self.assertTrue(all("%(assets)s" in query for query in queries if "Burn Rate" not in query))
 		key = (date(2026, 12, 1), "Day")
 		self.assertEqual(site["A1"]["productive_slots"], {key: {3}})
@@ -595,7 +596,7 @@ class SiteDataTests(unittest.TestCase):
 		self.assertEqual((held["machines"], len(held["settled"])), ([], 1))
 		back = ranked("2026-12-03 08:00:00")["machines"]
 		self.assertEqual([fault["fault_code"] for fault in back[0]["faults"]], ["OIL ENGINE"])
-		self.assertIn("Drain.", back[0]["faults"][0]["advice"])
+		self.assertIn("Drain.", back[0]["faults"][0]["ticket_text"])
 
 
 class AccessTests(unittest.TestCase):

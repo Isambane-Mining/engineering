@@ -7,7 +7,8 @@
 //   until it comes in again. Open tickets can be dismissed too.
 // - Open ticket: a new Mechanical Service Report with the machine, site and fault filled in; it
 //   closes the ticket once it is Closed (has an end time).
-// A bad oil result is a fault too: its fault_code is "OIL <component>" and advice is the lab's.
+// A bad oil result and an open Pre-Use deviation are faults too, with fault_code "OIL <component>"
+// or "DEV <deviation>" and a ticket_text for the MSR's description.
 // A fault has asset, asset_category, site, fault_code, indicator, detail and severity; with a
 // ticket also ticket, ticket_status and ticket_opened_by/_at; when dismissed, dismissed. An
 // unattended fault (High or Critical, not dismissed, not closed) also has seen_by: [{by, at}].
@@ -26,6 +27,7 @@ engineering.fault_tickets = (() => {
 	// wins, so harsh braking is operator behaviour, not brakes. Anything else is Other.
 	const FAULT_GROUPS = [
 		["Oil Sample Feedback", /^oil: /i],
+		["Pre-Use Inspection", /^deviation: /i],
 		["Operator Behaviour", /harsh|over ?speed|abuse/i],
 		["Brakes", /brake/i],
 		["Cooling System", /coolant|overheat|radiator/i],
@@ -155,12 +157,9 @@ engineering.fault_tickets = (() => {
 			asset: fault.asset,
 			service_breakdown: is_oil(fault) ? "Inspection" : "Breakdown",
 			breakdown_reason: fault_group(fault),
-			description_of_breakdown: (is_oil(fault)
-				? [fault.indicator, fault.advice]
-				: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
-			)
-				.filter(Boolean)
-				.join("\n"),
+			description_of_breakdown:
+				fault.ticket_text ||
+				[`[${fault.fault_code}] ${fault.indicator}`, fault.detail].filter(Boolean).join("\n"),
 		});
 	}
 
