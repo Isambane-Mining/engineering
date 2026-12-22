@@ -294,6 +294,31 @@ class OilAndIdleTests(unittest.TestCase):
 		rows = report.oil_rows(samples)
 		self.assertEqual([row["indicator"] for row in rows], ["Oil: Engine"])
 		self.assertEqual(rows[0]["severity"], "High")
+		self.assertEqual(rows[0]["detail"], "taken 01 Nov 2026 · Drain the oil.")
+
+	def test_a_bad_result_is_a_fault_until_handled_and_again_with_the_next_one(self):
+		def oil(received, ticket=None, dismissed=None):
+			sample = {"name": 7, "component": "Engine ", "sampledate": "2026-11-01", "status": 4}
+			rows = report.oil_rows([{**sample, "actiontext": "Drain.\nResample.", "creation": received}])
+			tickets = [{"name": "TEST-MSR-1", "fault_code": "OIL ENGINE", **ticket}] if ticket else []
+			report.attach_tickets(rows, tickets)
+			return report.attach_dismissals(
+				rows, {"OIL ENGINE": {"settled_on": dismissed}} if dismissed else {}
+			)[0]
+
+		new = oil("2026-11-08 10:00:00")
+		self.assertEqual(new["fault_code"], "OIL ENGINE")
+		self.assertEqual(new["advice"], "Sample 7 of 01 Nov 2026, status 4: Drain. Resample.")
+		self.assertTrue(report.is_unattended(new))
+		self.assertEqual(report.risk_level([new]), "Critical")
+		# An open ticket stays with the component when its next result comes in.
+		self.assertEqual(oil("2026-11-08 10:00:00", ticket={"status": "Open"})["ticket"], "TEST-MSR-1")
+		closed = {"status": "Closed", "end_time": "2026-11-05 10:00:00"}
+		self.assertTrue(report.is_handled(oil("2026-11-04 10:00:00", ticket=closed)))
+		self.assertTrue(report.is_handled(oil("2026-11-04 10:00:00", dismissed="2026-11-05 10:00:00")))
+		# Taken before the ticket closed or the dismissal, but the result only came in afterwards.
+		self.assertTrue(report.is_unattended(oil("2026-11-08 10:00:00", ticket=closed)))
+		self.assertTrue(report.is_unattended(oil("2026-11-08 10:00:00", dismissed="2026-11-05 10:00:00")))
 
 	def test_all_normal_is_one_row(self):
 		rows = report.oil_rows([{"component": "ENGINE", "sampledate": "2026-11-01", "status": 0}])

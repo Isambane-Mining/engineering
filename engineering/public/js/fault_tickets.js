@@ -7,6 +7,7 @@
 //   until it comes in again. Open tickets can be dismissed too.
 // - Open ticket: a new Mechanical Service Report with the machine, site and fault filled in; it
 //   closes the ticket once it is Closed (has an end time).
+// A bad oil result is a fault too: its fault_code is "OIL <component>" and advice is the lab's.
 // A fault has asset, asset_category, site, fault_code, indicator, detail and severity; with a
 // ticket also ticket, ticket_status and ticket_opened_by/_at; when dismissed, dismissed. An
 // unattended fault (High or Critical, not dismissed, not closed) also has seen_by: [{by, at}].
@@ -24,6 +25,7 @@ engineering.fault_tickets = (() => {
 	// The MSR's Breakdown / Maintenance group for a fault, from words in its name; the first match
 	// wins, so harsh braking is operator behaviour, not brakes. Anything else is Other.
 	const FAULT_GROUPS = [
+		["Oil Sample Feedback", /^oil: /i],
 		["Operator Behaviour", /harsh|over ?speed|abuse/i],
 		["Brakes", /brake/i],
 		["Cooling System", /coolant|overheat|radiator/i],
@@ -32,6 +34,7 @@ engineering.fault_tickets = (() => {
 		["Hydraulics", /hydraulic/i],
 		["Electrical", /battery|voltage|alternator|electric/i],
 	];
+	const is_oil = (fault) => String(fault.fault_code || "").startsWith("OIL ");
 	const fault_group = (fault) =>
 		(FAULT_GROUPS.find(([, words]) => words.test(fault.indicator || "")) || ["Other"])[0];
 
@@ -150,9 +153,12 @@ engineering.fault_tickets = (() => {
 			site: fault.site || "",
 			service_date: frappe.datetime.get_today(),
 			asset: fault.asset,
-			service_breakdown: "Breakdown",
+			service_breakdown: is_oil(fault) ? "Inspection" : "Breakdown",
 			breakdown_reason: fault_group(fault),
-			description_of_breakdown: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
+			description_of_breakdown: (is_oil(fault)
+				? [fault.indicator, fault.advice]
+				: [`[${fault.fault_code}] ${fault.indicator}`, fault.detail]
+			)
 				.filter(Boolean)
 				.join("\n"),
 		});

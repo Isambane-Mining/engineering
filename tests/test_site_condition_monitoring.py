@@ -582,6 +582,21 @@ class SiteDataTests(unittest.TestCase):
 			grade("A1", date(2026, 12, 2), date(2026, 12, 11), 2, TODAY)
 			self.assertEqual(calls[0]["from_date"], date(2026, 12, 2))
 
+	def test_settling_a_machine_holds_for_its_oil_results_until_a_new_one(self):
+		def ranked(received):
+			sample = {"name": 7, "component": "ENGINE", "sampledate": "2026-11-20", "status": 4}
+			data = {"asset": "A1", "oil_samples": [{**sample, "actiontext": "Drain.", "creation": received}]}
+			settlements = {"A1": settlement("2026-12-02 09:00:00")}
+			with patch.object(report, "fetch_machine_data", return_value=data):
+				grade = top.grader({"A1": data}, filters(), {"settlements": settlements})
+				return top.collect([asset("A1")], settlements, filters(), grade)
+
+		held = ranked("2026-11-27 08:00:00")
+		self.assertEqual((held["machines"], len(held["settled"])), ([], 1))
+		back = ranked("2026-12-03 08:00:00")["machines"]
+		self.assertEqual([fault["fault_code"] for fault in back[0]["faults"]], ["OIL ENGINE"])
+		self.assertIn("Drain.", back[0]["faults"][0]["advice"])
+
 
 class AccessTests(unittest.TestCase):
 	def test_every_engineering_role_can_open_it(self):

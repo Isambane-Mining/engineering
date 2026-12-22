@@ -315,7 +315,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	assert.match(panel.content, /data-fault-action="view" data-fault="1">View ticket</);
 	// Dismissed faults, Medium ones and other sections get no card.
 	assert.doesNotMatch(panel.content, /Engine overspeed|Detorque|Breakdowns/);
-	assert.match((await runReport([])).panel.content, /No High or Critical fault codes/);
+	assert.match((await runReport([])).panel.content, /No High or Critical faults or oil results/);
 });
 
 test("Open ticket opens a new MSR with the machine, site and fault filled in", async () => {
@@ -333,6 +333,20 @@ test("Open ticket opens a new MSR with the machine, site and fault filled in", a
 		breakdown_reason: "Cooling System",
 		description_of_breakdown: "[100.1] Coolant <low>\nECU 100.1",
 	});
+});
+
+test("a bad oil result gets a card, Critical first, and opens an inspection with the lab's advice", async () => {
+	const oil = { section: "Condition", indicator: "Oil: Engine", severity: "Critical", fault_code: "OIL ENGINE",
+		detail: "taken 01 Nov 2026 · Drain", advice: "Sample 7 of 01 Nov 2026, status 4: Drain and flush." };
+	const high = { ...FAULTS[0], severity: "High" };
+	const { calls, press, panel } = await runReport([high, oil]);
+	assert.ok(panel.content.indexOf("Oil: Engine") < panel.content.indexOf("Coolant"));
+	press(0, "open");
+	const { values } = calls.new_doc[0];
+	assert.equal(values.fault_code, "OIL ENGINE");
+	assert.equal(values.service_breakdown, "Inspection");
+	assert.equal(values.breakdown_reason, "Oil Sample Feedback");
+	assert.equal(values.description_of_breakdown, "Oil: Engine\nSample 7 of 01 Nov 2026, status 4: Drain and flush.");
 });
 
 test("a fault opens its MSR under the system group its name points to", () => {

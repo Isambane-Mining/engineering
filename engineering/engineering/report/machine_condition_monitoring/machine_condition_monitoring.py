@@ -81,13 +81,15 @@ THRESHOLDS = {
 }
 MAX_IOT_ROWS = 10
 OIL_LOOKBACK_DAYS = 365
+# A flagged oil result is ticketed and dismissed like a fault code: this prefix and the component.
+OIL_CODE = "OIL {0}"
 SECTION_SHIFT = "Shifts"
 SECTION_IOT = "IoT"
 SECTION_CONDITION = "Condition"
 # Sections that count toward the risk level. Shift checks are shown but not graded as risk.
 RISK_SECTIONS = (SECTION_IOT, SECTION_CONDITION)
 # A fault ticket is a Mechanical Service Report opened from a fault card, so it carries the fault
-# code. It is closed once the MSR is Closed (it has an end time).
+# code (OIL_CODE for an oil result). It is closed once the MSR is Closed (it has an end time).
 TICKET_DOCTYPE = "Mechanical Service Report"
 TICKET_SEVERITIES = ("Critical", "High")
 TICKET_FIELDS = [
@@ -493,7 +495,7 @@ def _fetch_last_service(values):
 def _fetch_oil_samples(values):
 	return _sql(
 		"""
-        SELECT name, component, sampledate, status, actiontext
+        SELECT name, component, sampledate, status, actiontext, creation
         FROM `tabWearCheck Results`
         WHERE asset = %(asset)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
         ORDER BY sampledate DESC
@@ -983,6 +985,9 @@ def status_rows(pre_use_rows, records):
 
 
 def oil_rows(samples):
+	"""The latest sample of each component that isn't normal, as a fault that can be ticketed. It
+	came in when WearCheck's result did, days after the sample was taken: a bad result that arrives
+	after a dismissal or a closed ticket is a new one, whatever its sample date."""
 	source = "WearCheck Results"
 	if not samples:
 		return [
@@ -1011,14 +1016,21 @@ def oil_rows(samples):
 		if severity == "OK":
 			continue
 		when = _date(sample.get("sampledate"))
+		taken = when.strftime("%d %b %Y") if when else "?"
 		row = _row(
 			SECTION_CONDITION,
 			_("Oil: {0}").format(component.title()),
 			_("Status {0}").format(status),
-			when.strftime("%d %b %Y") if when else "",
-			_shorten(sample.get("actiontext"), 90),
+			"",
+			_("taken {0} · {1}").format(taken, _shorten(sample.get("actiontext"), 90)),
 			severity,
 			source,
+		)
+		received = _datetime(sample.get("creation")) or _datetime(sample.get("sampledate"))
+		row["fault_code"] = OIL_CODE.format(component)
+		row["fault_first"] = row["fault_last"] = received.isoformat(sep=" ") if received else ""
+		row["advice"] = _("Sample {0} of {1}, status {2}: {3}").format(
+			sample.get("name") or "?", taken, status, _shorten(sample.get("actiontext"), 1000)
 		)
 		flagged.append(_ref(row, name=sample.get("name")))
 	if flagged:

@@ -69,9 +69,9 @@ DEFAULT_RISK_LEVEL = "High and up"
 MAX_FINDINGS = 3
 # Order of the main findings shown per machine, the same as the ranking.
 SECTION_ORDER = {report.SECTION_IOT: 0, report.SECTION_CONDITION: 1}
-# Fault codes that can get a fault ticket, and what the page needs of each.
+# Fault codes and oil results that can get a fault ticket, and what the page needs of each.
 TICKET_SEVERITIES = report.TICKET_SEVERITIES
-FAULT_FIELDS = ("fault_code", "indicator", "detail", "severity", "fault_first", "fault_last")
+FAULT_FIELDS = ("fault_code", "indicator", "detail", "advice", "severity", "fault_first", "fault_last")
 
 
 def execute(filters=None):
@@ -186,6 +186,7 @@ def rank_site(filters):
 	handled = {
 		"tickets": ticket_records(names),
 		"dismissals": report.get_dismissals(names),
+		"settlements": settlements,
 	}
 	handled["closers"] = report.get_ticket_closers([t for rows in handled["tickets"].values() for t in rows])
 	result = collect(assets, settlements, filters, grader(fetch_site_data(assets, filters), filters, handled))
@@ -243,8 +244,8 @@ def latest_settlements(assets):
 
 def grader(site_data, filters, handled=None):
 	"""grade_machine for collect(): the site's batch for the report period, else Machine Condition Monitoring's
-	fetch. Faults dismissed or with a closed ticket (handled: tickets, closers and dismissals by
-	asset) don't count."""
+	fetch. Faults dismissed or with a closed ticket (handled: tickets, closers, dismissals and
+	machine settlements by asset) don't count."""
 	handled = handled or {}
 
 	def grade_machine(asset, from_date, to_date, iot_threshold, today):
@@ -265,6 +266,12 @@ def grader(site_data, filters, handled=None):
 			handled.get("closers"),
 		)
 		report.attach_dismissals(rows, handled.get("dismissals", {}).get(asset, {}))
+		settlement = handled.get("settlements", {}).get(asset)
+		if settlement:
+			# The report looks back a year for oil results whatever its dates, so settling the
+			# machine has to dismiss the ones that were in by then.
+			oil = [row for row in rows if row["source"] == "WearCheck Results" and row.get("fault_code")]
+			report.attach_dismissals(oil, {row["fault_code"]: settlement for row in oil})
 		return summarize(rows, data)
 
 	return grade_machine
@@ -491,7 +498,7 @@ def _fetch_last_service(values):
 def _fetch_oil_samples(values):
 	return report._sql(
 		"""
-        SELECT asset, name, component, sampledate, status, actiontext
+        SELECT asset, name, component, sampledate, status, actiontext, creation
         FROM `tabWearCheck Results`
         WHERE asset IN %(assets)s AND sampledate BETWEEN %(oil_start)s AND %(end)s
         ORDER BY sampledate DESC

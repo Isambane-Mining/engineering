@@ -47,8 +47,8 @@
 	const TOP_FAULTS = 5;
 	const FAULT_RANK = { Critical: 2, High: 1 };
 
-	// The site's worst fault codes that get a card: Critical before High, then in the machines'
-	// ranking order.
+	// The site's worst fault codes and oil results that get a card: Critical before High, then in
+	// the machines' ranking order.
 	function top_faults(report) {
 		const site = report.get_filter_value("site") || "";
 		const faults = (report.data || []).flatMap((row, order) =>
@@ -83,7 +83,7 @@
 					__("Top {0} Fault Tickets", [TOP_FAULTS]),
 					report.get_filter_value("site") || "",
 					top_faults(report),
-					__("No High or Critical fault codes in this period."),
+					__("No High or Critical faults or oil results."),
 					{ with_machine: true }
 				)
 			)

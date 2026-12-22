@@ -123,8 +123,8 @@
 		return filters;
 	}
 
-	// The report's fault codes that get a card (High and Critical, not dismissed), worst first
-	// (the server already sorts them), with the machine they belong to.
+	// The report's fault codes and oil results that get a card (High and Critical, not dismissed),
+	// Critical first, with the machine they belong to.
 	function ticket_faults(report) {
 		const machine = {
 			asset: value(report, "asset"),
@@ -133,7 +133,8 @@
 		};
 		return engineering.fault_tickets
 			.card_faults((report.data || []).filter((row) => row.fault_code))
-			.map((row) => ({ ...row, ...machine }));
+			.map((row) => ({ ...row, ...machine }))
+			.sort((a, b) => (b.severity === "Critical") - (a.severity === "Critical"));
 	}
 
 	// The fault cards, always shown on the page between the filters and the summary.
@@ -155,7 +156,7 @@
 					__("Fault Tickets"),
 					machine.filter(Boolean).join(" · "),
 					ticket_faults(report),
-					__("No High or Critical fault codes in this period.")
+					__("No High or Critical faults or oil results.")
 				)
 			)
 			.show();
