@@ -335,7 +335,7 @@ class DailyAvailabilityAndUtilizationDashboardPage {
             this.download_pdf();
         });
 
-        this.page.add_inner_button(__("Router Klipfontein Export"), () => {
+        this.page.add_inner_button(__("Klipfontein Export"), () => {
             this.download_summary_excel();
         });
     }

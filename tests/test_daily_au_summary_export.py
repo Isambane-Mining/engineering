@@ -40,7 +40,12 @@ class DailyAUSummaryExportTests(unittest.TestCase):
         self.assertEqual(machine[5:7], (0.85, 0.8))
         with ZipFile(BytesIO(data)) as z:
             charts = [z.read(name) for name in z.namelist() if name.startswith('xl/charts/chart')]
-            self.assertEqual(len(charts), 6)
+            self.assertEqual(len(charts), 3)
+            self.assertIn(b'KLIPFONTEIN - PRIME MOVERS', charts[0])
+            self.assertIn(b'AVAILABILITY vs UTILISATION', charts[0])
+            self.assertIn('1–2 December 2026'.encode(), charts[0])
+            self.assertIn(b'<dLbls>', charts[0])
+            self.assertIn(b'Working Hours', z.read('xl/worksheets/sheet2.xml'))
             for chart in charts:
                 self.assertIn(b'<strRef>', chart)
                 for color in (b'FBB88E', b'7F7F7F', b'B2B2B2', b'FFFF00'):

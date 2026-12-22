@@ -1,11 +1,18 @@
 """Presentation workbook for the Daily A&U Dashboard's selected Engine data."""
 
 from collections import defaultdict
+from calendar import monthrange
+from datetime import date
 from io import BytesIO
+from math import ceil
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.chart.data_source import AxDataSource, StrRef
+from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.drawing.text import CharacterProperties, ParagraphProperties
+from openpyxl.worksheet.pagebreak import Break
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -16,7 +23,7 @@ BAR_COLOURS = ("FBB88E", "7F7F7F")
 TARGET_COLOURS = ("B2B2B2", "FFFF00")
 PRIME_MOVERS = ("Excavator", "Dozer", "ADT")
 CATEGORY_ORDER = PRIME_MOVERS + tuple(c for c in dashboard.UI_CATEGORIES if c not in PRIME_MOVERS)
-HEADERS = ("Fleet Number", "Hours", "Breakdown Hours", "Availability", "Utilisation",
+HEADERS = ("Fleet Number / Group", "Working Hours", "Breakdown Hours", "Availability", "Utilisation",
            "Availability Target", "Utilisation Target")
 NAVY = "122B43"
 
@@ -97,11 +104,35 @@ def _table_row(sheet, row, values, fill, header=False, total=False):
     sheet.row_dimensions[row].height = 19
 
 
+def _period_label(start_date, end_date):
+    start, end = date.fromisoformat(str(start_date)), date.fromisoformat(str(end_date))
+    if (start.year, start.month) == (end.year, end.month):
+        month_year = f"{end:%B %Y}"
+        if start.day == 1 and end.day == monthrange(end.year, end.month)[1]:
+            return month_year
+        if start == end:
+            return f"{start.day} {month_year}"
+        return f"{start.day}–{end.day} {month_year}"
+    return f"{start.day} {start:%B %Y} to {end.day} {end:%B %Y}"
+
+
+def _chart_heading(location, title, period):
+    group = title.removesuffix(" • Swing / Spare").removesuffix(" • Summary")
+    scope = "SWING / SPARE" if title.endswith(" • Swing / Spare") else "PRODUCTION"
+    return (f"{location.upper()} - {group.upper()} ({scope})\n"
+            f"PERFORMANCE TRACKER\nAVAILABILITY vs UTILISATION\n{period}")
+
+
 def _add_chart(graphs, sheet, title, header, last, slot):
     bars, lines = BarChart(), LineChart()
     bars.type = "col"
     bars.grouping = "clustered"
     bars.overlap = 0
+    bars.gapWidth = 95
+    bars.dLbls = DataLabelList(
+        showVal=True, numFmt="0.0%", dLblPos="inEnd", showCatName=False,
+        showSerName=False, showLegendKey=False, showPercent=False, showBubbleSize=False,
+    )
     bars.add_data(Reference(sheet, min_col=4, max_col=5, min_row=header, max_row=last), titles_from_data=True)
     lines.add_data(Reference(sheet, min_col=6, max_col=7, min_row=header, max_row=last), titles_from_data=True)
     categories = Reference(sheet, min_col=1, min_row=header + 1, max_row=last)
@@ -120,15 +151,33 @@ def _add_chart(graphs, sheet, title, header, last, slot):
             series.marker.graphicalProperties.line.solidFill = colour
     bars.y_axis.numFmt = "0%"
     bars.y_axis.scaling.min = 0
+    bars.y_axis.tickLblPos = "nextTo"
+    bars.x_axis.tickLblPos = "low"
+    points = [sheet.cell(row, col).value for row in range(header + 1, last + 1) for col in (4, 5)]
+    peak = max((point for point in points if point is not None), default=1)
+    # Use the reference's percentage scale without clipping valid utilisation values.
+    bars.y_axis.scaling.max = max(1, ceil(peak * 10) / 10)
     bars.y_axis.majorUnit = 0.1
     bars.y_axis.crosses = "autoZero"
     bars.x_axis.title = None
     bars.legend.position = "b"
     bars.title = title
-    bars.width, bars.height = 17, 8.4
+    bars.title.overlay = False
+    bars.legend.overlay = False
+    for paragraph in bars.title.tx.rich.p:
+        paragraph.pPr = ParagraphProperties(
+            algn="ctr", defRPr=CharacterProperties(sz=1300, b=True, solidFill="7F7F7F")
+        )
+        for run in paragraph.r:
+            run.rPr = CharacterProperties(sz=1300, b=True, solidFill="7F7F7F")
+    bars.graphical_properties = GraphicalProperties(solidFill="FFFFFF")
+    bars.graphical_properties.line.solidFill = "B2B2B2"
+    bars.width, bars.height = 30, 14.8
     lines.y_axis = bars.y_axis
     bars += lines
-    graphs.add_chart(bars, f"{'A' if slot % 2 == 0 else 'I'}{5 + (slot // 2) * 17}")
+    if slot:
+        graphs.row_breaks.append(Break(id=slot * 29))
+    graphs.add_chart(bars, f"A{1 + slot * 29}")
 
 
 def build_summary_xlsx(source_rows, location, start_date, end_date, basis):
@@ -136,29 +185,32 @@ def build_summary_xlsx(source_rows, location, start_date, end_date, basis):
     graphs = workbook.active
     graphs.title = "Graphs"
     sheet = workbook.create_sheet("A&U Summary")
-    subtitle = f"{location}  |  {start_date} to {end_date}  |  {basis}"
-    for ws, last_col, title in ((graphs, 16, "DAILY A&U  |  PERFORMANCE TRACKER"),
-                                (sheet, 7, "DAILY A&U  |  EXPORT SUMMARY")):
+    period = _period_label(start_date, end_date)
+    subtitle = f"{location}  |  {period}  |  {basis}"
+    for ws in (graphs, sheet):
         ws.sheet_view.showGridLines = False
         ws.page_setup.orientation = "landscape"
         ws.page_setup.paperSize = ws.PAPERSIZE_A4
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
-        _band(ws, 1, last_col, title, NAVY, 19)
-        _band(ws, 2, last_col, subtitle, "173954")
-        _band(ws, 3, last_col, "Export targets only: Availability 85%  |  Utilisation 80%",
-              "EEF4F8", colour=NAVY)
+    _band(sheet, 1, 7, "EQUIPMENT AVAILABILITY & UTILISATION | FLEET DETAIL", NAVY, 19)
+    _band(sheet, 2, 7, subtitle, "173954")
+    _band(sheet, 3, 7, "Working and breakdown hours by fleet. Subtotals use the selected dashboard formula.",
+          "EEF4F8", colour=NAVY)
+    _band(sheet, 4, 7, "Export targets only: Availability 85%  |  Utilisation 80%",
+          "F7F9FB", colour=NAVY)
     for col, width in enumerate((32, 18, 20, 18, 18, 21, 21), 1):
         sheet.column_dimensions[get_column_letter(col)].width = width
     for col in range(1, 17):
         graphs.column_dimensions[get_column_letter(col)].width = 10
-    sheet.freeze_panes = "B4"
+    sheet.freeze_panes = "B5"
+    graphs.sheet_format.defaultRowHeight = 15
     sections = list(_sections(source_rows, basis))
     if not sections:
         for ws in (graphs, sheet):
             _text(ws["A5"], "No equipment data for the selected filters.")
     chart_specs = []
-    row = 5
+    row = 6
     for title, details, total, spare in sections:
         _band(sheet, row, 7, title, "674982" if spare else "205469")
         header = row + 1
@@ -168,13 +220,13 @@ def build_summary_xlsx(source_rows, location, start_date, end_date, basis):
                        "FFFFFF" if offset % 2 else "F3F7FA")
         last = header + len(details)
         _table_row(sheet, last + 1, ("Total", *total, *TARGETS), "D4E9EC", total=True)
-        chart_specs.append((title, header, last))
+        if " • Summary" in title:
+            chart_specs.append((title, header, last))
         row = last + 3
-    chart_specs.sort(key=lambda spec: " • Summary" not in spec[0])
     for slot, (title, header, last) in enumerate(chart_specs):
-        _add_chart(graphs, sheet, title, header, last, slot)
+        _add_chart(graphs, sheet, _chart_heading(location, title, period), header, last, slot)
     sheet.print_area = f"A1:G{max(5, row - 2)}"
-    graphs.print_area = f"A1:P{max(5, 4 + ((len(chart_specs) + 1) // 2) * 17)}"
+    graphs.print_area = f"A1:P{max(5, 29 * len(chart_specs))}"
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()
