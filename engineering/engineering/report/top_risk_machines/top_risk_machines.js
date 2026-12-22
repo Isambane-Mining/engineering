@@ -150,6 +150,16 @@
 
 		onload(report) {
 			lay_out_filters(report);
+			// Start on the Site Dashboard's site unless a link already picked one; the filter stays editable.
+			if (!report.get_filter_value("site")) {
+				frappe
+					.call({ method: "engineering.engineering.report.top_risk_machines.top_risk_machines.get_default_site" })
+					.then(({ message: site }) => {
+						if (site && !report.get_filter_value("site")) {
+							report.set_filter_value("site", site);
+						}
+					});
+			}
 			$(report.page.wrapper)
 				.off("click.top_risk")
 				.on("click.top_risk", "[data-settle]", (event) => {

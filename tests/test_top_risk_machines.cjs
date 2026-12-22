@@ -155,7 +155,7 @@ test("no buttons without permission", () => {
 test("Settle asks for a note, saves it and refreshes the report", async () => {
 	const { definition, calls, dialogs, handlers } = loadReport();
 	let refreshes = 0;
-	definition.onload({ page: { wrapper: {} }, refresh: () => (refreshes += 1) });
+	definition.onload({ page: { wrapper: {} }, get_filter_value: () => "Test Site", refresh: () => (refreshes += 1) });
 	handlers["click.top_risk [data-settle]"]({
 		preventDefault() {},
 		currentTarget: { __element: true, attrs: { "data-settle": "TEST-ADT-01" } },
@@ -173,7 +173,7 @@ test("Settle asks for a note, saves it and refreshes the report", async () => {
 test("Put back confirms, reopens the settlement and refreshes", async () => {
 	const { definition, calls, dialogs, handlers } = loadReport();
 	let refreshes = 0;
-	definition.onload({ page: { wrapper: {} }, refresh: () => (refreshes += 1) });
+	definition.onload({ page: { wrapper: {} }, get_filter_value: () => "Test Site", refresh: () => (refreshes += 1) });
 	handlers["click.top_risk [data-put-back]"]({
 		preventDefault() {},
 		currentTarget: { __element: true, attrs: { "data-put-back": "MRS-00001", "data-asset": "TEST-DOZ-01" } },
@@ -185,6 +185,36 @@ test("Put back confirms, reopens the settlement and refreshes", async () => {
 		{ method: "put_back_machine", args: { settlement: "MRS-00001" } },
 	]);
 	assert.equal(refreshes, 1);
+});
+
+test("the site starts on the Site Dashboard's site, unless a link gave one", async () => {
+	const { definition, context } = loadReport();
+	const calls = [];
+	context.frappe.call = async (options) => {
+		calls.push(options.method.split(".").pop());
+		return { message: "Test Dashboard Site" };
+	};
+	const report = (site) => ({
+		page: { wrapper: {} },
+		filters: [],
+		values: { site },
+		get_filter_value(name) {
+			return this.values[name];
+		},
+		set_filter_value(name, value) {
+			this.values[name] = value;
+		},
+	});
+	const opened = report("");
+	definition.onload(opened);
+	await settle();
+	assert.deepEqual(calls, ["get_default_site"]);
+	assert.equal(opened.values.site, "Test Dashboard Site");
+	const linked = report("Test Site");
+	definition.onload(linked);
+	await settle();
+	assert.equal(calls.length, 1);
+	assert.equal(linked.values.site, "Test Site");
 });
 
 // A filter whose wrapper records its classes, like a jQuery element.
@@ -200,7 +230,7 @@ function fakeFilter() {
 test("filters sit on one row on wide screens and two per row on narrow ones", () => {
 	const { definition } = loadReport();
 	const filters = [fakeFilter(), fakeFilter()];
-	definition.onload({ page: { wrapper: {} }, filters, refresh: () => {} });
+	definition.onload({ page: { wrapper: {} }, filters, get_filter_value: () => "Test Site", refresh: () => {} });
 	for (const filter of filters) {
 		assert.deepEqual([...filter.classes].sort(), ["col-6", "col-lg", "frappe-control"]);
 	}

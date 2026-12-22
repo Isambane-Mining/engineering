@@ -111,6 +111,12 @@ def get_columns():
 # ---------------------------------------------------------------------------
 
 
+@frappe.whitelist()
+def get_default_site():
+	"""The Site Dashboard's site, which not every Top Risk Machines user may read the settings for."""
+	return frappe.db.get_single_value("Site Dashboard Settings", "site")
+
+
 @frappe.whitelist(methods=["POST"])
 def settle_machine(asset, note):
 	frappe.has_permission(SETTLEMENT, "create", throw=True)
