@@ -1,6 +1,6 @@
-"""Bench-free tests for the Top Risk Machines report rules.
+"""Bench-free tests for the Site Condition Monitoring report rules.
 
-Run from the app root: python -m unittest tests.test_top_risk_machines
+Run from the app root: python -m unittest tests.test_site_condition_monitoring
 A stand-in frappe module replaces the real one; all machines and rows are made up.
 """
 
@@ -44,24 +44,24 @@ def _load(name, relative):
 	return module
 
 
-report_package = types.ModuleType("engineering.engineering.report.machine_report")
+report_package = types.ModuleType("engineering.engineering.report.machine_condition_monitoring")
 modules = {
 	"frappe": stand_in,
 	"frappe.utils": stand_in_utils,
 	"engineering": types.ModuleType("engineering"),
 	"engineering.engineering": types.ModuleType("engineering.engineering"),
 	"engineering.engineering.report": types.ModuleType("engineering.engineering.report"),
-	"engineering.engineering.report.machine_report": report_package,
+	"engineering.engineering.report.machine_condition_monitoring": report_package,
 }
 with patch.dict(sys.modules, modules):
 	report = _load(
-		"engineering.engineering.report.machine_report.machine_report",
-		"engineering/engineering/report/machine_report/machine_report.py",
+		"engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring",
+		"engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.py",
 	)
-	report_package.machine_report = report
+	report_package.machine_condition_monitoring = report
 	top = _load(
-		"top_risk_machines_under_test",
-		"engineering/engineering/report/top_risk_machines/top_risk_machines.py",
+		"site_condition_monitoring_under_test",
+		"engineering/engineering/report/site_condition_monitoring/site_condition_monitoring.py",
 	)
 
 TODAY = date(2026, 12, 11)
@@ -392,10 +392,10 @@ class SettledTests(unittest.TestCase):
 
 
 class LinkTests(unittest.TestCase):
-	def test_machine_report_link_keeps_the_period_and_iot_filter(self):
-		url = top.machine_report_url("TEST ADT/01", filters(iot_faults="High and up"))
+	def test_machine_link_keeps_the_period_and_iot_filter(self):
+		url = top.machine_url("TEST ADT/01", filters(iot_faults="High and up"))
 		parts = urlsplit(url)
-		self.assertEqual(parts.path, "/app/query-report/Machine%20Report")
+		self.assertEqual(parts.path, "/app/query-report/Machine%20Condition%20Monitoring")
 		self.assertEqual(
 			parse_qs(parts.query),
 			{
@@ -445,7 +445,7 @@ VALUES = {
 	"start_dt": datetime(2026, 11, 11),
 	"end_dt": datetime(2026, 12, 11, 23, 59, 59),
 }
-# Machine Report fetch -> Top Risk Machines batched fetch.
+# Machine Condition Monitoring fetch -> Site Condition Monitoring batched fetch.
 PAIRS = {
 	"_fetch_bell_hours": "_fetch_bell_hours",
 	"_fetch_pre_use": "_fetch_pre_use",
@@ -462,9 +462,9 @@ PAIRS = {
 
 
 class BatchedQueryTests(unittest.TestCase):
-	"""The batched queries must stay the Machine Report's, with IN instead of = for the asset."""
+	"""The batched queries must stay Machine Condition Monitoring's, with IN instead of = for the asset."""
 
-	def test_every_machine_report_fetch_has_a_batched_copy(self):
+	def test_every_machine_condition_monitoring_fetch_has_a_batched_copy(self):
 		fetches = {name for name in vars(report) if name.startswith("_fetch_")}
 		self.assertEqual(fetches, set(PAIRS))
 		data, _ = capture_sql(
@@ -567,7 +567,7 @@ class SiteDataTests(unittest.TestCase):
 		for key in ("pre_use", "diesel", "productive_slots", "lost_hours", "burn_rate"):
 			self.assertIsNone(site["A1"][key], key)
 
-	def test_settled_machines_checked_again_use_the_machine_report_fetch(self):
+	def test_settled_machines_checked_again_use_the_machine_condition_monitoring_fetch(self):
 		site = {"A1": {"asset": "A1", "breakdowns": [{"downtime_type": "Breakdown", "breakdown_hours": 2}]}}
 		grade = top.grader(site, filters())
 		calls = []
@@ -588,7 +588,10 @@ class AccessTests(unittest.TestCase):
 		import json
 
 		settings = json.loads(
-			(ROOT / "engineering/engineering/report/top_risk_machines/top_risk_machines.json").read_text()
+			(
+				ROOT
+				/ "engineering/engineering/report/site_condition_monitoring/site_condition_monitoring.json"
+			).read_text()
 		)
 		self.assertEqual(
 			{row["role"] for row in settings["roles"]},
@@ -678,7 +681,7 @@ class FilterDefaultTests(unittest.TestCase):
 			self.assertIsNone(top.get_top_machine("Test Site", item_code="Test Truck"))
 		check.assert_called_with("Location", "Test Site")
 
-	def test_top_machine_needs_the_machine_report_role(self):
+	def test_top_machine_needs_the_machine_condition_monitoring_role(self):
 		refused = types.SimpleNamespace(is_permitted=lambda: None)
 		with (
 			patch.object(stand_in, "get_doc", lambda *args: refused, create=True),

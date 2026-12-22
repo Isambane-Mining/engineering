@@ -1,6 +1,6 @@
-"""Bench-free tests for the Machine Report rules.
+"""Bench-free tests for the Machine Condition Monitoring rules.
 
-Run from the app root: python -m unittest tests.test_machine_report
+Run from the app root: python -m unittest tests.test_machine_condition_monitoring
 A stand-in frappe module replaces the real one; all rows are made up.
 """
 
@@ -39,9 +39,10 @@ stand_in_utils.get_fullname = lambda user: user
 stand_in.utils = stand_in_utils
 
 SOURCE = (
-	Path(__file__).resolve().parents[1] / "engineering/engineering/report/machine_report/machine_report.py"
+	Path(__file__).resolve().parents[1]
+	/ "engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.py"
 )
-spec = importlib.util.spec_from_file_location("machine_report_under_test", SOURCE)
+spec = importlib.util.spec_from_file_location("machine_condition_monitoring_under_test", SOURCE)
 report = importlib.util.module_from_spec(spec)
 with patch.dict(sys.modules, {"frappe": stand_in, "frappe.utils": stand_in_utils}):
 	spec.loader.exec_module(report)

@@ -39,10 +39,10 @@
 		OK: "green",
 	};
 
-	// The fault cards and ticket form, shared with Top Risk Machines.
+	// The fault cards and ticket form, shared with Site Condition Monitoring.
 	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
-	// The Site Dashboard's site and a site's top risk machine come from Top Risk Machines.
-	const TOP_RISK = "engineering.engineering.report.top_risk_machines.top_risk_machines";
+	// The Site Dashboard's site and a site's top risk machine come from Site Condition Monitoring.
+	const TOP_RISK = "engineering.engineering.report.site_condition_monitoring.site_condition_monitoring";
 
 	const value = (report, fieldname) => report.get_filter_value(fieldname) || "";
 
@@ -180,7 +180,7 @@
 			return false;
 		}
 		const logged = await frappe.xcall(
-			"engineering.engineering.report.machine_report.machine_report.log_seen",
+			"engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.log_seen",
 			{ asset, since }
 		);
 		if (logged) {
@@ -200,7 +200,7 @@
 		}
 	};
 
-	frappe.query_reports["Machine Report"] = {
+	frappe.query_reports["Machine Condition Monitoring"] = {
 		filters: [
 			{
 				fieldname: "site",

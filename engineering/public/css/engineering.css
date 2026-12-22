@@ -4677,9 +4677,9 @@ body[data-route="query-report/Availability and Utilisation Engine (24)"] .au24-f
     }
 }
 
-/* Machine Report, Top Risk Machines and Machine Map: centre the report table */
-body[data-route="query-report/Machine Report"] .report-wrapper .datatable,
-body[data-route="query-report/Top Risk Machines"] .report-wrapper .datatable,
+/* Machine Condition Monitoring, Site Condition Monitoring and Machine Map: centre the report table */
+body[data-route="query-report/Machine Condition Monitoring"] .report-wrapper .datatable,
+body[data-route="query-report/Site Condition Monitoring"] .report-wrapper .datatable,
 body[data-route="query-report/Machine Map"] .report-wrapper .datatable {
     width: fit-content;
     max-width: 100%;

@@ -1,6 +1,6 @@
 # Copyright (c) 2026, Isambane Mining and contributors
 # For license information, please see license.txt
-"""Machine Report: one machine's shifts, IoT faults and condition over a date range.
+"""Machine Condition Monitoring: one machine's shifts, IoT faults and condition over a date range.
 
 Engineering data (Bell fault codes and hours, breakdowns, WearCheck) always loads.
 The shift rows read is_production tables (Pre-Use, diesel, hourly production,
@@ -124,7 +124,7 @@ def log_seen(asset, since):
 	"""Record that the user opened a machine with unattended High or Critical faults: one View
 	Log on the Asset, unless the user already has one since the newest of those faults appeared.
 	The report itself runs read-only, so the page calls this after it loads."""
-	if not frappe.get_doc("Report", "Machine Report").is_permitted():
+	if not frappe.get_doc("Report", "Machine Condition Monitoring").is_permitted():
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	check_access("Asset", asset)
 	seen = {
@@ -384,7 +384,7 @@ def _fetch_faults(values):
 
 def get_tickets(asset):
 	"""Fault tickets of the machine, newest first. Not part of fetch_machine_data: they don't
-	count toward the risk level, so Top Risk Machines doesn't need them."""
+	count toward the risk level, so Site Condition Monitoring doesn't need them."""
 	return fetch_tickets([asset])
 
 

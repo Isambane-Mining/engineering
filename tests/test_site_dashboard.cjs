@@ -259,7 +259,7 @@ test("risk findings: only the top one, then +n for the rest", () => {
 test("fleet status without data says so", () => {
 	const html = loadPage().markup.fleetStatus({ engineering: {} });
 	assert.match(html, /Breakdown records are unavailable\./);
-	assert.match(html, /Top Risk Machines is unavailable\./);
+	assert.match(html, /Site Condition Monitoring is unavailable\./);
 	assert.match(html, /No month-to-date production is available\./);
 	const none = loadPage().markup.fleetStatus({ ...fleetData, machines_down: { count: 0, red: 0, machines: [] },
 		top_risk: { critical: 0, high: 0, machines: [] } });
@@ -316,6 +316,6 @@ test("no inline styles or old classes; components live in engineering.css", () =
 	assert.match(sheet, /\.eng-board \.es-badge\[data-theme="red"\] \{\s+--c-fill: var\(--eng-bad-bg\);\s+--c-fg: var\(--eng-bad\);/,
 		"red pills use the same colours as the red tiles");
 	assert.match(sheet, /\[data-theme="dark"\] \.eng-board \{[^}]*--eng-bad: var\(--red-300\);/, "lighter status colours in dark mode");
-	const board = sheet.split("Engineering board")[1].split("/* Machine Report")[0];
+	const board = sheet.split("Engineering board")[1].split("/* Machine Condition Monitoring")[0];
 	assert.doesNotMatch(board, /#[0-9a-f]{3,6}\b|rgba?\(|hsla?\(/i, "colours come from Frappe variables only");
 });

@@ -1,4 +1,4 @@
-// Bench-free test for the Machine Report form script: node --test tests/test_machine_report.cjs
+// Bench-free test for the Machine Condition Monitoring report script: node --test tests/test_machine_condition_monitoring.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
@@ -42,7 +42,7 @@ function loadReport() {
 			add_days: (day, days) => (day === "2026-12-10" && days === -30 ? "2026-11-10" : "?"),
 		},
 		db: { get_value: async (doctype, name) => ({ message: ASSETS[name] || {} }) },
-		// Top Risk Machines' answers: the Site Dashboard's site and each site's top machine.
+		// Site Condition Monitoring's answers: the Site Dashboard's site and each site's top machine.
 		xcall: async (method, args) => {
 			frappe.xcalls.push(method.split(".").pop());
 			return method.endsWith("get_default_site") ? "Test Site" : `TOP OF ${args.site}`;
@@ -58,11 +58,11 @@ function loadReport() {
 	frappe.require = async () => {};
 	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
 	const source = fs.readFileSync(
-		"engineering/engineering/report/machine_report/machine_report.js",
+		"engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.js",
 		"utf8"
 	);
 	vm.runInContext(source, context);
-	const definition = frappe.query_reports["Machine Report"];
+	const definition = frappe.query_reports["Machine Condition Monitoring"];
 	return {
 		frappe,
 		definition,
@@ -291,7 +291,7 @@ test("fault cards show on the page with only High and Critical fault codes, esca
 	// Opening the machine logs one view, from the newest unattended fault, and the cards show it.
 	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall)), [
 		{
-			method: "engineering.engineering.report.machine_report.machine_report.log_seen",
+			method: "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.log_seen",
 			args: { asset: "TEST-ADT-01", since: "2026-12-09 05:00:00" },
 		},
 	]);
@@ -365,7 +365,7 @@ test("Dismiss asks why, saves the dismissal and refreshes, also with an open tic
 	assert.equal(prompt.label, "Dismiss");
 	await prompt.callback({ note: "Sensor fault" });
 	assert.deepEqual(JSON.parse(JSON.stringify(calls.xcall.at(-1))), {
-		method: "engineering.engineering.report.machine_report.machine_report.dismiss_fault",
+		method: "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.dismiss_fault",
 		args: { asset: "TEST-ADT-01", fault_code: "18032.31", note: "Sensor fault" },
 	});
 	assert.equal(report.refreshes, 1);

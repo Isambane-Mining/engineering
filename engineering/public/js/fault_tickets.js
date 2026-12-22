@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Isambane Mining and contributors
 // For license information, please see license.txt
 
-// Fault cards, shared by Machine Report and Top Risk Machines. Each High or Critical fault code
+// Fault cards, shared by Machine Condition Monitoring and Site Condition Monitoring. Each High or Critical fault code
 // gets a card with two actions:
 // - Dismiss: settles that fault code (a Machine Risk Settlement with a note); it leaves the cards
 //   until it comes in again. Open tickets can be dismissed too.
@@ -16,7 +16,7 @@ engineering.fault_tickets = (() => {
 	const DOCTYPE = "Mechanical Service Report";
 	const SETTLEMENT = "Machine Risk Settlement";
 	const RECIPIENTS = "Risk Alert Recipients";
-	const DISMISS_METHOD = "engineering.engineering.report.machine_report.machine_report.dismiss_fault";
+	const DISMISS_METHOD = "engineering.engineering.report.machine_condition_monitoring.machine_condition_monitoring.dismiss_fault";
 	// Only these severities get a card.
 	const SEVERITIES = ["Critical", "High"];
 	const SEVERITY_PILLS = { Critical: "red", High: "red" };

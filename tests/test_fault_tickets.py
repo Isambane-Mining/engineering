@@ -33,7 +33,8 @@ def _load(name, relative):
 
 with patch.dict(sys.modules, {"frappe": stand_in, "frappe.utils": stand_in_utils}):
 	report = _load(
-		"machine_report_for_alerts", "engineering/engineering/report/machine_report/machine_report.py"
+		"machine_condition_monitoring_for_alerts",
+		"engineering/engineering/report/machine_condition_monitoring/machine_condition_monitoring.py",
 	)
 	history = _load("asset_site_history_for_alerts", "engineering/controllers/asset_site_history.py")
 	modules = {
@@ -41,8 +42,12 @@ with patch.dict(sys.modules, {"frappe": stand_in, "frappe.utils": stand_in_utils
 		"frappe.utils": stand_in_utils,
 		"frappe.core.doctype.communication.email": email,
 		"engineering.controllers.asset_site_history": history,
-		"engineering.engineering.report.machine_report": types.SimpleNamespace(machine_report=report),
-		"engineering.engineering.report.top_risk_machines": types.SimpleNamespace(top_risk_machines=None),
+		"engineering.engineering.report.machine_condition_monitoring": types.SimpleNamespace(
+			machine_condition_monitoring=report
+		),
+		"engineering.engineering.report.site_condition_monitoring": types.SimpleNamespace(
+			site_condition_monitoring=None
+		),
 	}
 	with patch.dict(sys.modules, modules):
 		alerts = _load("fault_tickets_under_test", "engineering/controllers/fault_tickets.py")
@@ -113,7 +118,7 @@ class FaultListTests(unittest.TestCase):
 	def test_email_rows_are_escaped_and_link_back(self):
 		items = alerts.unattended_faults(MACHINES)
 		links = {
-			"TEST-ADT-01": "https://site.test/app/query-report/Machine%20Report?asset=TEST-ADT-01",
+			"TEST-ADT-01": "https://site.test/app/query-report/Machine%20Condition%20Monitoring?asset=TEST-ADT-01",
 			"TEST-DOZ-02": "https://site.test/x",
 		}
 		html = alerts.fault_list_html("Unattended at <Site A>", items, "https://site.test", links)
@@ -134,10 +139,12 @@ class FaultListTests(unittest.TestCase):
 		html = alerts.shift_summary_html(
 			"Site <A>", summary, items[:1], 14, "https://site.test", links, "https://site.test/trm"
 		)
-		self.assertIn("Top Risk Machines at Site &lt;A&gt;", html)
+		self.assertIn("Site Condition Monitoring at Site &lt;A&gt;", html)
 		self.assertIn("<td>Machines<br><b>12</b></td><td>Critical<br><b>1</b></td>", html)
 		self.assertIn("Top 1 of 14 unattended High and Critical faults", html)
-		self.assertIn('<a href="https://site.test/trm">Open Top Risk Machines for Site &lt;A&gt;</a>', html)
+		self.assertIn(
+			'<a href="https://site.test/trm">Open Site Condition Monitoring for Site &lt;A&gt;</a>', html
+		)
 		none = alerts.shift_summary_html(
 			"Site A", summary, [], 0, "https://site.test", {}, "https://site.test/trm"
 		)

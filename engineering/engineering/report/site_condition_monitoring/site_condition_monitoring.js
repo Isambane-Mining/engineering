@@ -2,7 +2,7 @@
 // For license information, please see license.txt
 
 (() => {
-	const METHOD = "engineering.engineering.report.top_risk_machines.top_risk_machines";
+	const METHOD = "engineering.engineering.report.site_condition_monitoring.site_condition_monitoring";
 	// Locations that aren't sites.
 	const HIDDEN_LOCATIONS = ["Duplicate Assets", "Sold Assets"];
 	const PILLS = {
@@ -41,7 +41,7 @@
 		});
 	}
 
-	// The fault cards and ticket form, shared with the Machine Report.
+	// The fault cards and ticket form, shared with Machine Condition Monitoring.
 	const FAULT_TICKETS_JS = "/assets/engineering/js/fault_tickets.js";
 	// Five, so with the recipients card the panel stays three rows of two.
 	const TOP_FAULTS = 5;
@@ -98,7 +98,7 @@
 		}
 	};
 
-	frappe.query_reports["Top Risk Machines"] = {
+	frappe.query_reports["Site Condition Monitoring"] = {
 		filters: [
 			{
 				fieldname: "site",
@@ -154,7 +154,7 @@
 			// Start on the Site Dashboard's site unless a link already picked one; the filter stays editable.
 			if (!report.get_filter_value("site")) {
 				frappe
-					.call({ method: "engineering.engineering.report.top_risk_machines.top_risk_machines.get_default_site" })
+					.call({ method: "engineering.engineering.report.site_condition_monitoring.site_condition_monitoring.get_default_site" })
 					.then(({ message: site }) => {
 						if (site && !report.get_filter_value("site")) {
 							report.set_filter_value("site", site);
@@ -192,10 +192,10 @@
 			if (data.risk === "Settled" && ["breakdowns", "breakdown_hours"].includes(column.fieldname)) {
 				return "";
 			}
-			// A button, like the Machine Report's "Read from" links, opening its Machine Report.
+			// A button, like Machine Condition Monitoring's "Read from" links, opening the machine there.
 			if (column.fieldname === "asset" && desk_link(data.report_url)) {
 				const title = data.machine_name && data.machine_name !== data.asset ? `${data.machine_name} · ` : "";
-				return `<a class="btn btn-xs btn-default" href="${esc(data.report_url)}" target="_blank" rel="noopener" title="${esc(title)}${__("Open Machine Report")}">${esc(data.asset)} ↗</a>`;
+				return `<a class="btn btn-xs btn-default" href="${esc(data.report_url)}" target="_blank" rel="noopener" title="${esc(title)}${__("Open Machine Condition Monitoring")}">${esc(data.asset)} ↗</a>`;
 			}
 			if (column.fieldname === "risk" && data.risk) {
 				return `<span class="indicator-pill ${PILLS[data.risk] || "gray"}">${esc(data.risk)}</span>`;

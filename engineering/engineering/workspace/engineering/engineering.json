@@ -536,9 +536,9 @@
   {
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Top Risk Machines",
+   "label": "Site Condition Monitoring",
    "link_count": 0,
-   "link_to": "Top Risk Machines",
+   "link_to": "Site Condition Monitoring",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -546,9 +546,9 @@
   {
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Machine Report",
+   "label": "Machine Condition Monitoring",
    "link_count": 0,
-   "link_to": "Machine Report",
+   "link_to": "Machine Condition Monitoring",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -985,7 +985,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-22 09:20:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Engineering",

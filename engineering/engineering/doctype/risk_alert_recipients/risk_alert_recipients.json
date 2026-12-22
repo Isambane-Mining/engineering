@@ -11,7 +11,7 @@
  "fields": [
   {
    "default": "0",
-   "description": "The Top Risk Machines summary at the start of each shift and Critical faults as they come in, to everyone in the table.",
+   "description": "The Site Condition Monitoring summary at the start of each shift and Critical faults as they come in, to everyone in the table.",
    "fieldname": "send_email",
    "fieldtype": "Check",
    "label": "Send Emails"
@@ -32,7 +32,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 12:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Engineering",
  "name": "Risk Alert Recipients",

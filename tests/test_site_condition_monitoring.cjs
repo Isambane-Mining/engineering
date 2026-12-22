@@ -1,4 +1,4 @@
-// Bench-free test for the Top Risk Machines report script: node --test tests/test_top_risk_machines.cjs
+// Bench-free test for the Site Condition Monitoring report script: node --test tests/test_site_condition_monitoring.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
@@ -46,14 +46,14 @@ function loadReport({ canSettle = true } = {}) {
 		confirm: (message, callback) => dialogs.push({ message, callback }),
 		show_alert: () => {},
 	};
-	const source = fs.readFileSync("engineering/engineering/report/top_risk_machines/top_risk_machines.js", "utf8");
+	const source = fs.readFileSync("engineering/engineering/report/site_condition_monitoring/site_condition_monitoring.js", "utf8");
 	const __ = (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i]);
 	const context = vm.createContext({ frappe, __, $: fakeJquery(handlers) });
 	frappe.provide = (name) => (context[name] = context[name] || {});
 	frappe.require = async () => {};
 	vm.runInContext(fs.readFileSync("engineering/public/js/fault_tickets.js", "utf8"), context);
 	vm.runInContext(source, context);
-	const definition = frappe.query_reports["Top Risk Machines"];
+	const definition = frappe.query_reports["Site Condition Monitoring"];
 	const format = (fieldname, data, value = data[fieldname]) =>
 		definition.formatter(value, 0, { fieldname }, data, (v) => String(v ?? ""));
 	return { definition, calls, dialogs, handlers, format, context };
@@ -69,7 +69,7 @@ const RANKED = {
 	iot_level: "High",
 	status: "",
 	settlement: "",
-	report_url: "/app/query-report/Machine%20Report?asset=TEST-ADT-01&from_date=2026-11-11",
+	report_url: "/app/query-report/Machine%20Condition%20Monitoring?asset=TEST-ADT-01&from_date=2026-11-11",
 };
 const SETTLED = {
 	asset: "TEST-<DOZ>-01",
@@ -78,7 +78,7 @@ const SETTLED = {
 	risk: "Settled",
 	status: "Settled 01 Dec by Test User",
 	settlement: "MRS-00001",
-	report_url: "/app/query-report/Machine%20Report?asset=TEST-DOZ-01",
+	report_url: "/app/query-report/Machine%20Condition%20Monitoring?asset=TEST-DOZ-01",
 };
 
 test("filters, defaults and only Site required", () => {
@@ -99,11 +99,11 @@ test("filters, defaults and only Site required", () => {
 	assert.equal(defaults.show_settled, 0);
 });
 
-test("machine is a button that opens the Machine Report; Report and IoT levels use Frappe's indicator pills", () => {
+test("machine is a button that opens Machine Condition Monitoring; Report and IoT levels use Frappe's indicator pills", () => {
 	const { format } = loadReport();
 	assert.equal(
 		format("asset", RANKED),
-		'<a class="btn btn-xs btn-default" href="/app/query-report/Machine%20Report?asset=TEST-ADT-01&amp;from_date=2026-11-11" target="_blank" rel="noopener" title="Test Truck 1 · Open Machine Report">TEST-ADT-01 ↗</a>'
+		'<a class="btn btn-xs btn-default" href="/app/query-report/Machine%20Condition%20Monitoring?asset=TEST-ADT-01&amp;from_date=2026-11-11" target="_blank" rel="noopener" title="Test Truck 1 · Open Machine Condition Monitoring">TEST-ADT-01 ↗</a>'
 	);
 	assert.equal(format("risk", RANKED), '<span class="indicator-pill red">Critical</span>');
 	assert.equal(format("iot", RANKED), '<span class="indicator-pill red">High</span>');
